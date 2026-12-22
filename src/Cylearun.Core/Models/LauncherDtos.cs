@@ -1,0 +1,103 @@
+namespace Cylearun.Core.Models;
+
+public sealed class MultiplayerRoomInfo
+{
+    internal MultiplayerRoomInfo Copy()
+    {
+        var copy = (MultiplayerRoomInfo)MemberwiseClone();
+        copy.PlayerNames = PlayerNames.ToArray();
+        return copy;
+    }
+
+    public string RoomId { get; set; } = string.Empty;
+    public string RoomName { get; set; } = string.Empty;
+    public string HostName { get; set; } = string.Empty;
+    public string MapName { get; set; } = string.Empty;
+    public string GameMode { get; set; } = "标准对战(传统)";
+    public int CurrentPlayers { get; set; } = 1;
+    public int MaxPlayers { get; set; } = 8;
+    public bool IsLocked { get; set; }
+    public bool HasPassword { get; set; }
+    public int PingMs { get; set; } = -1;
+    public string ChannelName { get; set; } = string.Empty;
+    public string GameVersion { get; set; } = string.Empty;
+    public string TunnelAddress { get; set; } = string.Empty;
+    public string TunnelName { get; set; } = string.Empty;
+    public string MapSha1 { get; set; } = string.Empty;
+    public IReadOnlyList<string> PlayerNames { get; set; } = Array.Empty<string>();
+    public bool IsDynamicTunnel { get; set; }
+    public bool IsOfficialYrChannel { get; set; } = true;
+    public bool IsLoadedGame { get; set; }
+    public bool IsLadder { get; set; }
+    public int SkillLevel { get; set; }
+    public int Difficulty { get; set; } = -1;
+    public DateTime LastUpdatedUtc { get; set; } = DateTime.UtcNow;
+    public string PingDisplay => PingMs > 0 ? $"{PingMs}ms" : "--";
+    public string PlayersSummary => $"{CurrentPlayers}/{MaxPlayers}";
+}
+
+public sealed class SaveGameInfo
+{
+    public string FileName { get; init; } = string.Empty;
+    public string FullPath { get; init; } = string.Empty;
+    public string DisplayTitle { get; init; } = string.Empty;
+    public DateTime LastModified { get; init; }
+    public long FileSizeBytes { get; init; }
+
+    public string TimeLabel => LastModified.ToString("yyyy-MM-dd HH:mm");
+    public string SizeLabel => FileSizeBytes >= 1024 * 1024
+        ? $"{FileSizeBytes / (1024.0 * 1024.0):F1} MB"
+        : $"{Math.Max(1, FileSizeBytes / 1024)} KB";
+}
+
+public enum GameLaunchMethod
+{
+    Auto = 0,
+    Syringe = 1,
+    SpawnerExe = 2,
+    DirectGamemd = 3,
+    Custom = 4
+}
+
+public sealed class LauncherSettings
+{
+    public string GameDirectory { get; set; } = string.Empty;
+    public GameLaunchMethod LaunchMethod { get; set; } = GameLaunchMethod.Auto;
+    public string CustomExecutable { get; set; } = "Syringe.exe";
+    public string CustomArguments { get; set; } = "\"gamemd.exe\" -SPAWN";
+
+    public string ActiveModId { get; set; } = "cylearun";
+    public Dictionary<string, string> ModDirectories { get; set; } = new();
+
+    public string CnCNetNickname { get; set; } = string.Empty;
+    public string Username { get; set; } = "用户名test";
+    public string Clan { get; set; } = "<无战队>";
+    public string Title { get; set; } = "<称号测试>";
+
+    // Video settings synced to ra2md.ini [Video]
+    public bool SyncVideoSettingsToRa2MdIni { get; set; } = true;
+    public int ScreenWidth { get; set; } = 1920;
+    public int ScreenHeight { get; set; } = 1080;
+    public bool WindowedMode { get; set; }
+    public bool StretchMovies { get; set; } = true;
+    public string Renderer { get; set; } = "CNC-DDraw";
+
+    // Launcher UI & Win7 compatibility
+    public bool UseSoftwareRendering { get; set; }
+    public bool StartFullscreen { get; set; }
+    public bool CloseAfterLaunch { get; set; }
+    public bool EnableParallax { get; set; } = true;
+}
+
+public sealed class NetworkMatchSessionConfig
+{
+    public string LocalPlayerName { get; init; } = string.Empty;
+    public string TunnelIp { get; init; } = string.Empty;
+    public int TunnelPort { get; init; }
+    public int LocalPort { get; init; }
+    public int GameId { get; init; }
+    public bool IsHost { get; init; }
+    public int FrameSendRate { get; init; } = 4;
+    public int MaxAhead { get; init; }
+    public int Protocol { get; init; } = 2;
+}

@@ -1,0 +1,50 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{6DA03195-707A-44F8-8344-F25248BC6E09}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Cylearun.Core", "src\Cylearun.Core\Cylearun.Core.csproj", "{BB2E71E0-694F-443A-AEFF-6B8E65C88581}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Cylearun.Launcher", "src\Cylearun.Launcher\Cylearun.Launcher.csproj", "{402E489C-26C9-4F43-9CB6-CCB9500DD55E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Cylearun.Installer", "src\Cylearun.Installer\Cylearun.Installer.csproj", "{E0ECAA9F-22E2-4D9A-BF91-D458908D21B6}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{3E6B6F87-78BA-4307-B6DD-5C7CD3D31A8A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Cylearun.Core.Tests", "tests\Cylearun.Core.Tests\Cylearun.Core.Tests.csproj", "{EE9C4354-C3E1-4582-A5C7-EFABD6CBE662}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{BB2E71E0-694F-443A-AEFF-6B8E65C88581}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BB2E71E0-694F-443A-AEFF-6B8E65C88581}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BB2E71E0-694F-443A-AEFF-6B8E65C88581}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BB2E71E0-694F-443A-AEFF-6B8E65C88581}.Release|Any CPU.Build.0 = Release|Any CPU
+		{402E489C-26C9-4F43-9CB6-CCB9500DD55E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{402E489C-26C9-4F43-9CB6-CCB9500DD55E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{402E489C-26C9-4F43-9CB6-CCB9500DD55E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{402E489C-26C9-4F43-9CB6-CCB9500DD55E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E0ECAA9F-22E2-4D9A-BF91-D458908D21B6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E0ECAA9F-22E2-4D9A-BF91-D458908D21B6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E0ECAA9F-22E2-4D9A-BF91-D458908D21B6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E0ECAA9F-22E2-4D9A-BF91-D458908D21B6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EE9C4354-C3E1-4582-A5C7-EFABD6CBE662}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EE9C4354-C3E1-4582-A5C7-EFABD6CBE662}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EE9C4354-C3E1-4582-A5C7-EFABD6CBE662}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EE9C4354-C3E1-4582-A5C7-EFABD6CBE662}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{BB2E71E0-694F-443A-AEFF-6B8E65C88581} = {6DA03195-707A-44F8-8344-F25248BC6E09}
+		{402E489C-26C9-4F43-9CB6-CCB9500DD55E} = {6DA03195-707A-44F8-8344-F25248BC6E09}
+		{E0ECAA9F-22E2-4D9A-BF91-D458908D21B6} = {6DA03195-707A-44F8-8344-F25248BC6E09}
+		{EE9C4354-C3E1-4582-A5C7-EFABD6CBE662} = {3E6B6F87-78BA-4307-B6DD-5C7CD3D31A8A}
+	EndGlobalSection
+EndGlobal

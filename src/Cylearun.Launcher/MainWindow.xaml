@@ -1,0 +1,50 @@
+<Window x:Class="Cylearun.Launcher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:views="clr-namespace:Cylearun.Launcher.Views"
+        Title="Cylearun · 红色警戒2 尤里的复仇 启动器"
+        Width="1366" Height="768"
+        MinWidth="960" MinHeight="540"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        Background="#07131E"
+        KeyDown="OnWindowKeyDown"
+        MouseLeftButtonDown="OnWindowMouseLeftButtonDown"
+        Loaded="OnWindowLoaded">
+    <!-- Native Win7-11 hardware-accelerated frameless window (NO AllowsTransparency!) -->
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0"
+                            GlassFrameThickness="0"
+                            CornerRadius="0"
+                            ResizeBorderThickness="6"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Grid Background="#050E16">
+        <!-- Responsive 1920x1080 Design Stage -->
+        <Viewbox Stretch="Uniform">
+            <Grid Width="1920" Height="1080" ClipToBounds="True" x:Name="DesignStage">
+                <views:HomeView Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=Home}" />
+                <views:SkirmishView Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=Skirmish}" />
+                <views:CampaignView Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=Campaign}" />
+                <views:DifficultActivityView Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=DifficultActivity}" />
+                <views:MultiplayerLobbyView Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=MultiplayerLobby}" />
+                <views:ModHubView Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=ModHub}" />
+
+                <!-- Global Overlays -->
+                <views:GlobalOverlays />
+
+                <!-- Subtle Status Toast -->
+                <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"
+                        Background="#CC061A2B" BorderBrush="#AA39BEF1" BorderThickness="1"
+                        Padding="22,8" IsHitTestVisible="False"
+                        Visibility="{Binding StatusMessage, Converter={StaticResource NotEmptyToVis}}">
+                    <TextBlock Text="{Binding StatusMessage}" FontFamily="{DynamicResource FontBodyZh}"
+                               FontSize="16" Foreground="#DDF7FF"/>
+                </Border>
+            </Grid>
+        </Viewbox>
+    </Grid>
+</Window>

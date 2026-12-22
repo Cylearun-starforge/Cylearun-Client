@@ -1,0 +1,51 @@
+<#
+.SYNOPSIS
+    Builds self-contained Windows 7 SP1 ~ Windows 11 release packages for Cylearun YR Launcher.
+.OUTPUTS
+    dist\Cylearun-Portable-Win7-11-x64\     (64-bit self-contained folder)
+    dist\Cylearun-Portable-Win7-11-x86.zip   (32/64-bit universal Win7-11 portable archive)
+    dist\CylearunSetup-Win7-11.exe           (Single-file one-click setup installer, win-x86 self-contained)
+#>
+$ErrorActionPreference = "Stop"
+
+$repo = Split-Path -Parent $PSScriptRoot
+$launcherProj = Join-Path $repo "src\Cylearun.Launcher\Cylearun.Launcher.csproj"
+$installerProj = Join-Path $repo "src\Cylearun.Installer\Cylearun.Installer.csproj"
+$payloadZip = Join-Path $repo "src\Cylearun.Installer\payload.zip"
+$distDir = Join-Path $repo "dist"
+$pubX64 = Join-Path $distDir "Cylearun-Portable-Win7-11-x64"
+$pubX86Stage = Join-Path $distDir "_stage_x86"
+$portableX86Zip = Join-Path $distDir "Cylearun-Portable-Win7-11-x86.zip"
+$installerOut = Join-Path $distDir "_installer_stage"
+
+Write-Host "=== Cleaning dist directory ===" -ForegroundColor Cyan
+if (Test-Path $distDir) { Remove-Item $distDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+
+Write-Host "=== 1/4 Publishing Win7-11 x64 self-contained portable folder ===" -ForegroundColor Cyan
+dotnet publish $launcherProj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -o $pubX64
+if ($LASTEXITCODE -ne 0) { throw "win-x64 publish failed" }
+
+Write-Host "=== 2/4 Publishing Win7-11 x86 universal self-contained build ===" -ForegroundColor Cyan
+dotnet publish $launcherProj -c Release -r win-x86 --self-contained true -p:PublishReadyToRun=false -o $pubX86Stage
+if ($LASTEXITCODE -ne 0) { throw "win-x86 publish failed" }
+
+Write-Host "=== 3/4 Compressing universal x86 payload zip ===" -ForegroundColor Cyan
+if (Test-Path $payloadZip) { Remove-Item $payloadZip -Force }
+Compress-Archive -Path "$pubX86Stage\*" -DestinationPath $portableX86Zip -CompressionLevel Optimal
+Copy-Item $portableX86Zip $payloadZip -Force
+
+Write-Host "=== 4/4 Building single-file one-click installer CylearunSetup-Win7-11.exe ===" -ForegroundColor Cyan
+dotnet publish $installerProj -c Release -r win-x86 --self-contained true `
+    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $installerOut
+if ($LASTEXITCODE -ne 0) { throw "Installer publish failed" }
+
+Copy-Item (Join-Path $installerOut "CylearunSetup.exe") (Join-Path $distDir "CylearunSetup-Win7-11.exe") -Force
+
+# Clean temporary staging folders & embedded payload copy
+Remove-Item $pubX86Stage -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $installerOut -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $payloadZip -Force -ErrorAction SilentlyContinue
+
+Write-Host "=== Release Build Complete ===" -ForegroundColor Green
+Get-ChildItem $distDir | Select-Object Name, Length

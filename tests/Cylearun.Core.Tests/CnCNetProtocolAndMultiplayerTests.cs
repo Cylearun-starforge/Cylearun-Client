@@ -1,0 +1,412 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Cylearun.Core.Ini;
+using Cylearun.Core.Models;
+using Cylearun.Core.Net.CnCNet;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using static Cylearun.Core.Net.CnCNet.CnCNetProtocol;
+
+namespace Cylearun.Core.Tests;
+
+[TestClass]
+public sealed class CnCNetProtocolAndMultiplayerTests
+{
+    [TestMethod]
+    public void Sha1Vectors_UseAsciiLowerHexAndLittleEndian()
+    {
+        Assert.AreEqual("a9993e3647", DeriveDefaultChannelKey("abc"));
+        Assert.AreEqual(0x363e99a9u, CalculateV3PlayerId("AbC"));
+        Assert.AreEqual(CalculateV3PlayerId("joe"), CalculateV3PlayerId("JOE"));
+        var channel = GenerateGameChannelName(new Random(17));
+        Assert.IsTrue(IsValidGameRoomChannelName(channel));
+        Assert.IsFalse(IsValidGameRoomChannelName("#rooms,#other"));
+        Assert.IsFalse(IsValidGameRoomChannelName("#rooms key"));
+    }
+
+    [DataTestMethod]
+    [DataRow("用户名test", null, "test")]
+    [DataRow("A_B-[4]{}^|", null, "A_B-[4]{}^|")]
+    [DataRow("123abc", null, "CY_123abc")]
+    [DataRow("Commander", "My Nick!", "MyNick")]
+    [DataRow("-12345678901234567890", " ", "CY_-12345678901")]
+    public void NicknameFiltersInvalidCharacters(string display, string? preferred, string expected) =>
+        Assert.AreEqual(expected, SanitizeIrcNickname(display, preferred));
+
+    [TestMethod]
+    public void NicknameFallbackIsStable()
+    {
+        string nick = SanitizeIrcNickname("用户名");
+        Assert.AreEqual(11, nick.Length);
+        StringAssert.StartsWith(nick, "CY_");
+        Assert.AreEqual(nick, SanitizeIrcNickname("用户名"));
+    }
+
+    [DataTestMethod]
+    [DataRow(false, false, false, false)]
+    [DataRow(true, true, false, false)]
+    [DataRow(false, false, true, false)]
+    [DataRow(false, false, false, true)]
+    public void GameRoundTrip(bool locked, bool password, bool dynamicTunnel, bool closed)
+    {
+        var tunnels = new[]
+        {
+            new CnCNetTunnelInfo { Address = "a", Port = 80, Version = 2, PingMs = 1, Name = "V2" },
+            new CnCNetTunnelInfo { Address = "b", Port = 81, Version = 3, PingMs = -1 },
+            new CnCNetTunnelInfo { Address = "c", Port = 82, Version = 3, PingMs = 25, Name = "Fast" },
+            new CnCNetTunnelInfo { Address = "d", Port = 83, Version = 3, PingMs = 150 }
+        }.ToDictionary(t => t.EndpointKey);
+        var names = new[] { "Alice", "Bob" };
+        var line = BuildCtcpGame("8.37", 6, "#game123", "A;B", locked, password, closed, names,
+            "Map;1", "Mode;2", dynamicTunnel ? "[DYN]" : "a:80", 2, "abcdef", "opts", 1, true, true);
+        Assert.AreEqual(15, line.Split(';').Length);
+        Assert.IsTrue(TryParseCtcpGame("Alice", line, tunnels, out var room, out var isClosed));
+        Assert.IsNotNull(room);
+        Assert.AreEqual("A B", room.RoomName);
+        Assert.AreEqual("Map 1", room.MapName);
+        Assert.AreEqual("Mode 2", room.GameMode);
+        Assert.AreEqual("Alice", room.HostName);
+        Assert.AreEqual("2/6", room.PlayersSummary);
+        CollectionAssert.AreEqual(names, room.PlayerNames.ToArray());
+        Assert.AreEqual(locked, room.IsLocked);
+        Assert.AreEqual(password, room.HasPassword);
+        Assert.AreEqual(closed, isClosed);
+        Assert.AreEqual(dynamicTunnel, room.IsDynamicTunnel);
+        Assert.AreEqual(dynamicTunnel ? "Fast" : "V2", room.TunnelName);
+        Assert.AreEqual(dynamicTunnel ? "25ms" : "1ms", room.PingDisplay);
+        Assert.IsTrue(room.IsLoadedGame && room.IsLadder);
+        Assert.AreEqual(2, room.SkillLevel);
+        Assert.AreEqual("abcdef", room.MapSha1);
+        Assert.AreEqual(1, room.Difficulty);
+        Assert.IsTrue(TryParseCtcpGame("Alice", line, null, out room, out _));
+        Assert.AreEqual("--", room!.PingDisplay);
+        Assert.IsFalse(TryParseCtcpGame("Alice", line.Replace("GAME B", "GAME A"), null, out _, out _));
+        Assert.IsFalse(TryParseCtcpGame("Alice", line + ";", null, out _, out _));
+    }
+
+    [TestMethod]
+    public void MasterListFiltersPrivateMalformedAndUnsupportedRows()
+    {
+        const string raw = "address;country;countrycode;name;password;clients;maxclients;official;latitude;longitude;version;distance\n" +
+            "51.75.126.186:50001;France;FR;[EU]Hottwire.me;0;17;100;2;0;0;3;0\n" +
+            "51.75.126.186:50000;France;FR;[EU]Hottwire.me;0;14;100;2;0;0;2;0\n" +
+            "; comment\nx:1;X;XX;Private;1;1;2;0\nx:70000;X;XX;Bad;0;1;2;0\n" +
+            ":80;X;XX;Bad;0;1;2;0\nx:1;X;XX;MM;0;1;2;0;0;0;4;0";
+        var list = CnCNetTunnelService.ParseMasterList(raw);
+        Assert.AreEqual(2, list.Count);
+        Assert.AreEqual(3, list[0].Version);
+        Assert.IsTrue(list[0].Official);
+        Assert.AreEqual(17, list[0].Clients);
+        Assert.AreEqual("51.75.126.186:50001", list[0].EndpointKey);
+        Assert.AreEqual(2, list[1].Version);
+        Assert.AreEqual("[FR] [EU]Hottwire.me (--) [v2]", list[1].DisplayText);
+    }
+
+    [TestMethod]
+    public void NetworkSpawn_SeparatesLocalOrderingFromHouseOrdering()
+    {
+        var slots = new[]
+        {
+            new PlayerSlot { State = SlotState.Bot, ColorIndex = 0, FactionId = "fue", Team = PlayerTeam.B, SpawnLocation = 5 },
+            new PlayerSlot { State = SlotState.Human, Username = "Peer", ColorIndex = 2, SpawnLocation = 3,
+                Team = PlayerTeam.B, RemoteIp = " ", RemotePort = 2345, FactionId = "observer" },
+            new PlayerSlot { State = SlotState.Human, Username = "Me", FactionId = "soviet", ColorIndex = 6, SpawnLocation = 4, IsLocalPlayer = true }
+        };
+        var config = new NetworkMatchSessionConfig { LocalPlayerName = "Peer", TunnelIp = "127.0.0.1", TunnelPort = 5555,
+            LocalPort = 1234, GameId = 445, IsHost = true, MaxAhead = 12, FrameSendRate = 6, Protocol = 1 };
+        var ini = SpawnIniBuilder.BuildMatchIni(slots, new(), null, randomSeed: 313, networkSession: config);
+        foreach (var entry in new[] { "IsSinglePlayer=No", "PlayerCount=2", "GameID=445", "Port=1234", "Host=Yes",
+            "Seed=313", "FrameSendRate=6", "Protocol=1", "MaxAhead=12", "Name=Me", "Color=6" })
+        {
+            var pair = entry.Split('=');
+            Assert.AreEqual(pair[1], ini.GetValue("Settings", pair[0]), pair[0]);
+        }
+        Assert.AreEqual("127.0.0.1", ini.GetValue("Tunnel", "Ip"));
+        Assert.AreEqual("5555", ini.GetValue("Tunnel", "Port"));
+        Assert.AreEqual("Peer", ini.GetValue("Other1", "Name"));
+        Assert.AreEqual("0.0.0.0", ini.GetValue("Other1", "Ip"));
+        Assert.AreEqual("2345", ini.GetValue("Other1", "Port"));
+        Assert.IsTrue(ini.GetBool("Other1", "IsSpectator"));
+        Assert.IsTrue(ini.GetBool("IsSpectator", "Multi1"));
+        Assert.AreEqual("2", ini.GetValue("SpawnLocations", "Multi1"));
+        Assert.AreEqual("3", ini.GetValue("SpawnLocations", "Multi2"));
+        Assert.AreEqual("4", ini.GetValue("SpawnLocations", "Multi3"));
+        Assert.AreEqual("6", ini.GetValue("HouseCountries", "Multi3"));
+        Assert.AreEqual("0", ini.GetValue("HouseColors", "Multi3"));
+        Assert.AreEqual("2", ini.GetValue("Multi1_Alliances", "HouseAllyOne"));
+        Assert.AreEqual("0", ini.GetValue("Multi3_Alliances", "HouseAllyOne"));
+        slots[2].IsLocalPlayer = false;
+        var other = SpawnIniBuilder.BuildMatchIni(slots, new(), null, randomSeed: 313,
+            networkSession: new() { LocalPlayerName = "pEeR" });
+        Assert.AreEqual("Peer", other.GetValue("Settings", "Name"));
+        Assert.AreEqual("1", ini.GetValue("Settings", "Side"));
+        Assert.AreEqual("1", other.GetValue("Other1", "Side"));
+        Assert.IsFalse(other.ContainsSection("Tunnel"));
+        Assert.IsFalse(other.GetSection("Settings")!.ContainsKey("MaxAhead"));
+    }
+
+    [TestMethod]
+    public void ParsesRecordedLiveYurisRevengeGameBroadcastWithoutRoundTripHelper()
+    {
+        const string recordedWire =
+            "GAME B;8.37;8;#cncnet-yr-game9182736;ARKK (#.REDZONE 3vs3 - [$-SELL FOR CASH-$]);" +
+            "01000;HostAlpha,BuddyBeta;[8] Winter Wind;Standard;45.76.102.31:50001;0;2;" +
+            "0123456789abcdef0123456789abcdef01234567;1,2,3;0";
+
+        var tunnels = new Dictionary<string, CnCNetTunnelInfo>
+        {
+            ["45.76.102.31:50001"] = new CnCNetTunnelInfo
+            {
+                Address = "45.76.102.31",
+                Port = 50001,
+                Name = "CnCNet Japan",
+                CountryCode = "JP",
+                Version = 3,
+                PingMs = 113
+            }
+        };
+
+        Assert.IsTrue(TryParseCtcpGame("HostAlpha", recordedWire, tunnels, out var room, out var isClosed));
+        Assert.IsNotNull(room);
+        Assert.IsFalse(isClosed);
+        Assert.AreEqual("#cncnet-yr-game9182736", room.ChannelName);
+        Assert.AreEqual("ARKK (#.REDZONE 3vs3 - [$-SELL FOR CASH-$])", room.RoomName);
+        Assert.AreEqual("HostAlpha", room.HostName);
+        Assert.AreEqual("[8] Winter Wind", room.MapName);
+        Assert.AreEqual("Standard", room.GameMode);
+        Assert.AreEqual(2, room.CurrentPlayers);
+        Assert.AreEqual(8, room.MaxPlayers);
+        Assert.AreEqual("2/8", room.PlayersSummary);
+        Assert.IsFalse(room.IsLocked);
+        Assert.IsTrue(room.HasPassword);
+        Assert.AreEqual("CnCNet Japan", room.TunnelName);
+        Assert.AreEqual("113ms", room.PingDisplay);
+        CollectionAssert.AreEqual(new[] { "HostAlpha", "BuddyBeta" }, room.PlayerNames.ToArray());
+    }
+
+    [TestMethod]
+    public async Task ConnectJoinsOfficialYrChatWithPublicKeyAndGameChannels()
+    {
+        using var timeout = new CancellationTokenSource(8000);
+        var ct = timeout.Token;
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            using var http = new HttpClient(new TunnelHandler
+            {
+                List = "127.0.0.1:50001;Test;CN;Local;0;0;8;1;0;0;3;0"
+            });
+            using var irc = new CnCNetIrcClient(new[] { ("127.0.0.1", new[] { port }) });
+            using var lobby = new CnCNetLobbyCoordinator(irc, new CnCNetTunnelService(http));
+
+            var connectTask = lobby.ConnectAsync("用户名test", null, null, ct);
+            using var server = await listener.AcceptTcpClientAsync(ct);
+            using var input = new StreamReader(server.GetStream(), Encoding.UTF8, false);
+            using var output = new StreamWriter(server.GetStream(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\r\n" };
+
+            await input.ReadLineAsync().WaitAsync(ct); // USER
+            await input.ReadLineAsync().WaitAsync(ct); // NICK
+            await output.WriteLineAsync(":server 001 test :Welcome");
+
+            var joins = new List<string>();
+            for (int i = 0; i < 3; i++)
+            {
+                var line = (await input.ReadLineAsync().WaitAsync(ct))!;
+                joins.Add(line);
+            }
+
+            await connectTask;
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    "JOIN #cncnet-yr ra1-derp",
+                    "JOIN #cncnet-yr-games",
+                    "JOIN #cylearun"
+                },
+                joins);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [TestMethod]
+    public async Task BridgeFramesBothDirectionsAndRejectsUnrelatedTraffic()
+    {
+        using var timeout = new CancellationTokenSource(5000);
+        var ct = timeout.Token;
+        using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var game = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        const uint me = 0x12345678, peer = 0x87654321;
+        using var bridge = new V3LocalTunnelBridge(me, (IPEndPoint)server.Client.LocalEndPoint!,
+            new[] { (peer, (ushort)0x1234) });
+        bridge.Start();
+        Assert.IsTrue(bridge.IsRunning);
+        var registration = await server.ReceiveAsync(ct);
+        Assert.AreEqual(me, BinaryPrimitives.ReadUInt32LittleEndian(registration.Buffer));
+        var local = new IPEndPoint(IPAddress.Loopback, bridge.LocalBridgePort);
+        await game.SendAsync(new byte[4], local, ct);
+        byte[] packet = { 0, 1, 0x12, 0x34, 7, 9 };
+        await game.SendAsync(packet, local, ct);
+        var frame = await server.ReceiveAsync(ct);
+        Assert.AreEqual(me, BinaryPrimitives.ReadUInt32LittleEndian(frame.Buffer));
+        Assert.AreEqual(peer, BinaryPrimitives.ReadUInt32LittleEndian(frame.Buffer.AsSpan(4)));
+        CollectionAssert.AreEqual(packet, frame.Buffer[8..]);
+        var response = new byte[11];
+        BinaryPrimitives.WriteUInt32LittleEndian(response.AsSpan(4), me);
+        await server.SendAsync(response, frame.RemoteEndPoint, ct);
+        BinaryPrimitives.WriteUInt32LittleEndian(response, peer);
+        BinaryPrimitives.WriteUInt32LittleEndian(response.AsSpan(4), peer);
+        await server.SendAsync(response, frame.RemoteEndPoint, ct);
+        BinaryPrimitives.WriteUInt32LittleEndian(response.AsSpan(4), me);
+        response[8] = 42;
+        await server.SendAsync(response, frame.RemoteEndPoint, ct);
+        CollectionAssert.AreEqual(new byte[] { 42, 0, 0 }, (await game.ReceiveAsync(ct)).Buffer);
+        bridge.Stop();
+        Assert.IsFalse(bridge.IsRunning);
+    }
+
+    [TestMethod]
+    public async Task IrcRegistrationPingNamesAndGameNoticesOverLoopback()
+    {
+        using var timeout = new CancellationTokenSource(8000);
+        var ct = timeout.Token;
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            using var irc = new CnCNetIrcClient(new[] { ("127.0.0.1", new[] { ((IPEndPoint)listener.LocalEndpoint).Port }) });
+            using var lobby = new CnCNetLobbyCoordinator(irc);
+            var names = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var opened = new TaskCompletionSource<MultiplayerRoomInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lobby.UsersUpdated += (_, n) => names.TrySetResult(n);
+            lobby.RoomsUpdated += rooms =>
+            {
+                if (rooms.Count == 1) opened.TrySetResult(rooms[0]);
+                else closed.TrySetResult(true);
+            };
+            var connect = irc.ConnectAsync("Alice", "8.37", ct);
+            using var server = await listener.AcceptTcpClientAsync(ct);
+            using var input = new StreamReader(server.GetStream(), Encoding.UTF8, false);
+            using var output = new StreamWriter(server.GetStream(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\r\n" };
+            StringAssert.Matches((await input.ReadLineAsync().WaitAsync(ct))!, new(@"^USER yr\.[0-9a-f]{9} 0 \* :8\.37 yr CnCNet$"));
+            Assert.AreEqual("NICK Alice", await input.ReadLineAsync().WaitAsync(ct));
+            await output.WriteLineAsync(":server 433 * Alice :In use");
+            string retry = (await input.ReadLineAsync().WaitAsync(ct))!;
+            StringAssert.StartsWith(retry, "NICK Alice");
+            Assert.AreNotEqual("NICK Alice", retry);
+            await output.WriteLineAsync($":server 001 {retry[5..]} :Welcome");
+            await connect;
+            await output.WriteLineAsync("PING :token");
+            Assert.AreEqual("PONG :token", await input.ReadLineAsync().WaitAsync(ct));
+            await output.WriteLineAsync(":server 353 me = #lobby :@Alice +Bob");
+            await output.WriteLineAsync(":server 353 me = #lobby :Carl");
+            await output.WriteLineAsync(":server 366 me #lobby :End");
+            CollectionAssert.AreEqual(new[] { "Alice", "Bob", "Carl" }, (await names.Task.WaitAsync(ct)).ToArray());
+            string line = BuildCtcpGame("8.37", 4, "#game123", "测试", false, false, false, new[] { "Bob" }, "Map", "Mode", "[DYN]");
+            await output.WriteLineAsync($":Bob!user@host NOTICE {YrGamesChannel} :\u0001{line}\u0001");
+            Assert.AreEqual("测试", (await opened.Task.WaitAsync(ct)).RoomName);
+            await output.WriteLineAsync($":Bob!user@host PRIVMSG {YrGamesChannel} :\u0001{line.Replace(";00000;", ";00100;")}\u0001");
+            Assert.IsTrue(await closed.Task.WaitAsync(ct));
+            await irc.DisconnectAsync();
+            Assert.IsFalse(irc.IsConnected);
+        }
+        finally { listener.Stop(); }
+    }
+
+    private sealed class TunnelHandler : HttpMessageHandler
+    {
+        public string List { get; init; } = "";
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsoluteUri == MasterTunnelListUrl)
+                return Task.FromResult(new HttpResponseMessage { Content = new StringContent(List) });
+            Assert.AreEqual("/request?clients=2", request.RequestUri.PathAndQuery);
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent("[101, 202]") });
+        }
+    }
+
+    [DataTestMethod]
+    [DataRow(2)]
+    [DataRow(3)]
+    public async Task HostAndGuestReceiveMatchingLaunchSettings(int version)
+    {
+        using var timeout = new CancellationTokenSource(15000);
+        var ct = timeout.Token;
+        using var tunnel = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var endpoint = (IPEndPoint)tunnel.Client.LocalEndPoint!;
+        using var http = new HttpClient(new TunnelHandler { List = $"{endpoint};Test;XX;Local;0;0;8;1;0;0;{version};0" });
+        var service = new CnCNetTunnelService(http);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var servers = new[] { ("127.0.0.1", new[] { ((IPEndPoint)listener.LocalEndpoint).Port }) };
+            using var alice = new CnCNetIrcClient(servers);
+            using var bob = new CnCNetIrcClient(servers);
+            using var host = new CnCNetLobbyCoordinator(alice, service);
+            using var guest = new CnCNetLobbyCoordinator(bob, service);
+            async Task<TcpClient> Register(CnCNetIrcClient client, string nick)
+            {
+                var registration = client.ConnectAsync(nick, "8.37", ct);
+                var socket = await listener.AcceptTcpClientAsync(ct);
+                await socket.GetStream().WriteAsync(Encoding.ASCII.GetBytes($":server 001 {nick} :Welcome\r\n"), ct);
+                await registration.WaitAsync(ct);
+                return socket;
+            }
+
+            using var sender = await Register(alice, "Alice");
+            using var receiver = await Register(bob, "Bob");
+            using var input = new StreamReader(sender.GetStream());
+            using var output = new StreamWriter(receiver.GetStream(), new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = true };
+            var probe = guest.RefreshTunnelsAsync(ct: ct);
+            var request = await tunnel.ReceiveAsync(ct);
+            Assert.AreEqual(version == 3 ? 50 : 20, request.Buffer.Length);
+            await tunnel.SendAsync(request.Buffer, request.RemoteEndPoint, ct);
+            await probe;
+            Assert.IsTrue(guest.Tunnels.Single().PingMs > 0);
+            await host.CreateRoomAsync("Test", 4, null, guest.Tunnels.Single(), "Map", "sha", "Mode", ct);
+            var room = host.ActiveRoom!.Room;
+            await guest.JoinRoomAsync(room, ct: ct);
+            var slots = new[]
+            {
+                new PlayerSlot { State = SlotState.Human, Username = "Alice", ColorIndex = 4, SpawnLocation = 2 },
+                new PlayerSlot { State = SlotState.Human, Username = "Bob", ColorIndex = 2, SpawnLocation = 7 },
+                new PlayerSlot { State = SlotState.Bot, FactionId = "fue", ColorIndex = 1 }
+            };
+            IniDocument? hostIni = null;
+            var ready = new TaskCompletionSource<IniDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.MatchLaunchReady += (ini, _, _) => hostIni = ini;
+            guest.MatchLaunchReady += (ini, _, _) => ready.TrySetResult(ini);
+            guest.JoinError += error => ready.TrySetException(new InvalidOperationException(error));
+            await host.LaunchHostedMatchAsync(slots, new() { Credits = 14400 }, new() { DisplayName = "地图" }, 567, ct);
+            while (await input.ReadLineAsync().WaitAsync(ct) is string line)
+            {
+                if (!line.StartsWith("NOTICE " + room.ChannelName + " ", StringComparison.Ordinal)) continue;
+                await output.WriteLineAsync(":Alice!user@host " + line);
+                if (line.Contains("STARTV" + version)) break;
+            }
+            var guestIni = await ready.Task.WaitAsync(ct);
+            Assert.IsNotNull(hostIni);
+            Assert.AreEqual("Alice", hostIni.GetValue("Settings", "Name"));
+            Assert.AreEqual("Bob", guestIni.GetValue("Settings", "Name"));
+            Assert.AreEqual("No", guestIni.GetValue("Settings", "Host"));
+            Assert.AreEqual("567", guestIni.GetValue("Settings", "Seed"));
+            Assert.AreEqual("地图", guestIni.GetValue("Settings", "MapName"));
+            Assert.AreEqual("14400", guestIni.GetValue("Settings", "Credits"));
+            Assert.AreEqual(hostIni.GetValue("Settings", "GameID"), guestIni.GetValue("Settings", "GameID"));
+            Assert.AreEqual(hostIni.GetValue("Settings", "Side"), guestIni.GetValue("Other1", "Side"));
+            Assert.AreEqual("6", guestIni.GetValue("SpawnLocations", "Multi1"));
+            Assert.AreEqual("6", guestIni.GetValue("HouseCountries", "Multi3"));
+            Assert.AreEqual(version == 3 ? 2 : 202, guestIni.GetInt("Settings", "Port"));
+            Assert.AreEqual(hostIni.GetInt("Other1", "Port"), guestIni.GetInt("Settings", "Port"));
+        }
+        finally { listener.Stop(); }
+    }
+}

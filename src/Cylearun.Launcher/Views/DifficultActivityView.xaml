@@ -1,0 +1,262 @@
+<UserControl x:Class="Cylearun.Launcher.Views.DifficultActivityView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
+             Width="1920" Height="1080">
+    <Grid ClipToBounds="True">
+        <!-- Atmospheric Alley Silhouette Background -->
+        <controls:ParallaxStage BackLayerPath="DifficultActivity/background.png"
+                                MidLayerPath="DifficultActivity/man.png"
+                                TopLayerPath="Basic/background_top.png"
+                                ParallaxEnabled="{Binding EnableParallax}" />
+
+        <!-- ==================== HUB: 3 Staggered Raid Nodes (matching preview_2.png) ==================== -->
+        <Canvas Width="1920" Height="1080"
+                Visibility="{Binding IsRaidRoomOpen, Converter={StaticResource InvBoolToVis}}">
+            <!-- Raid Old Haunt (Top) -->
+            <Button Canvas.Left="290" Canvas.Top="116" Width="760" Height="270"
+                    Command="{Binding OpenRaidCommand}" CommandParameter="{Binding RaidMissions[0]}"
+                    Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="Node">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Image Source="{Binding Source='DifficultActivity/raid/old_haunt_logo.png', Converter={StaticResource AssetImg}}"
+                                       Width="258" Height="258" Stretch="Uniform"/>
+                                <Image Source="{Binding Source='DifficultActivity/raid/old_haunt.png', Converter={StaticResource AssetImg}}"
+                                       Width="360" Height="142" Stretch="Uniform" Margin="20,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Node" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect Color="#95C8D8" BlurRadius="26" ShadowDepth="0" Opacity="0.8"/>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
+
+            <!-- Raid Sun Temple (Middle-Left) -->
+            <Button Canvas.Left="114" Canvas.Top="410" Width="760" Height="270"
+                    Command="{Binding OpenRaidCommand}" CommandParameter="{Binding RaidMissions[1]}"
+                    Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="Node">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Image Source="{Binding Source='DifficultActivity/raid/sum_temple_logo.png', Converter={StaticResource AssetImg}}"
+                                       Width="258" Height="258" Stretch="Uniform"/>
+                                <Image Source="{Binding Source='DifficultActivity/raid/sum_temple.png', Converter={StaticResource AssetImg}}"
+                                       Width="360" Height="142" Stretch="Uniform" Margin="20,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Node" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect Color="#B8D48C" BlurRadius="26" ShadowDepth="0" Opacity="0.8"/>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
+
+            <!-- Raid Storm (Bottom) -->
+            <Button Canvas.Left="290" Canvas.Top="704" Width="760" Height="270"
+                    Command="{Binding OpenRaidCommand}" CommandParameter="{Binding RaidMissions[2]}"
+                    Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="Node">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Image Source="{Binding Source='DifficultActivity/raid/storm-logo.png', Converter={StaticResource AssetImg}}"
+                                       Width="258" Height="258" Stretch="Uniform"/>
+                                <Image Source="{Binding Source='DifficultActivity/raid/storm.png', Converter={StaticResource AssetImg}}"
+                                       Width="360" Height="142" Stretch="Uniform" Margin="20,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Node" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect Color="#39BEF1" BlurRadius="26" ShadowDepth="0" Opacity="0.85"/>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
+
+            <!-- Top-right User Card -->
+            <controls:UserProfileCard Canvas.Left="1394" Canvas.Top="48" Width="430" Height="250"
+                                      Username="{Binding Username}" Clan="{Binding Clan}" PlayerTitle="{Binding PlayerTitle}"
+                                      ShowLogout="False" x:Name="RaidUserCard"/>
+
+            <!-- Back to Home -->
+            <Button Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+                    Command="{Binding BackToHomeCommand}">
+                <StackPanel>
+                    <TextBlock Text="返回主菜单" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
+                    <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+        </Canvas>
+
+        <!-- ==================== OVERLAY: 突袭房间界面 RAID ROOM ==================== -->
+        <Grid Background="#DC030B14"
+              Visibility="{Binding IsRaidRoomOpen, Converter={StaticResource BoolToVis}}">
+            <Canvas Width="1920" Height="1080">
+                <!-- Header -->
+                <StackPanel Canvas.Left="76" Canvas.Top="34" Orientation="Horizontal">
+                    <TextBlock Text="突袭模式" FontFamily="{DynamicResource FontTitleZh}" FontSize="38" Foreground="White"/>
+                    <TextBlock Text="RAID" FontFamily="{DynamicResource FontEnMarske}" FontSize="26" Foreground="#7FE3FF" Margin="14,8,24,0"/>
+                    <TextBlock Text="{Binding ActiveRaid.TitleZh}" FontFamily="{DynamicResource FontBodyZh}" FontSize="24" Foreground="#C8EEFA" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
+                </StackPanel>
+
+                <!-- Left: 6 Co-op Slots -->
+                <ScrollViewer Canvas.Left="54" Canvas.Top="104" Width="610" Height="910"
+                              VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding RaidSlots}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <controls:PlayerSlotRow />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- Center-Top: Raid Map Preview -->
+                <Border Canvas.Left="724" Canvas.Top="104" Width="776" Height="420"
+                        Background="#CC061320" BorderBrush="#AA39BEF1" BorderThickness="2">
+                    <Grid>
+                        <Image Source="{Binding SelectedMap.CoverImagePath, Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Opacity="0.88"/>
+                        <Border VerticalAlignment="Bottom" Background="#99000000" Padding="18,10">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding ActiveRaid.ModeLabel}" FontFamily="{DynamicResource FontTitleZh}" FontSize="22" Foreground="#FFC847"/>
+                                <TextBlock Text="{Binding ActiveRaid.TitleZh}" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White"/>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- Start Button + Room Checkboxes -->
+                <Button Canvas.Left="744" Canvas.Top="552" Width="304" Height="96"
+                        Style="{StaticResource TacticalActionButtonStyle}"
+                        Command="{Binding StartRaidMatchCommand}">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="开始游戏" FontFamily="{DynamicResource FontTitleZh}" FontSize="32" Foreground="White" HorizontalAlignment="Center"/>
+                        <TextBlock Text="-S-T-A-R-T-" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <StackPanel Canvas.Left="1080" Canvas.Top="552" Width="400">
+                    <CheckBox Content="锁定房间" IsChecked="{Binding RaidRoomLocked}" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                    <CheckBox Content="自动锁定" IsChecked="{Binding RaidAutoLock}" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                    <CheckBox Content="允许大厅显示该房间" IsChecked="{Binding RaidShowInLobby}" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                </StackPanel>
+
+                <!-- Room Chat Box -->
+                <Border Canvas.Left="724" Canvas.Top="672" Width="776" Height="340"
+                        Background="#CC051320" BorderBrush="#8839BEF1" BorderThickness="1" Padding="16">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="46"/>
+                        </Grid.RowDefinitions>
+                        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding RaidChatLines}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" FontFamily="{DynamicResource FontBodyZh}" FontSize="16"
+                                                   Foreground="#D6F1F8" Margin="0,3" TextWrapping="Wrap"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <Grid Grid.Row="1" Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="100"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding RaidChatInput, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource SciFiTextBoxStyle}" Margin="0,0,8,0"/>
+                            <Button Grid.Column="1" Content="发送" Style="{StaticResource HudPillButtonStyle}"
+                                    Command="{Binding SendRaidChatCommand}"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- Right Column -->
+                <Border Canvas.Left="1584" Canvas.Top="104" Width="284" Padding="16"
+                        Background="#CC071828" BorderBrush="#9939BEF1" BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock Text="当前模式：" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#9CE2F5"/>
+                        <TextBlock Text="{Binding ActiveRaid.ModeLabel}" FontFamily="{DynamicResource FontTitleZh}" FontSize="26" Foreground="#FFC847" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <controls:AlphaImageButton Canvas.Left="1584" Canvas.Top="234" Width="284" Height="214"
+                                           ImageSourcePath="Game/satellite.png" EnableAlphaHitTest="False"
+                                           Click="OnToggleBriefClick">
+                    <Grid>
+                        <Image Source="{Binding Source='Game/satellite_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="6" Opacity="0.55"/>
+                        <StackPanel VerticalAlignment="Top" HorizontalAlignment="Left" Margin="22,22,0,0">
+                            <TextBlock Text="任务简报" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White"/>
+                            <TextBlock Text="BRIEF" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5"/>
+                        </StackPanel>
+                    </Grid>
+                </controls:AlphaImageButton>
+
+                <controls:AlphaImageButton Canvas.Left="1584" Canvas.Top="468" Width="284" Height="214"
+                                           ImageSourcePath="Game/change_map.png" EnableAlphaHitTest="False"
+                                           Command="{Binding NavigateCommand}" CommandParameter="Settings">
+                    <Grid>
+                        <Image Source="{Binding Source='Game/change_map_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="6" Opacity="0.55"/>
+                        <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="22,0,0,22">
+                            <TextBlock Text="More Settings" FontFamily="{DynamicResource FontEnMarske}" FontSize="17" Foreground="#9CE2F5"/>
+                            <TextBlock Text="房间设置" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White"/>
+                        </StackPanel>
+                    </Grid>
+                </controls:AlphaImageButton>
+
+                <Button Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+                        Command="{Binding CloseRaidRoomCommand}">
+                    <StackPanel>
+                        <TextBlock Text="返回上层" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
+                        <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </Canvas>
+
+            <!-- Mission Briefing Modal -->
+            <Grid Background="#DD02080E"
+                  Visibility="{Binding IsRaidBriefOpen, Converter={StaticResource BoolToVis}}">
+                <Border Width="860" Padding="42" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        Background="#EE071A2A" BorderBrush="#CC39BEF1" BorderThickness="2">
+                    <StackPanel>
+                        <TextBlock Text="{Binding ActiveRaid.TitleZh}" FontFamily="{DynamicResource FontTitleZh}" FontSize="36" Foreground="White"/>
+                        <TextBlock Text="{Binding ActiveRaid.TitleEn}" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#7FE3FF" Margin="0,4,0,20"/>
+                        <TextBlock Text="{Binding ActiveRaid.Briefing}" FontFamily="{DynamicResource FontBodyZh}" FontSize="20" Foreground="#DDEEF5" TextWrapping="Wrap" LineHeight="34" Margin="0,0,0,22"/>
+                        <TextBlock Text="核心行动目标：" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="#FFC847" Margin="0,0,0,10"/>
+                        <ItemsControl ItemsSource="{Binding ActiveRaid.Objectives}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding StringFormat='• {0}'}" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#D4F2FA" Margin="0,4"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button Content="关闭简报" Style="{StaticResource HudPillButtonStyle}" Width="160" Height="46" HorizontalAlignment="Right" Margin="0,26,0,0"
+                                Click="OnToggleBriefClick"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

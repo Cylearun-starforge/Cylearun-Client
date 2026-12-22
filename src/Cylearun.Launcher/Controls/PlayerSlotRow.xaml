@@ -1,0 +1,192 @@
+<UserControl x:Class="Cylearun.Launcher.Controls.PlayerSlotRow"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="575" Height="106" Margin="0,0,0,10">
+    <Grid>
+        <!-- Main slot content container shifted right of avatar -->
+        <Grid Margin="72,6,0,6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="228"/>
+                <ColumnDefinition Width="52"/>
+                <ColumnDefinition Width="178"/>
+                <ColumnDefinition Width="42"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Player Name Card -->
+            <Grid Grid.Column="0">
+                <Image Source="{Binding Source='User/info_card_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                <Image Source="{Binding CardAsset, Converter={StaticResource AssetImg}}"
+                       Stretch="UniformToFill" Margin="7" Opacity="0.88"
+                       Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
+
+                <!-- Human info -->
+                <StackPanel Margin="26,8,16,8" VerticalAlignment="Center"
+                            Visibility="{Binding IsHuman, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding DisplayName}"
+                               FontFamily="{DynamicResource FontTitleZh}" FontSize="22"
+                               Foreground="White" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding Clan}"
+                               FontFamily="{DynamicResource FontBodyZh}" FontSize="14"
+                               Foreground="#C9EBF5" Margin="0,2,0,0"/>
+                    <TextBlock Text="{Binding Title}"
+                               FontFamily="{DynamicResource FontBodyZh}" FontSize="14"
+                               Foreground="#9BD3E6"/>
+                </StackPanel>
+
+                <!-- Bot info -->
+                <StackPanel Margin="26,8,10,8" VerticalAlignment="Center"
+                            Visibility="{Binding IsBot, Converter={StaticResource BoolToVis}}">
+                    <Button Command="{Binding CycleDifficultyCommand}"
+                            Background="Transparent" BorderThickness="0" Padding="0"
+                            HorizontalAlignment="Left" Cursor="Hand"
+                            ToolTip="点击切换 AI 难度（冷酷 / 中等 / 简单）">
+                        <TextBlock Text="{Binding DisplayName}"
+                                   FontFamily="{DynamicResource FontTitleZh}" FontSize="21"
+                                   Foreground="White"/>
+                    </Button>
+                    <ComboBox ItemsSource="{Binding BotStyles}"
+                              SelectedItem="{Binding BotStyle}"
+                              Style="{StaticResource SciFiComboBoxStyle}"
+                              Height="28" FontSize="13" Margin="0,6,0,0"/>
+                </StackPanel>
+
+                <!-- Empty label -->
+                <Button Command="{Binding CycleStateCommand}"
+                        Background="Transparent" BorderThickness="0" Cursor="Hand"
+                        Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}"
+                        ToolTip="点击添加电脑/玩家">
+                    <TextBlock Text="空位"
+                               FontFamily="{DynamicResource FontTitleZh}" FontSize="22"
+                               Foreground="#99A8BDC6" Margin="-68,0,0,0"/>
+                </Button>
+            </Grid>
+
+            <!-- Team & Rank Badge Column -->
+            <Grid Grid.Column="1" Margin="-14,0,-14,0" Panel.ZIndex="4">
+                <!-- Human level badge -->
+                <Grid Width="58" Height="58" VerticalAlignment="Center" HorizontalAlignment="Center"
+                      Visibility="{Binding IsHuman, Converter={StaticResource BoolToVis}}">
+                    <Image Source="{Binding Source='User/level_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                    <Image Source="{Binding Source='User/level.png', Converter={StaticResource AssetImg}}" Stretch="Uniform" Margin="8"/>
+                </Grid>
+
+                <!-- Team ribbon click-to-cycle -->
+                <Button Command="{Binding CycleTeamCommand}" Cursor="Hand"
+                        Width="34" Height="52" VerticalAlignment="Top" HorizontalAlignment="Center"
+                        Margin="0,-8,0,0" Background="Transparent" BorderThickness="0"
+                        ToolTip="点击切换队伍 (无 / A / B / C / D)"
+                        Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Grid>
+                                <Image Source="{Binding TeamAsset, Converter={StaticResource AssetImg}}" Stretch="Uniform"
+                                       Visibility="{Binding HasTeam, Converter={StaticResource BoolToVis}}"/>
+                                <Border Background="#99081B2B" BorderBrush="#6639BEF1" BorderThickness="1"
+                                        Width="24" Height="24" VerticalAlignment="Top" Margin="0,6,0,0"
+                                        Visibility="{Binding HasTeam, Converter={StaticResource InvBoolToVis}}">
+                                    <TextBlock Text="-" Foreground="#88C8DC" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                            </Grid>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </Grid>
+
+            <!-- Faction Card (click to open SideSelectOverlay) -->
+            <Button Grid.Column="2" Command="{Binding OpenSideSelectCommand}" Cursor="Hand"
+                    Background="Transparent" BorderThickness="0" Padding="0"
+                    ToolTip="点击选择阵营">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="SideRoot">
+                            <Image Source="{Binding Source='Game/side_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                            <Image Source="{Binding FactionCardAsset, Converter={StaticResource AssetImg}}"
+                                   Stretch="UniformToFill" Margin="7" Opacity="0.9"/>
+                            <Border Margin="7" Background="#55000000"/>
+                            <StackPanel VerticalAlignment="Bottom" Margin="20,0,10,10">
+                                <TextBlock Text="{Binding FactionNameZh}"
+                                           FontFamily="{DynamicResource FontTitleZh}" FontSize="20"
+                                           Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding FactionNameEn}"
+                                           FontFamily="{DynamicResource FontEnMarske}" FontSize="13"
+                                           Foreground="#A8E2F5"/>
+                            </StackPanel>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SideRoot" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect Color="#39BEF1" BlurRadius="12" ShadowDepth="0" Opacity="0.65"/>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
+
+            <!-- Spawn Location & Color Swatches -->
+            <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}">
+                <Button Command="{Binding CycleSpawnCommand}" Width="38" Height="38" Margin="0,0,0,4"
+                        Cursor="Hand" ToolTip="点击切换出生点位 (R=随机 / 1..N)">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Grid>
+                                <Image Source="{Binding Source='Game/right_selector_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                                <TextBlock Text="{Binding SpawnText}"
+                                           FontFamily="{DynamicResource FontEnMarske}" FontSize="19"
+                                           Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+
+                <Button Command="{Binding CycleColorCommand}" Width="38" Height="38"
+                        Cursor="Hand" ToolTip="点击切换部队颜色">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Grid>
+                                <Image Source="{Binding Source='Game/right_selector_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                                <Rectangle Width="20" Height="20" Fill="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
+                                           Stroke="#AAFFFFFF" StrokeThickness="1"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Avatar Box on left overlapping card -->
+        <Button Command="{Binding CycleStateCommand}" Cursor="Hand"
+                Width="96" Height="96" HorizontalAlignment="Left" VerticalAlignment="Center"
+                Background="Transparent" BorderThickness="0" Padding="0" Panel.ZIndex="6"
+                ToolTip="点击切换席位类型（电脑 / 玩家 / 空位）">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Image Source="{Binding AvatarAsset, Converter={StaticResource AssetImg}}"
+                               Stretch="UniformToFill" Margin="11"
+                               Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
+                        <Image Source="{Binding Source='User/box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                    </Grid>
+                </ControlTemplate>
+            </Button.Template>
+        </Button>
+
+        <!-- BOT Tag -->
+        <Image Source="{Binding Source='Game/bot_tag.png', Converter={StaticResource AssetImg}}"
+               Width="24" Height="42" HorizontalAlignment="Left" VerticalAlignment="Top"
+               Margin="14,-2,0,0" Panel.ZIndex="8" IsHitTestVisible="False"
+               Visibility="{Binding IsBot, Converter={StaticResource BoolToVis}}"/>
+
+        <!-- Host Tag -->
+        <Border Background="#DD0B4B6B" BorderBrush="#FF39BEF1" BorderThickness="1"
+                Width="24" Height="24" HorizontalAlignment="Left" VerticalAlignment="Top"
+                Margin="14,6,0,0" Panel.ZIndex="8" IsHitTestVisible="False"
+                Visibility="{Binding IsHost, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="H" FontFamily="{DynamicResource FontEnMarske}" FontSize="14"
+                       Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+    </Grid>
+</UserControl>
