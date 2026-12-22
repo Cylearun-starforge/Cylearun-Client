@@ -66,18 +66,33 @@ public sealed class LauncherSettings
     public string CustomExecutable { get; set; } = "Syringe.exe";
     public string CustomArguments { get; set; } = "\"gamemd.exe\" -SPAWN";
 
-    public string ActiveModId { get; set; } = "cylearun";
-    public Dictionary<string, string> ModDirectories { get; set; } = new();
-
     public string CnCNetNickname { get; set; } = string.Empty;
-    public string Username { get; set; } = "用户名test";
+    public string Username { get; set; } = "指挥官";
     public string Clan { get; set; } = "<无战队>";
-    public string Title { get; set; } = "<称号测试>";
+    public string Title { get; set; } = "<先锋>";
+    public List<string> Watchlist { get; set; } = new();
+
+    public List<string> NewsFeedUrls { get; set; } = new()
+    {
+        "https://raw.githubusercontent.com/Cylearun-starforge/Cylearun-Client/main/docs/feed/news.toml"
+    };
+
+    public List<string> UpdateFeedUrls { get; set; } = new()
+    {
+        "https://api.github.com/repos/Cylearun-starforge/Cylearun-Client/releases/latest"
+    };
 
     // Video settings synced to ra2md.ini [Video]
     public bool SyncVideoSettingsToRa2MdIni { get; set; } = true;
     public int ScreenWidth { get; set; } = 1920;
     public int ScreenHeight { get; set; } = 1080;
+    public bool BorderlessWindowed { get; set; } = true;
+    public bool BackBufferInVram { get; set; } = true;
+    public int MusicVolumePercent { get; set; } = 70;
+    public int SoundVolumePercent { get; set; } = 80;
+    public int ScrollRate { get; set; } = 4;
+    public bool UnitActionLines { get; set; } = true;
+    public int UiScalePercent { get; set; } = 115;
     public bool WindowedMode { get; set; }
     public bool StretchMovies { get; set; } = true;
     public string Renderer { get; set; } = "CNC-DDraw";
@@ -87,7 +102,6 @@ public sealed class LauncherSettings
     public bool StartFullscreen { get; set; }
     public bool CloseAfterLaunch { get; set; }
     public bool EnableParallax { get; set; } = true;
-    public bool DebugMode { get; set; }
 }
 
 public sealed class NetworkMatchSessionConfig

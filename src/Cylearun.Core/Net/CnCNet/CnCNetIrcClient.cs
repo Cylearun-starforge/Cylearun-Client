@@ -5,24 +5,52 @@ namespace Cylearun.Core.Net.CnCNet;
 
 public sealed class CnCNetIrcClient : IDisposable
 {
+    private sealed class QueuedLine
+    {
+        public string Line { get; set; } = string.Empty;
+        public string? CoalesceKey { get; init; }
+        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
     private readonly (string Host, int[] Ports)[] servers;
-    private readonly SemaphoreSlim normal = new(1), writer = new(1);
+    private readonly int burstCapacity;
+    private readonly int refillIntervalMs;
+    private readonly SemaphoreSlim writer = new(1);
+    private readonly object queueLock = new();
+    private readonly List<QueuedLine> queue = new();
+    private readonly SemaphoreSlim queueSignal = new(0);
     private readonly Dictionary<string, List<string>> names = new(StringComparer.OrdinalIgnoreCase);
+
     private TcpClient? socket;
-    private long nextWrite;
+    private CancellationTokenSource? pumpCts;
+    private double tokens;
+    private long lastRefillTick;
     private bool disposed;
+
     public bool IsConnected { get; private set; }
     public string CurrentNick { get; private set; } = "";
     public string ConnectedHost { get; private set; } = "";
+
     public event Action<string>? Connected, Disconnected;
     public event Action<string, IReadOnlyList<string>>? ChannelUsersReceived;
     public event Action<string, string>? UserJoined, UserParted, UserQuit;
     public event Action<string, string, string>? UserKicked, ChatMessageReceived;
     public event Action<string, int, string>? ChannelJoinFailed;
     public event Action<string, string, string, bool>? CtcpReceived;
+    /// <summary>Raised for every raw IRC line: (isOutbound, line).</summary>
+    public event Action<bool, string>? RawTraffic;
 
-    public CnCNetIrcClient((string Host, int[] Ports)[]? servers = null) =>
+    public CnCNetIrcClient(
+        (string Host, int[] Ports)[]? servers = null,
+        int burstCapacity = 2,
+        int refillIntervalMs = 2000)
+    {
         this.servers = servers ?? CnCNetProtocol.DefaultIrcServers;
+        this.burstCapacity = Math.Max(1, burstCapacity);
+        this.refillIntervalMs = Math.Max(1, refillIntervalMs);
+        tokens = this.burstCapacity;
+        lastRefillTick = Environment.TickCount64;
+    }
 
     public async Task ConnectAsync(string nickname, string gameVersion, CancellationToken ct = default)
     {
@@ -42,17 +70,27 @@ public sealed class CnCNetIrcClient : IDisposable
                 await client.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
                 CurrentNick = nickname;
                 ConnectedHost = host;
+                lock (queueLock)
+                {
+                    tokens = burstCapacity;
+                    lastRefillTick = Environment.TickCount64;
+                }
+
                 var hash = CnCNetProtocol.CalculateSha1HexLower(nickname + Environment.MachineName)[..9];
-                await SendRawAsync($"USER yr.{hash} 0 * :{gameVersion} yr CnCNet").ConfigureAwait(false);
-                await SendRawAsync($"NICK {nickname}").ConfigureAwait(false);
+                await SendRawAsync($"USER yr.{hash} 0 * :{gameVersion} yr CnCNet", urgent: true).ConfigureAwait(false);
+                await SendRawAsync($"NICK {nickname}", urgent: true).ConfigureAwait(false);
                 var reader = new StreamReader(client.GetStream(), new UTF8Encoding(false), false);
                 names.Clear();
                 while (!IsConnected)
                 {
                     var line = await reader.ReadLineAsync().WaitAsync(timeout.Token).ConfigureAwait(false);
                     if (line == null) throw new EndOfStreamException();
+                    RawTraffic?.Invoke(false, line);
                     await HandleAsync(line).ConfigureAwait(false);
                 }
+
+                pumpCts = new CancellationTokenSource();
+                _ = PumpOutboundAsync(client, pumpCts.Token);
                 _ = ReadAsync(client, reader);
                 return;
             }
@@ -68,6 +106,68 @@ public sealed class CnCNetIrcClient : IDisposable
         throw new IOException("Unable to register with CnCNet IRC.", lastError);
     }
 
+    private async Task PumpOutboundAsync(TcpClient client, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested && socket == client)
+            {
+                await queueSignal.WaitAsync(ct).ConfigureAwait(false);
+                while (!ct.IsCancellationRequested && socket == client)
+                {
+                    int waitMs;
+                    QueuedLine? next = null;
+                    lock (queueLock)
+                    {
+                        if (queue.Count == 0) break;
+                        RefillTokensLocked();
+                        double cost = 1.0 + Math.Floor(Encoding.UTF8.GetByteCount(queue[0].Line) / 120.0) * 0.5;
+                        cost = Math.Min(cost, burstCapacity);
+                        if (tokens >= cost)
+                        {
+                            tokens -= cost;
+                            next = queue[0];
+                            queue.RemoveAt(0);
+                            waitMs = 0;
+                        }
+                        else
+                        {
+                            waitMs = Math.Max(5, (int)Math.Ceiling((cost - tokens) * refillIntervalMs));
+                        }
+                    }
+
+                    if (next == null)
+                    {
+                        await Task.Delay(waitMs, ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    try
+                    {
+                        await WriteWireAsync(client, next.Line).ConfigureAwait(false);
+                        next.Completion.TrySetResult();
+                    }
+                    catch (Exception ex)
+                    {
+                        next.Completion.TrySetException(ex);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+
+    private void RefillTokensLocked()
+    {
+        long now = Environment.TickCount64;
+        long elapsed = now - lastRefillTick;
+        if (elapsed <= 0) return;
+        tokens = Math.Min(burstCapacity, tokens + elapsed / (double)refillIntervalMs);
+        lastRefillTick = now;
+    }
+
     private async Task ReadAsync(TcpClient client, StreamReader reader)
     {
         string reason = "Connection closed";
@@ -75,7 +175,10 @@ public sealed class CnCNetIrcClient : IDisposable
         {
             using (reader)
                 while (await reader.ReadLineAsync().ConfigureAwait(false) is string line && socket == client)
+                {
+                    RawTraffic?.Invoke(false, line);
                     await HandleAsync(line).ConfigureAwait(false);
+                }
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
         {
@@ -102,7 +205,7 @@ public sealed class CnCNetIrcClient : IDisposable
         switch (args[0])
         {
             case "PING":
-                await SendRawAsync("PONG :" + text, true).ConfigureAwait(false);
+                await SendRawAsync("PONG :" + text, urgent: true).ConfigureAwait(false);
                 break;
             case "ERROR": throw new IOException(text);
             case "001":
@@ -112,7 +215,7 @@ public sealed class CnCNetIrcClient : IDisposable
                 break;
             case "433" when !IsConnected:
                 CurrentNick = CurrentNick[..Math.Min(CurrentNick.Length, 11)] + Random.Shared.Next(1000, 10000);
-                await SendRawAsync("NICK " + CurrentNick).ConfigureAwait(false);
+                await SendRawAsync("NICK " + CurrentNick, urgent: true).ConfigureAwait(false);
                 break;
             case "353" when args.Length >= 4:
                 if (!names.TryGetValue(args[3], out var list)) names[args[3]] = list = new();
@@ -142,36 +245,89 @@ public sealed class CnCNetIrcClient : IDisposable
     }
 
     public Task JoinChannelAsync(string channel, string? key = null) =>
-        SendRawAsync("JOIN " + channel + (string.IsNullOrEmpty(key) ? "" : " " + key));
-    public Task PartChannelAsync(string channel) => SendRawAsync("PART " + channel);
-    public Task SendChatAsync(string target, string text) => SendRawAsync($"PRIVMSG {target} :{text}");
-    public Task SendCtcpNoticeAsync(string target, string payload) => SendRawAsync($"NOTICE {target} :\u0001{payload}\u0001");
+        SendQueuedAsync("JOIN " + channel + (string.IsNullOrEmpty(key) ? "" : " " + key));
+    public Task PartChannelAsync(string channel) => SendQueuedAsync("PART " + channel);
+    public Task SendChatAsync(string target, string text) => SendQueuedAsync($"PRIVMSG {target} :{text}");
+    public Task SendCtcpNoticeAsync(string target, string payload, string? coalesceKey = null) =>
+        SendQueuedAsync($"NOTICE {target} :\u0001{payload}\u0001", coalesceKey);
+
+    public Task SendQueuedAsync(string line, string? coalesceKey = null, CancellationToken ct = default)
+    {
+        ValidateIrcLine(line);
+        if (socket == null) throw new InvalidOperationException("IRC disconnected.");
+        ct.ThrowIfCancellationRequested();
+
+        if (!IsConnected)
+            return SendRawAsync(line, urgent: true);
+
+        QueuedLine item;
+        lock (queueLock)
+        {
+            if (!string.IsNullOrEmpty(coalesceKey))
+            {
+                var existing = queue.FirstOrDefault(q => q.CoalesceKey == coalesceKey);
+                if (existing != null)
+                {
+                    existing.Line = line;
+                    return existing.Completion.Task;
+                }
+            }
+
+            item = new QueuedLine { Line = line, CoalesceKey = coalesceKey };
+            queue.Add(item);
+            queueSignal.Release();
+        }
+
+        return ct.CanBeCanceled ? item.Completion.Task.WaitAsync(ct) : item.Completion.Task;
+    }
 
     public async Task SendRawAsync(string line, bool urgent = false)
     {
-        if (line.Contains('\r') || line.Contains('\n') || line.Contains('\0') || Encoding.UTF8.GetByteCount(line) > 510)
-            throw new ArgumentException("Invalid IRC line.", nameof(line));
+        ValidateIrcLine(line);
         var client = socket ?? throw new InvalidOperationException("IRC disconnected.");
-        if (!urgent) await normal.WaitAsync().ConfigureAwait(false);
+        if (!urgent)
+        {
+            await SendQueuedAsync(line).ConfigureAwait(false);
+            return;
+        }
+
+        await WriteWireAsync(client, line).ConfigureAwait(false);
+    }
+
+    private async Task WriteWireAsync(TcpClient client, string line)
+    {
+        await writer.WaitAsync().ConfigureAwait(false);
         try
         {
-            long delay = nextWrite - Environment.TickCount64;
-            if (!urgent && delay > 0) await Task.Delay((int)delay).ConfigureAwait(false);
-            await writer.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                if (client != socket) throw new IOException("IRC session ended.");
-                await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes(line + "\r\n")).ConfigureAwait(false);
-                if (!urgent) nextWrite = Environment.TickCount64 + 180;
-            }
-            finally { writer.Release(); }
+            if (client != socket) throw new IOException("IRC session ended.");
+            RawTraffic?.Invoke(true, line);
+            await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes(line + "\r\n")).ConfigureAwait(false);
         }
-        finally { if (!urgent) normal.Release(); }
+        finally { writer.Release(); }
+    }
+
+    private static void ValidateIrcLine(string line)
+    {
+        if (line.Contains('\r') || line.Contains('\n') || line.Contains('\0') || Encoding.UTF8.GetByteCount(line) > 510)
+            throw new ArgumentException("Invalid IRC line.", nameof(line));
     }
 
     private void Close(TcpClient client, string reason)
     {
         if (Interlocked.CompareExchange(ref socket, null, client) != client) return;
+        try { pumpCts?.Cancel(); } catch { }
+        pumpCts?.Dispose();
+        pumpCts = null;
+
+        List<QueuedLine> pending;
+        lock (queueLock)
+        {
+            pending = new List<QueuedLine>(queue);
+            queue.Clear();
+        }
+        foreach (var item in pending)
+            item.Completion.TrySetCanceled();
+
         client.Dispose();
         IsConnected = false;
         ConnectedHost = "";
@@ -183,7 +339,7 @@ public sealed class CnCNetIrcClient : IDisposable
         if (socket is not { } client) return;
         try
         {
-            if (IsConnected) await SendRawAsync("QUIT :" + (quitMessage ?? "Leaving"), true).ConfigureAwait(false);
+            if (IsConnected) await SendRawAsync("QUIT :" + (quitMessage ?? "Leaving"), urgent: true).ConfigureAwait(false);
         }
         finally { Close(client, quitMessage ?? "Disconnected"); }
     }

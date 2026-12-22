@@ -6,12 +6,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>10.0</LangVersion>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Cylearun.Launcher</RootNamespace>
     <AssemblyName>Cylearun.Launcher</AssemblyName>
     <ApplicationIcon>Assets\Basic\Cylearun.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <NoWarn>$(NoWarn);WFAC010</NoWarn>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <Version>1.0.0</Version>
     <Product>Cylearun YR Launcher</Product>
@@ -20,8 +18,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Using Remove="System.Windows.Forms" />
-    <Using Remove="System.Drawing" />
+    <Compile Remove="**\*.Diagnostics.cs" Condition="'$(Configuration)' != 'Debug'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <ProjectReference Include="..\Cylearun.Diagnostics\Cylearun.Diagnostics.csproj" />
   </ItemGroup>
 
   <ItemGroup>

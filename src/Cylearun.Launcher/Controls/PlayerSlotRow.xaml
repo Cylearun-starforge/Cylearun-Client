@@ -39,7 +39,7 @@
                     <Button Command="{Binding CycleDifficultyCommand}"
                             Background="Transparent" BorderThickness="0" Padding="0"
                             HorizontalAlignment="Left" Cursor="Hand"
-                            ToolTip="点击切换 AI 难度（冷酷 / 中等 / 简单）">
+                            ToolTip="AI 难度">
                         <TextBlock Text="{Binding DisplayName}"
                                    FontFamily="{DynamicResource FontTitleZh}" FontSize="21"
                                    Foreground="White"/>
@@ -53,8 +53,7 @@
                 <!-- Empty label -->
                 <Button Command="{Binding CycleStateCommand}"
                         Background="Transparent" BorderThickness="0" Cursor="Hand"
-                        Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}"
-                        ToolTip="点击添加电脑/玩家">
+                        Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="空位"
                                FontFamily="{DynamicResource FontTitleZh}" FontSize="22"
                                Foreground="#99A8BDC6" Margin="-68,0,0,0"/>
@@ -74,7 +73,7 @@
                 <Button Command="{Binding CycleTeamCommand}" Cursor="Hand"
                         Width="34" Height="52" VerticalAlignment="Top" HorizontalAlignment="Center"
                         Margin="0,-8,0,0" Background="Transparent" BorderThickness="0"
-                        ToolTip="点击切换队伍 (无 / A / B / C / D)"
+                        ToolTip="队伍"
                         Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
@@ -94,8 +93,7 @@
 
             <!-- Faction Card (click to open SideSelectOverlay) -->
             <Button Grid.Column="2" Command="{Binding OpenSideSelectCommand}" Cursor="Hand"
-                    Background="Transparent" BorderThickness="0" Padding="0"
-                    ToolTip="点击选择阵营">
+                    Background="Transparent" BorderThickness="0" Padding="0">
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
                         <Grid x:Name="SideRoot">
@@ -129,7 +127,7 @@
             <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Center"
                         Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}">
                 <Button Command="{Binding CycleSpawnCommand}" Width="38" Height="38" Margin="0,0,0,4"
-                        Cursor="Hand" ToolTip="点击切换出生点位 (R=随机 / 1..N)">
+                        Cursor="Hand" ToolTip="出生点">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
                             <Grid>
@@ -143,7 +141,7 @@
                 </Button>
 
                 <Button Command="{Binding CycleColorCommand}" Width="38" Height="38"
-                        Cursor="Hand" ToolTip="点击切换部队颜色">
+                        Cursor="Hand" ToolTip="颜色">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
                             <Grid>
@@ -161,7 +159,7 @@
         <Button Command="{Binding CycleStateCommand}" Cursor="Hand"
                 Width="96" Height="96" HorizontalAlignment="Left" VerticalAlignment="Center"
                 Background="Transparent" BorderThickness="0" Padding="0" Panel.ZIndex="6"
-                ToolTip="点击切换席位类型（电脑 / 玩家 / 空位）">
+                ToolTip="席位类型">
             <Button.Template>
                 <ControlTemplate TargetType="Button">
                     <Grid>

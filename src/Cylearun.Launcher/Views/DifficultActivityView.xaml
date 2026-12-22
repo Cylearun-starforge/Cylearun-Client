@@ -100,13 +100,13 @@
                                       ShowLogout="False" x:Name="RaidUserCard"/>
 
             <!-- Back to Home -->
-            <Button Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+            <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
                     Command="{Binding BackToHomeCommand}">
                 <StackPanel>
                     <TextBlock Text="返回主菜单" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                     <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                 </StackPanel>
-            </Button>
+            </controls:AlphaImageButton>
         </Canvas>
 
         <!-- ==================== OVERLAY: 突袭房间界面 RAID ROOM ==================== -->
@@ -147,14 +147,14 @@
                 </Border>
 
                 <!-- Start Button + Room Checkboxes -->
-                <Button Canvas.Left="744" Canvas.Top="552" Width="304" Height="96"
+                <controls:AlphaImageButton Canvas.Left="744" Canvas.Top="552" Width="304" Height="96"
                         Style="{StaticResource TacticalActionButtonStyle}"
                         Command="{Binding StartRaidMatchCommand}">
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="开始游戏" FontFamily="{DynamicResource FontTitleZh}" FontSize="32" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="-S-T-A-R-T-" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
                     </StackPanel>
-                </Button>
+                </controls:AlphaImageButton>
 
                 <StackPanel Canvas.Left="1080" Canvas.Top="552" Width="400">
                     <CheckBox Content="锁定房间" IsChecked="{Binding RaidRoomLocked}" Style="{StaticResource SciFiCheckBoxStyle}"/>
@@ -203,7 +203,7 @@
                 </Border>
 
                 <controls:AlphaImageButton Canvas.Left="1584" Canvas.Top="234" Width="284" Height="214"
-                                           ImageSourcePath="Game/satellite.png" EnableAlphaHitTest="False"
+                                           ImageSourcePath="Game/satellite.png"
                                            Click="OnToggleBriefClick">
                     <Grid>
                         <Image Source="{Binding Source='Game/satellite_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="6" Opacity="0.55"/>
@@ -215,7 +215,7 @@
                 </controls:AlphaImageButton>
 
                 <controls:AlphaImageButton Canvas.Left="1584" Canvas.Top="468" Width="284" Height="214"
-                                           ImageSourcePath="Game/change_map.png" EnableAlphaHitTest="False"
+                                           ImageSourcePath="Game/change_map.png"
                                            Command="{Binding NavigateCommand}" CommandParameter="Settings">
                     <Grid>
                         <Image Source="{Binding Source='Game/change_map_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="6" Opacity="0.55"/>
@@ -226,13 +226,13 @@
                     </Grid>
                 </controls:AlphaImageButton>
 
-                <Button Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+                <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
                         Command="{Binding CloseRaidRoomCommand}">
                     <StackPanel>
                         <TextBlock Text="返回上层" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                     </StackPanel>
-                </Button>
+                </controls:AlphaImageButton>
             </Canvas>
 
             <!-- Mission Briefing Modal -->

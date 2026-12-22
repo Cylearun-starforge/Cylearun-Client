@@ -186,7 +186,7 @@ public sealed class CnCNetProtocolAndMultiplayerTests
     }
 
     [TestMethod]
-    public async Task ConnectJoinsOfficialYrChatWithPublicKeyAndGameChannels()
+    public async Task ConnectJoinsOfficialYrChatWithPublicKeyWhenDiagnosticEnabled()
     {
         using var timeout = new CancellationTokenSource(8000);
         var ct = timeout.Token;
@@ -199,10 +199,10 @@ public sealed class CnCNetProtocolAndMultiplayerTests
             {
                 List = "127.0.0.1:50001;Test;CN;Local;0;0;8;1;0;0;3;0"
             });
-            using var irc = new CnCNetIrcClient(new[] { ("127.0.0.1", new[] { port }) });
-            using var lobby = new CnCNetLobbyCoordinator(irc, new CnCNetTunnelService(http));
+            using var irc = new CnCNetIrcClient(new[] { ("127.0.0.1", new[] { port }) }, burstCapacity: 6, refillIntervalMs: 10);
+            using var lobby = new CnCNetLobbyCoordinator(irc, new CnCNetTunnelService(http), initialAdvertiseDelayMs: 50);
 
-            var connectTask = lobby.ConnectAsync("用户名test", null, null, ct);
+            var connectTask = lobby.ConnectAsync("用户名test", null, null, includeOfficialYrChannels: true, ct: ct);
             using var server = await listener.AcceptTcpClientAsync(ct);
             using var input = new StreamReader(server.GetStream(), Encoding.UTF8, false);
             using var output = new StreamWriter(server.GetStream(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\r\n" };
@@ -212,7 +212,7 @@ public sealed class CnCNetProtocolAndMultiplayerTests
             await output.WriteLineAsync(":server 001 test :Welcome");
 
             var joins = new List<string>();
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
             {
                 var line = (await input.ReadLineAsync().WaitAsync(ct))!;
                 joins.Add(line);
@@ -222,9 +222,10 @@ public sealed class CnCNetProtocolAndMultiplayerTests
             CollectionAssert.AreEqual(
                 new[]
                 {
+                    "JOIN #cylearun",
+                    "JOIN #cylearun-games",
                     "JOIN #cncnet-yr ra1-derp",
-                    "JOIN #cncnet-yr-games",
-                    "JOIN #cylearun"
+                    "JOIN #cncnet-yr-games"
                 },
                 joins);
         }
@@ -279,7 +280,7 @@ public sealed class CnCNetProtocolAndMultiplayerTests
         listener.Start();
         try
         {
-            using var irc = new CnCNetIrcClient(new[] { ("127.0.0.1", new[] { ((IPEndPoint)listener.LocalEndpoint).Port }) });
+            using var irc = new CnCNetIrcClient(new[] { ("127.0.0.1", new[] { ((IPEndPoint)listener.LocalEndpoint).Port }) }, burstCapacity: 6, refillIntervalMs: 10);
             using var lobby = new CnCNetLobbyCoordinator(irc);
             var names = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
             var opened = new TaskCompletionSource<MultiplayerRoomInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -348,10 +349,10 @@ public sealed class CnCNetProtocolAndMultiplayerTests
         try
         {
             var servers = new[] { ("127.0.0.1", new[] { ((IPEndPoint)listener.LocalEndpoint).Port }) };
-            using var alice = new CnCNetIrcClient(servers);
-            using var bob = new CnCNetIrcClient(servers);
-            using var host = new CnCNetLobbyCoordinator(alice, service);
-            using var guest = new CnCNetLobbyCoordinator(bob, service);
+            using var alice = new CnCNetIrcClient(servers, burstCapacity: 10, refillIntervalMs: 10);
+            using var bob = new CnCNetIrcClient(servers, burstCapacity: 10, refillIntervalMs: 10);
+            using var host = new CnCNetLobbyCoordinator(alice, service, initialAdvertiseDelayMs: 5000);
+            using var guest = new CnCNetLobbyCoordinator(bob, service, initialAdvertiseDelayMs: 5000);
             async Task<TcpClient> Register(CnCNetIrcClient client, string nick)
             {
                 var registration = client.ConnectAsync(nick, "8.37", ct);

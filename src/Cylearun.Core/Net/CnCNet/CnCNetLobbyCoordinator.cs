@@ -1,8 +1,8 @@
 using System.Net;
 using System.Text;
-using System.Text.Json;
 using Cylearun.Core.Ini;
 using Cylearun.Core.Models;
+using MessagePack;
 using static Cylearun.Core.Net.CnCNet.CnCNetProtocol;
 
 namespace Cylearun.Core.Net.CnCNet;
@@ -25,24 +25,36 @@ public sealed class CnCNetRoomSession
 public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
 {
     private static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
+    private static readonly MessagePackSerializerOptions CympOptions =
+        MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray);
+
     private readonly object gate = new();
     private readonly CnCNetIrcClient irc;
     private readonly CnCNetTunnelService service;
+    private readonly int initialAdvertiseDelayMs;
+    private readonly int advertiseIntervalSeconds;
     private readonly Dictionary<string, MultiplayerRoomInfo> rooms = new(IgnoreCase);
     private readonly Dictionary<string, HashSet<string>> users = new(IgnoreCase);
     private readonly Dictionary<string, CnCNetTunnelInfo> tunnels = new(IgnoreCase);
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim stateWriter = new(1);
+
     private CnCNetRoomSession? active;
     private V3LocalTunnelBridge? bridge;
     private string? cache;
     private int disposed;
-    private string? fragmentId;
-    private readonly StringBuilder fragments = new();
+    private bool manualDisconnect;
+    private int reconnectAttempt;
+    private string lastDisplayUsername = "";
+    private string? lastPreferredNick;
+    private CancellationTokenSource? delayedAdvertiseCts;
+    private CancellationTokenSource? debouncedStateCts;
+    private readonly int stateDebounceMs;
     private LaunchData? pending;
     private int lastGame;
 
-    public string ActiveLobbyChannel { get; private set; } = YrChatChannel;
+    public string ActiveLobbyChannel { get; private set; } = CylearunChannel;
+    public bool IncludeOfficialYrChannels { get; private set; }
     public string CurrentNick => irc.CurrentNick;
     public bool IsConnected => irc.IsConnected;
     public CnCNetRoomSession? ActiveRoom { get { lock (gate) return active?.Snapshot(); } }
@@ -57,18 +69,35 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     public event Action<CnCNetRoomSession?>? RoomStateChanged;
     public event Action<IniDocument, NetworkMatchSessionConfig, MultiplayerRoomInfo>? MatchLaunchReady;
     public event Action<string>? JoinError;
+    public event Action<bool, string>? RawIrcTraffic;
 
-    public CnCNetLobbyCoordinator(CnCNetIrcClient? client = null, CnCNetTunnelService? tunnelService = null)
+    public CnCNetLobbyCoordinator(
+        CnCNetIrcClient? client = null,
+        CnCNetTunnelService? tunnelService = null,
+        int initialAdvertiseDelayMs = 2500,
+        int advertiseIntervalSeconds = 30,
+        int stateDebounceMs = 450)
     {
         irc = client ?? new();
         service = tunnelService ?? new();
-        irc.Connected += message => ConnectionStateChanged?.Invoke(true, message);
+        this.initialAdvertiseDelayMs = Math.Max(0, initialAdvertiseDelayMs);
+        this.advertiseIntervalSeconds = Math.Max(5, advertiseIntervalSeconds);
+        this.stateDebounceMs = Math.Max(0, stateDebounceMs);
+
+        irc.RawTraffic += (outbound, line) => RawIrcTraffic?.Invoke(outbound, line);
+        irc.Connected += message =>
+        {
+            reconnectAttempt = 0;
+            ConnectionStateChanged?.Invoke(true, message);
+        };
         irc.Disconnected += reason =>
         {
             lock (gate) { rooms.Clear(); users.Clear(); ResetRoom(); }
             RoomsUpdated?.Invoke(Rooms);
             RoomStateChanged?.Invoke(null);
             ConnectionStateChanged?.Invoke(false, reason);
+            if (!manualDisconnect && disposed == 0 && !string.IsNullOrEmpty(lastDisplayUsername))
+                _ = TryAutoReconnectAsync();
         };
         irc.ChatMessageReceived += (channel, nick, text) => ChatLineAdded?.Invoke(channel, $"<{nick}> {text}");
         irc.ChannelUsersReceived += (channel, names) => UpdateUsers(channel, names);
@@ -86,7 +115,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             if (IgnoreCase.Equals(ActiveRoom?.Room.ChannelName, channel)) ClearRoom(channel);
             JoinError?.Invoke($"{channel} ({code}) {reason}");
         };
-        irc.CtcpReceived += (target, nick, message, notice) => _ = ObserveAsync(ReceiveAsync(target, nick, message));
+        irc.CtcpReceived += (target, nick, message, isNotice) => { _ = ObserveAsync(ReceiveAsync(target, nick, message)); };
         _ = MaintainAsync(lifetime.Token);
     }
 
@@ -96,9 +125,33 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         catch (Exception ex) { if (disposed == 0) JoinError?.Invoke(ex.Message); }
     }
 
+    private async Task TryAutoReconnectAsync()
+    {
+        int[] backoffSeconds = { 3, 6, 12, 24 };
+        while (!manualDisconnect && disposed == 0 && !irc.IsConnected && reconnectAttempt < backoffSeconds.Length)
+        {
+            int delay = backoffSeconds[reconnectAttempt++];
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(delay), lifetime.Token).ConfigureAwait(false);
+                if (manualDisconnect || disposed != 0 || irc.IsConnected) return;
+                await ConnectAsync(lastDisplayUsername, lastPreferredNick, cache, IncludeOfficialYrChannels, lifetime.Token).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch
+            {
+                // Continue backoff retries
+            }
+        }
+    }
+
     private async Task MaintainAsync(CancellationToken ct)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(advertiseIntervalSeconds));
         try
         {
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
@@ -118,19 +171,68 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    public async Task ConnectAsync(string displayUsername, string? preferredIrcNick, string? tunnelCachePath,
+    public async Task ConnectAsync(
+        string displayUsername,
+        string? preferredIrcNick,
+        string? tunnelCachePath,
+        bool includeOfficialYrChannels = false,
         CancellationToken ct = default)
     {
+        manualDisconnect = false;
+        lastDisplayUsername = displayUsername;
+        lastPreferredNick = preferredIrcNick;
         cache = tunnelCachePath;
+        IncludeOfficialYrChannels = includeOfficialYrChannels;
+        if (!includeOfficialYrChannels) ActiveLobbyChannel = CylearunChannel;
+
         var refresh = ObserveAsync(RefreshTunnelsAsync(cache, ct));
         await irc.ConnectAsync(SanitizeIrcNickname(displayUsername, preferredIrcNick), DefaultGameVersion, ct).ConfigureAwait(false);
-        await irc.JoinChannelAsync(YrChatChannel, YrChatChannelKey).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        await irc.JoinChannelAsync(YrGamesChannel).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
+
         await irc.JoinChannelAsync(CylearunChannel).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        await irc.JoinChannelAsync(CylearunGamesChannel).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+
+        if (includeOfficialYrChannels)
+        {
+            await irc.JoinChannelAsync(YrChatChannel, YrChatChannelKey).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            await irc.JoinChannelAsync(YrGamesChannel).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+        }
+
         await refresh.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
+    }
+
+    public async Task SetDiagnosticOfficialChannelEnabledAsync(bool enabled, CancellationToken ct = default)
+    {
+        IncludeOfficialYrChannels = enabled;
+        if (!irc.IsConnected)
+        {
+            if (!enabled) ActiveLobbyChannel = CylearunChannel;
+            return;
+        }
+
+        if (enabled)
+        {
+            await irc.JoinChannelAsync(YrChatChannel, YrChatChannelKey).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            await irc.JoinChannelAsync(YrGamesChannel).ConfigureAwait(false);
+        }
+        else
+        {
+            if (ActiveLobbyChannel == YrChatChannel) ActiveLobbyChannel = CylearunChannel;
+            await irc.PartChannelAsync(YrChatChannel).ConfigureAwait(false);
+            await irc.PartChannelAsync(YrGamesChannel).ConfigureAwait(false);
+        }
+    }
+
+    public async Task DisconnectUserAsync(string? quitMessage = null)
+    {
+        manualDisconnect = true;
+        await LeaveActiveRoomAsync().ConfigureAwait(false);
+        await irc.DisconnectAsync(quitMessage).ConfigureAwait(false);
     }
 
     public async Task RefreshTunnelsAsync(string? cachePath = null, CancellationToken ct = default)
@@ -149,7 +251,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
 
     public void SetActiveLobbyChannel(string channel)
     {
-        if (channel != YrChatChannel && channel != CylearunChannel)
+        if (channel != CylearunChannel && channel != YrChatChannel)
             throw new ArgumentException("Unsupported lobby channel.", nameof(channel));
         ActiveLobbyChannel = channel;
     }
@@ -169,12 +271,26 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
 
     public Task SendRoomChatAsync(string text) => irc.SendChatAsync(RequireRoom().Room.ChannelName, text);
 
+    private void CancelDelayedAdvertise()
+    {
+        CancellationTokenSource? adv;
+        CancellationTokenSource? state;
+        lock (gate)
+        {
+            adv = delayedAdvertiseCts;
+            delayedAdvertiseCts = null;
+            state = debouncedStateCts;
+            debouncedStateCts = null;
+        }
+        try { adv?.Cancel(); } catch (ObjectDisposedException) { }
+        try { state?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
     private void ResetRoom()
     {
+        CancelDelayedAdvertise();
         active = null;
         pending = null;
-        fragmentId = null;
-        fragments.Clear();
         lastGame = 0;
         bridge?.Dispose();
         bridge = null;
@@ -246,23 +362,64 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             _ = ObserveAsync(SendStateAsync(session));
     }
 
-    private Task AdvertiseAsync(MultiplayerRoomInfo room, bool closed = false) =>
-        irc.SendCtcpNoticeAsync(room.IsOfficialYrChannel ? YrGamesChannel : CylearunChannel,
-            BuildCtcpGame(room.GameVersion, room.MaxPlayers, room.ChannelName, room.RoomName, room.IsLocked,
-                room.HasPassword, closed, room.PlayerNames, room.MapName, room.GameMode, room.TunnelAddress,
-                room.SkillLevel, room.MapSha1, difficulty: room.Difficulty));
+    private Task AdvertiseAsync(MultiplayerRoomInfo room, bool closed = false)
+    {
+        string targetChannel = room.IsOfficialYrChannel ? YrGamesChannel : CylearunGamesChannel;
+        string payload = BuildCtcpGame(room.GameVersion, room.MaxPlayers, room.ChannelName, room.RoomName, room.IsLocked,
+            room.HasPassword, closed, room.PlayerNames, room.MapName, room.GameMode, room.TunnelAddress,
+            room.SkillLevel, room.MapSha1, difficulty: room.Difficulty);
+        return irc.SendCtcpNoticeAsync(targetChannel, payload, coalesceKey: "adv:" + room.ChannelName);
+    }
+
+    private void ScheduleInitialAdvertise(MultiplayerRoomInfo room)
+    {
+        CancellationTokenSource? previous;
+        lock (gate)
+        {
+            previous = delayedAdvertiseCts;
+            delayedAdvertiseCts = null;
+        }
+        try { previous?.Cancel(); } catch (ObjectDisposedException) { }
+
+        if (initialAdvertiseDelayMs <= 0)
+        {
+            _ = ObserveAsync(AdvertiseAsync(room));
+            return;
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        lock (gate) delayedAdvertiseCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(initialAdvertiseDelayMs, cts.Token).ConfigureAwait(false);
+                var current = ActiveRoom;
+                if (current is { IsHost: true } && IgnoreCase.Equals(current.Room.ChannelName, room.ChannelName))
+                    await AdvertiseAsync(current.Room).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (disposed == 0) JoinError?.Invoke(ex.Message); }
+            finally
+            {
+                lock (gate) { if (ReferenceEquals(delayedAdvertiseCts, cts)) delayedAdvertiseCts = null; }
+                cts.Dispose();
+            }
+        });
+    }
 
     public async Task CreateRoomAsync(string roomName, int maxPlayers, string? customPassword, CnCNetTunnelInfo? tunnel,
         string mapName, string mapSha1, string gameMode, CancellationToken ct = default)
     {
         if (maxPlayers is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(maxPlayers));
-        string channel = GenerateGameChannelName();
+        bool officialYr = ActiveLobbyChannel == YrChatChannel && IncludeOfficialYrChannels;
+        string channel = GenerateGameChannelName(officialYr: officialYr);
         var room = new MultiplayerRoomInfo
         {
             RoomId = channel, ChannelName = channel, RoomName = roomName, HostName = CurrentNick,
             PlayerNames = new[] { CurrentNick }, MaxPlayers = maxPlayers, HasPassword = !string.IsNullOrWhiteSpace(customPassword),
             MapName = mapName, MapSha1 = mapSha1, GameMode = gameMode, GameVersion = DefaultGameVersion,
-            IsOfficialYrChannel = ActiveLobbyChannel == YrChatChannel, TunnelAddress = tunnel?.EndpointKey ?? "[DYN]",
+            IsOfficialYrChannel = officialYr, TunnelAddress = tunnel?.EndpointKey ?? "[DYN]",
             IsDynamicTunnel = tunnel == null, TunnelName = tunnel?.Name ?? "", PingMs = tunnel?.PingMs ?? -1
         };
         await EnterAsync(new() { Room = room, IsHost = true, Tunnel = tunnel?.Copy() }, customPassword, ct).ConfigureAwait(false);
@@ -284,7 +441,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     {
         var room = session.Room;
         string channel = room.ChannelName;
-        if (!IsValidGameRoomChannelName(channel) || new[] { YrChatChannel, YrGamesChannel, CylearunChannel }.Contains(channel, IgnoreCase))
+        if (!IsValidGameRoomChannelName(channel) ||
+            new[] { YrChatChannel, YrGamesChannel, CylearunChannel, CylearunGamesChannel }.Contains(channel, IgnoreCase))
             throw new ArgumentException("Invalid room channel.");
         string key = room.HasPassword ? password! : DeriveDefaultChannelKey(channel);
         if (key.Any(char.IsWhiteSpace) || key.Contains(',')) throw new ArgumentException("Invalid channel key.");
@@ -295,9 +453,11 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             await irc.JoinChannelAsync(channel, key).ConfigureAwait(false);
             if (session.IsHost)
             {
-                await irc.SendRawAsync($"MODE {channel} +ntkl {key} {room.MaxPlayers}").ConfigureAwait(false);
-                await irc.SendRawAsync($"TOPIC {channel} :{ProtocolRevision};{DefaultGameId}").ConfigureAwait(false);
-                if (ActiveRoom?.Room.ChannelName == channel) await AdvertiseAsync(room).ConfigureAwait(false);
+                await irc.SendQueuedAsync($"MODE {channel} +ntkl {key} {room.MaxPlayers}", coalesceKey: "mode:" + channel, ct: ct).ConfigureAwait(false);
+                if (room.IsOfficialYrChannel)
+                    await irc.SendQueuedAsync($"TOPIC {channel} :{ProtocolRevision};{DefaultGameId}", coalesceKey: "topic:" + channel, ct: ct).ConfigureAwait(false);
+                if (ActiveRoom?.Room.ChannelName == channel)
+                    ScheduleInitialAdvertise(room);
             }
             RoomStateChanged?.Invoke(ActiveRoom);
         }
@@ -327,14 +487,16 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             session = current.Snapshot();
         }
         RoomStateChanged?.Invoke(session);
-        await irc.SendCtcpNoticeAsync(session.Room.ChannelName, session.IsReady ? "READY 1" : "READY 0").ConfigureAwait(false);
+        await irc.SendCtcpNoticeAsync(session.Room.ChannelName, session.IsReady ? "READY 1" : "READY 0",
+            coalesceKey: "ready:" + session.Room.ChannelName).ConfigureAwait(false);
     }
 
     public async Task ToggleLockAsync()
     {
         var session = RequireRoom(true);
         bool locked = !session.Room.IsLocked;
-        await irc.SendRawAsync($"MODE {session.Room.ChannelName} {(locked ? "+i" : "-i")}").ConfigureAwait(false);
+        await irc.SendQueuedAsync($"MODE {session.Room.ChannelName} {(locked ? "+i" : "-i")}",
+            coalesceKey: "lock:" + session.Room.ChannelName).ConfigureAwait(false);
         lock (gate)
         {
             if (active?.Room.ChannelName != session.Room.ChannelName) return;
@@ -378,23 +540,103 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         return SendStateAsync(session);
     }
 
-    // Only shared fields cross IRC. Local identity and network ports are assigned at the receiving end.
-    private sealed record Seat(SlotState S, string N, string F, int C, int P, PlayerTeam T,
-        BotDifficulty D, string B, bool R, string Clan, string Title);
-    private sealed record LaunchData(int Id, int Seed, GameMatchOptions Options, string Map);
-    private sealed record Fragment(string Id, int Offset, int Total, string Data);
-    private sealed record State(string Map, string Mode, string Tunnel, bool Locked, Seat[] Slots, LaunchData? Launch);
-
-    private async Task SendStateAsync(CnCNetRoomSession session)
+    [MessagePackObject]
+    public sealed class CympSeat
     {
-        await stateWriter.WaitAsync().ConfigureAwait(false);
-        try
+        [Key(0)] public int S { get; set; }
+        [Key(1)] public string N { get; set; } = "";
+        [Key(2)] public string F { get; set; } = "random";
+        [Key(3)] public int C { get; set; }
+        [Key(4)] public int P { get; set; }
+        [Key(5)] public int T { get; set; }
+        [Key(6)] public int D { get; set; }
+        [Key(7)] public string B { get; set; } = "";
+        [Key(8)] public bool R { get; set; }
+        [Key(9)] public string Clan { get; set; } = "";
+        [Key(10)] public string Title { get; set; } = "";
+    }
+
+    [MessagePackObject]
+    public sealed class CympLaunchData
+    {
+        [Key(0)] public int Id { get; set; }
+        [Key(1)] public int Seed { get; set; }
+        [Key(2)] public string Map { get; set; } = "";
+        [Key(3)] public string Mode { get; set; } = "";
+        [Key(4)] public int Credits { get; set; }
+        [Key(5)] public int UnitCount { get; set; }
+        [Key(6)] public int Fps { get; set; }
+        [Key(7)] public bool FastGame { get; set; }
+        [Key(8)] public bool Crate { get; set; }
+        [Key(9)] public bool FreeRadar { get; set; }
+        [Key(10)] public bool AllyInGame { get; set; }
+        [Key(11)] public bool BuildOnAlly { get; set; }
+        [Key(12)] public bool AutoRepair { get; set; }
+        [Key(13)] public bool MultiEngineer { get; set; }
+        [Key(14)] public bool WarFog { get; set; }
+        [Key(15)] public bool HideLocation { get; set; }
+        [Key(16)] public bool DayNight { get; set; }
+        [Key(17)] public bool ExtremeWeather { get; set; }
+        [Key(18)] public string BattleTime { get; set; } = "10:00";
+    }
+
+    [MessagePackObject]
+    public sealed class CympState
+    {
+        [Key(0)] public string Map { get; set; } = "";
+        [Key(1)] public string Mode { get; set; } = "";
+        [Key(2)] public string Tunnel { get; set; } = "";
+        [Key(3)] public bool Locked { get; set; }
+        [Key(4)] public CympSeat[] Slots { get; set; } = Array.Empty<CympSeat>();
+        [Key(5)] public CympLaunchData? Launch { get; set; }
+    }
+
+    private sealed record LaunchData(int Id, int Seed, GameMatchOptions Options, string Map);
+
+    private Task SendStateAsync(CnCNetRoomSession session)
+    {
+        if (stateDebounceMs <= 0)
         {
-            if (!IsCurrent(session)) return;
-            await WriteStateAsync(session, null, lifetime.Token).ConfigureAwait(false);
-            if (IsCurrent(session)) await AdvertiseAsync(session.Room).ConfigureAwait(false);
+            var snap = ActiveRoom;
+            if (snap == null || !IsCurrent(snap)) return Task.CompletedTask;
+            _ = ObserveAsync(WriteStateAsync(snap, null, lifetime.Token));
+            ScheduleInitialAdvertise(snap.Room);
+            return Task.CompletedTask;
         }
-        finally { stateWriter.Release(); }
+
+        CancellationTokenSource? previous;
+        CancellationTokenSource cts;
+        lock (gate)
+        {
+            previous = debouncedStateCts;
+            cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            debouncedStateCts = cts;
+        }
+        try { previous?.Cancel(); } catch (ObjectDisposedException) { }
+
+        // Trailing debounce: rapid host UI clicks coalesce into ONE CYMP packet + ONE delayed directory ad.
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(stateDebounceMs, cts.Token).ConfigureAwait(false);
+                var current = ActiveRoom;
+                if (current is { IsHost: true } && IgnoreCase.Equals(current.Room.ChannelName, session.Room.ChannelName))
+                {
+                    await WriteStateAsync(current, null, cts.Token).ConfigureAwait(false);
+                    ScheduleInitialAdvertise(current.Room);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (disposed == 0) JoinError?.Invoke(ex.Message); }
+            finally
+            {
+                lock (gate) { if (ReferenceEquals(debouncedStateCts, cts)) debouncedStateCts = null; }
+                cts.Dispose();
+            }
+        });
+
+        return Task.CompletedTask;
     }
 
     private bool IsCurrent(CnCNetRoomSession session)
@@ -402,35 +644,43 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         lock (gate) return active?.Room.ChannelName == session.Room.ChannelName && disposed == 0;
     }
 
-    private async Task WriteStateAsync(CnCNetRoomSession session, LaunchData? launch, CancellationToken ct)
+    private Task WriteStateAsync(CnCNetRoomSession session, LaunchData? launch, CancellationToken ct)
     {
         var room = session.Room;
-        var state = new State(room.MapName, room.GameMode, room.TunnelAddress, room.IsLocked,
-            session.Slots.Select(s => new Seat(s.State, s.Username, s.FactionId, s.ColorIndex, s.SpawnLocation,
-                s.Team, s.Difficulty, s.BotStyle, s.IsReady, s.Clan, s.Title)).ToArray(), launch);
-        var json = JsonSerializer.Serialize(state);
-        if (json.Length > 16384) throw new InvalidOperationException("Room state too large.");
+        var state = new CympState
+        {
+            Map = room.MapName,
+            Mode = room.GameMode,
+            Tunnel = room.TunnelAddress,
+            Locked = room.IsLocked,
+            Slots = session.Slots.Select(s => new CympSeat
+            {
+                S = (int)s.State, N = s.Username, F = s.FactionId, C = s.ColorIndex, P = s.SpawnLocation,
+                T = (int)s.Team, D = (int)s.Difficulty, B = s.BotStyle, R = s.IsReady, Clan = s.Clan, Title = s.Title
+            }).ToArray(),
+            Launch = launch == null ? null : new CympLaunchData
+            {
+                Id = launch.Id, Seed = launch.Seed, Map = launch.Map, Mode = launch.Options.GameMode,
+                Credits = launch.Options.Credits, UnitCount = launch.Options.UnitCount,
+                Fps = launch.Options.Fps, FastGame = launch.Options.FastGame, Crate = launch.Options.Crate,
+                FreeRadar = launch.Options.FreeRadar, AllyInGame = launch.Options.AllyInGame,
+                BuildOnAlly = launch.Options.BuildOnAlly, AutoRepair = launch.Options.AutoRepair,
+                MultiEngineer = launch.Options.MultiEngineer, WarFog = launch.Options.WarFog,
+                HideLocation = launch.Options.HideLocation, DayNight = launch.Options.DayNight,
+                ExtremeWeather = launch.Options.ExtremeWeather, BattleTime = launch.Options.BattleTime
+            }
+        };
+
+        var payload = MessagePackSerializer.Serialize(state, CympOptions);
+        var b64 = Convert.ToBase64String(payload);
         ct.ThrowIfCancellationRequested();
         if (!IsCurrent(session)) throw new InvalidOperationException("Room has changed.");
-        if (json.Length <= 340) await irc.SendCtcpNoticeAsync(room.ChannelName, "CYSTATE " + json).ConfigureAwait(false);
-        else
-        {
-            // System.Text.Json escapes non-ASCII by default. Keep headroom for server prefixes.
-            string id = Guid.NewGuid().ToString("N")[..8];
-            for (int i = 0; i < json.Length; i += 210)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (!IsCurrent(session)) throw new InvalidOperationException("Room has changed.");
-                string chunk = json.Substring(i, Math.Min(210, json.Length - i));
-                var part = new Fragment(id, i, json.Length, Convert.ToBase64String(Encoding.ASCII.GetBytes(chunk)));
-                await irc.SendCtcpNoticeAsync(room.ChannelName, "CYSTATE " + JsonSerializer.Serialize(part)).ConfigureAwait(false);
-            }
-        }
+        return irc.SendCtcpNoticeAsync(room.ChannelName, "CYMP " + b64, coalesceKey: "state:" + room.ChannelName);
     }
 
     private async Task ReceiveAsync(string channel, string nick, string message)
     {
-        if (IgnoreCase.Equals(channel, YrGamesChannel) || IgnoreCase.Equals(channel, CylearunChannel))
+        if (IgnoreCase.Equals(channel, YrGamesChannel) || IgnoreCase.Equals(channel, CylearunGamesChannel))
         {
             lock (gate)
             {
@@ -457,29 +707,18 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             else
             {
                 if (active.IsHost || !IgnoreCase.Equals(nick, active.Room.HostName)) return;
-                if (message.StartsWith("CYSTATE {\"Id\"", StringComparison.Ordinal))
+                if (message.StartsWith("CYMP ", StringComparison.Ordinal))
                 {
-                    var part = JsonSerializer.Deserialize<Fragment>(message[8..]);
-                    if (part == null || part.Total is < 1 or > 16384) return;
-                    string chunk = Encoding.ASCII.GetString(Convert.FromBase64String(part.Data));
-                    if (part.Offset == 0) { fragmentId = part.Id; fragments.Clear(); }
-                    if (fragmentId != part.Id || fragments.Length != part.Offset || part.Offset + chunk.Length > part.Total) return;
-                    fragments.Append(chunk);
-                    if (fragments.Length != part.Total) return;
-                    message = "CYSTATE " + fragments;
-                    fragmentId = null;
-                    fragments.Clear();
-                }
-                if (message.StartsWith("CYSTATE ", StringComparison.Ordinal))
-                {
-                    var state = JsonSerializer.Deserialize<State>(message[8..]);
+                    var bytes = Convert.FromBase64String(message[5..]);
+                    var state = MessagePackSerializer.Deserialize<CympState>(bytes, CympOptions);
                     if (state == null || state.Slots.Length > 8) return;
                     var slots = state.Slots.Select(s => new PlayerSlot
                     {
-                        State = s.S, Username = s.N, FactionId = s.F, ColorIndex = s.C, SpawnLocation = s.P,
-                        Team = s.T, Difficulty = s.D, BotStyle = s.B, IsReady = s.R, Clan = s.Clan, Title = s.Title,
-                        IsHost = s.S == SlotState.Human && IgnoreCase.Equals(nick, s.N),
-                        IsLocalPlayer = s.S == SlotState.Human && IgnoreCase.Equals(CurrentNick, s.N)
+                        State = (SlotState)s.S, Username = s.N, FactionId = s.F, ColorIndex = s.C, SpawnLocation = s.P,
+                        Team = (PlayerTeam)s.T, Difficulty = (BotDifficulty)s.D, BotStyle = s.B, IsReady = s.R,
+                        Clan = s.Clan, Title = s.Title,
+                        IsHost = (SlotState)s.S == SlotState.Human && IgnoreCase.Equals(nick, s.N),
+                        IsLocalPlayer = (SlotState)s.S == SlotState.Human && IgnoreCase.Equals(CurrentNick, s.N)
                     }).ToArray();
                     active.Slots = slots;
                     active.IsReady = slots.Any(s => s.IsLocalPlayer && s.IsReady);
@@ -490,10 +729,24 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                     active.Room.IsDynamicTunnel = state.Tunnel == "[DYN]";
                     active.Tunnel = tunnels.GetValueOrDefault(state.Tunnel);
                     ResolveTunnel(active.Room, tunnels);
-                    pending = state.Launch;
+                    if (state.Launch != null)
+                    {
+                        pending = new LaunchData(state.Launch.Id, state.Launch.Seed, new GameMatchOptions
+                        {
+                            GameMode = state.Launch.Mode, Credits = state.Launch.Credits,
+                            UnitCount = state.Launch.UnitCount, Fps = state.Launch.Fps,
+                            FastGame = state.Launch.FastGame, Crate = state.Launch.Crate,
+                            FreeRadar = state.Launch.FreeRadar, AllyInGame = state.Launch.AllyInGame,
+                            BuildOnAlly = state.Launch.BuildOnAlly, AutoRepair = state.Launch.AutoRepair,
+                            MultiEngineer = state.Launch.MultiEngineer, WarFog = state.Launch.WarFog,
+                            HideLocation = state.Launch.HideLocation, DayNight = state.Launch.DayNight,
+                            ExtremeWeather = state.Launch.ExtremeWeather, BattleTime = state.Launch.BattleTime
+                        }, state.Launch.Map);
+                    }
                 }
                 else if (message.StartsWith("STARTV2 ", StringComparison.Ordinal) ||
-                    message.StartsWith("STARTV3 ", StringComparison.Ordinal) || message.StartsWith("CYSTARTV3 ", StringComparison.Ordinal))
+                         message.StartsWith("STARTV3 ", StringComparison.Ordinal) ||
+                         message.StartsWith("CYSTARTV3 ", StringComparison.Ordinal))
                 {
                     if (!int.TryParse(message.Split(' ', ';')[1], out int id) || id <= 0 || id == lastGame) return;
                     if (pending != null && pending.Id != id) return;
@@ -539,7 +792,6 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             var ports = await service.RequestV2PortsAsync(tunnel, humans.Length, ct).ConfigureAwait(false);
             start = "STARTV2 " + launch.Id + string.Concat(names.Select((n, i) => $";{n};{tunnel.Address}:{ports[i]}"));
         }
-        // Keep state and START together so a concurrent slot update cannot replace the launch seed.
         await stateWriter.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -608,8 +860,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             if (!IsCurrent(session)) return;
             if (session.IsHost)
             {
-                await irc.SendCtcpNoticeAsync(session.Room.ChannelName, start).ConfigureAwait(false);
-                if (v3) await irc.SendCtcpNoticeAsync(session.Room.ChannelName, "CY" + start).ConfigureAwait(false);
+                await irc.SendCtcpNoticeAsync(session.Room.ChannelName, start, coalesceKey: "start:" + session.Room.ChannelName).ConfigureAwait(false);
+                if (v3) await irc.SendCtcpNoticeAsync(session.Room.ChannelName, "CY" + start, coalesceKey: "cystart:" + session.Room.ChannelName).ConfigureAwait(false);
             }
             lock (gate)
             {
@@ -627,6 +879,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (disposed != 0) return;
+        manualDisconnect = true;
         try
         {
             if (irc.IsConnected)
@@ -641,6 +894,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        manualDisconnect = true;
         lifetime.Cancel();
         irc.Dispose();
         lock (gate) ResetRoom();

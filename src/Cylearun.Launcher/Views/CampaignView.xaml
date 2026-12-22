@@ -108,13 +108,13 @@
                 </StackPanel>
             </controls:AlphaImageButton>
 
-            <Button Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+            <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
                     Command="{Binding BackToHomeCommand}">
                 <StackPanel>
                     <TextBlock Text="返回主菜单" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                     <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                 </StackPanel>
-            </Button>
+            </controls:AlphaImageButton>
         </Canvas>
 
         <!-- ==================== SUB-PAGE 2: 新战役界面 ==================== -->
@@ -206,22 +206,22 @@
                 </StackPanel>
 
                 <!-- Start New Campaign -->
-                <Button Canvas.Left="390" Canvas.Top="848" Width="320" Height="98"
+                <controls:AlphaImageButton Canvas.Left="390" Canvas.Top="848" Width="320" Height="98"
                         Style="{StaticResource TacticalActionButtonStyle}"
                         Command="{Binding StartCampaignCommand}" CommandParameter="{Binding MainStoryCampaign}">
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="开始游戏" FontFamily="{DynamicResource FontTitleZh}" FontSize="32" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="-S-T-A-R-T-" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
                     </StackPanel>
-                </Button>
+                </controls:AlphaImageButton>
 
-                <Button Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+                <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
                         Command="{Binding SetCampaignSubPageCommand}" CommandParameter="Hub">
                     <StackPanel>
                         <TextBlock Text="返回战役列表" FontFamily="{DynamicResource FontTitleZh}" FontSize="26" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                     </StackPanel>
-                </Button>
+                </controls:AlphaImageButton>
             </Canvas>
         </Grid>
 
@@ -303,22 +303,22 @@
                     <Button Content="老兵  HARD" Style="{StaticResource HudPillButtonStyle}" Height="74" FontSize="22" Margin="0,0,0,34"
                             Command="{Binding SetCampaignDifficultyCommand}" CommandParameter="Hard"/>
 
-                    <Button Style="{StaticResource TacticalActionButtonStyle}" Height="96"
+                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="96"
                             Command="{Binding StartCampaignCommand}" CommandParameter="{Binding SelectedDlc}">
                         <StackPanel HorizontalAlignment="Center">
                             <TextBlock Text="开始游戏" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White" HorizontalAlignment="Center"/>
                             <TextBlock Text="-S-T-A-R-T-" FontFamily="{DynamicResource FontEnMarske}" FontSize="19" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
                         </StackPanel>
-                    </Button>
+                    </controls:AlphaImageButton>
                 </StackPanel>
 
-                <Button Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+                <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
                         Command="{Binding SetCampaignSubPageCommand}" CommandParameter="Hub">
                     <StackPanel>
                         <TextBlock Text="返回战役列表" FontFamily="{DynamicResource FontTitleZh}" FontSize="26" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                     </StackPanel>
-                </Button>
+                </controls:AlphaImageButton>
             </Canvas>
         </Grid>
 
@@ -361,13 +361,13 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <Button Grid.Row="2" HorizontalAlignment="Right" Style="{StaticResource TacticalBackButtonStyle}"
+                <controls:AlphaImageButton Grid.Row="2" HorizontalAlignment="Right" Style="{StaticResource TacticalBackButtonStyle}"
                         Command="{Binding SetCampaignSubPageCommand}" CommandParameter="Hub">
                     <StackPanel>
                         <TextBlock Text="返回战役列表" FontFamily="{DynamicResource FontTitleZh}" FontSize="26" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                     </StackPanel>
-                </Button>
+                </controls:AlphaImageButton>
             </Grid>
         </Grid>
 
@@ -402,13 +402,13 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <Button Grid.Row="2" HorizontalAlignment="Right" Style="{StaticResource TacticalBackButtonStyle}"
+                <controls:AlphaImageButton Grid.Row="2" HorizontalAlignment="Right" Style="{StaticResource TacticalBackButtonStyle}"
                         Command="{Binding SetCampaignSubPageCommand}" CommandParameter="Hub">
                     <StackPanel>
                         <TextBlock Text="返回战役列表" FontFamily="{DynamicResource FontTitleZh}" FontSize="26" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                     </StackPanel>
-                </Button>
+                </controls:AlphaImageButton>
             </Grid>
         </Grid>
     </Grid>

@@ -34,12 +34,6 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="16,8"/>
         </Style>
-        <Style x:Key="ChannelButton" TargetType="Button" BasedOn="{StaticResource HudPillButtonStyle}">
-            <Setter Property="Width" Value="230"/>
-            <Setter Property="Height" Value="34"/>
-            <Setter Property="Opacity" Value="0.65"/>
-            <Setter Property="Command" Value="{Binding SwitchLobbyChannelCommand}"/>
-        </Style>
     </UserControl.Resources>
     <Grid ClipToBounds="True">
         <!-- Extracted Lobby Background -->
@@ -84,30 +78,9 @@
                         Command="{Binding RefreshRoomsCommand}"/>
             </StackPanel>
             <StackPanel Canvas.Left="636" Canvas.Top="86" Orientation="Horizontal">
-                <Button Content="全球尤复大厅 #cncnet-yr" CommandParameter="#cncnet-yr" Margin="0,0,12,0">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource ChannelButton}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding SelectedLobbyChannelKey}" Value="#cncnet-yr">
-                                    <Setter Property="Opacity" Value="1"/>
-                                    <Setter Property="Foreground" Value="#73F4FF"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-                <Button Content="虚幻专属频道 #cylearun" CommandParameter="#cylearun" Margin="0,0,12,0">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource ChannelButton}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding SelectedLobbyChannelKey}" Value="#cylearun">
-                                    <Setter Property="Opacity" Value="1"/>
-                                    <Setter Property="Foreground" Value="#73F4FF"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
+                <Border Background="#99071D2E" BorderBrush="#7739BEF1" BorderThickness="1" Padding="14,5" Margin="0,0,16,0">
+                    <TextBlock Text="当前频道：虚幻官方大厅 #cylearun" Foreground="#73F4FF" FontSize="{DynamicResource FontSizeSm}"/>
+                </Border>
                 <TextBlock FontSize="17" Foreground="#C8EEFA" VerticalAlignment="Center" Text="{Binding ActiveIrcNick, StringFormat='昵称  {0}'}"/>
             </StackPanel>
 
@@ -153,7 +126,7 @@
 
             <!-- Ladders Card -->
             <Button Canvas.Left="46" Canvas.Top="694" Width="244" Height="326"
-                    Command="{Binding QuickMatchCommand}" Cursor="Hand"
+                    Command="{Binding OpenLaddersCommand}" Cursor="Hand"
                     Background="Transparent" BorderThickness="0" Padding="0">
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
@@ -162,7 +135,7 @@
                                 <Image Source="{Binding Source='Extracted/Multiplayer/ladder_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill"/>
                                 <Border Background="#55000000"/>
                                 <StackPanel VerticalAlignment="Bottom" Margin="16,0,12,18">
-                                    <TextBlock Text="2022年第一赛季" FontFamily="{DynamicResource FontBodyZh}" FontSize="15" Foreground="#7FE3FF"/>
+                                    <TextBlock Text="第一赛季筹备中" FontFamily="{DynamicResource FontBodyZh}" FontSize="15" Foreground="#7FE3FF"/>
                                     <TextBlock Text="天梯排位赛" FontFamily="{DynamicResource FontTitleZh}" FontSize="34" Foreground="White"/>
                                     <TextBlock Text="LADDERS" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#9CE2F5"/>
                                 </StackPanel>
@@ -300,22 +273,22 @@
             </Border>
 
             <!-- Create / Join Buttons -->
-            <Button Canvas.Left="700" Canvas.Top="938" Width="280" Height="92"
+            <controls:AlphaImageButton Canvas.Left="700" Canvas.Top="938" Width="280" Height="92"
                     Style="{StaticResource TacticalActionButtonStyle}" Command="{Binding OpenCreateRoomCommand}">
                 <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="创建房间" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                     <TextBlock Text="-C-R-E-A-T-E-" FontFamily="{DynamicResource FontEnMarske}" FontSize="17" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
                 </StackPanel>
-            </Button>
+            </controls:AlphaImageButton>
 
-            <Button Canvas.Left="1160" Canvas.Top="938" Width="280" Height="92"
+            <controls:AlphaImageButton Canvas.Left="1160" Canvas.Top="938" Width="280" Height="92"
                     Style="{StaticResource TacticalActionButtonStyle}"
                     Command="{Binding JoinSelectedRoomCommand}">
                 <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="加入房间" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                     <TextBlock Text="-J-O-I-N-" FontFamily="{DynamicResource FontEnMarske}" FontSize="17" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
                 </StackPanel>
-            </Button>
+            </controls:AlphaImageButton>
 
             <!-- ==================== RIGHT COLUMN ==================== -->
             <controls:AlphaImageButton Canvas.Left="1556" Canvas.Top="214" Width="309" Height="115"
@@ -334,8 +307,8 @@
                                        Click="OnToggleFriendsClick">
                 <Border Background="#66061624" BorderBrush="#9939BEF1" BorderThickness="1">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,26,0">
-                        <TextBlock Text="好友列表" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Right"/>
-                        <TextBlock Text="FRIEND" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5" HorizontalAlignment="Right"/>
+                        <TextBlock Text="在线关注名单" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Right"/>
+                        <TextBlock Text="WATCHLIST" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5" HorizontalAlignment="Right"/>
                     </StackPanel>
                 </Border>
             </controls:AlphaImageButton>
@@ -360,41 +333,47 @@
                 </StackPanel>
             </controls:AlphaImageButton>
 
-            <Button Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+            <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
                     Command="{Binding BackToHomeCommand}">
                 <StackPanel>
                     <TextBlock Text="返回主菜单" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                     <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                 </StackPanel>
-            </Button>
+            </controls:AlphaImageButton>
         </Canvas>
 
-        <!-- ==================== FRIENDS DRAWER ==================== -->
+        <!-- ==================== WATCHLIST DRAWER ==================== -->
         <Border HorizontalAlignment="Right" Width="420" Background="#F0061624" BorderBrush="#AA39BEF1" BorderThickness="2,0,0,0"
                 Padding="28" Visibility="{Binding IsFriendsDrawerOpen, Converter={StaticResource BoolToVis}}">
             <StackPanel>
                 <DockPanel Margin="0,0,0,20">
                     <Button DockPanel.Dock="Right" Content="关闭" Style="{StaticResource HudPillButtonStyle}" Click="OnToggleFriendsClick"/>
-                    <TextBlock Text="好友列表" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White"/>
+                    <TextBlock Text="在线关注名单" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White"/>
                 </DockPanel>
                 <TextBlock Text="{Binding OnlineChannelCount, StringFormat='频道在线 · {0} 人'}" Foreground="#7FE3FF" FontSize="20" Margin="0,0,0,12"/>
                 <ListBox ItemsSource="{Binding OnlineChannelUsers}" Height="400" Background="#66031119" Foreground="White" FontSize="17" BorderThickness="0"/>
-                <TextBlock Text="本地好友" Foreground="#7FE3FF" FontSize="20" Margin="0,20,0,12"/>
-                <ItemsControl ItemsSource="{Binding Friends}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Background="#88092338" BorderBrush="#4439BEF1" BorderThickness="1" Padding="14" Margin="0,0,0,10">
-                                <StackPanel>
-                                    <DockPanel>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" Foreground="{Binding StatusHex, Converter={StaticResource HexToBrush}}" FontSize="14"/>
-                                        <TextBlock Text="{Binding Name}" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="White"/>
+                <StackPanel>
+                    <DockPanel Margin="0,18,0,12">
+                        <Button DockPanel.Dock="Right" Content="添加关注" Command="{Binding AddWatchNickCommand}" Style="{StaticResource HudPillButtonStyle}"/>
+                        <TextBox Text="{Binding NewWatchNick, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0"/>
+                    </DockPanel>
+                    <ScrollViewer Height="410" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding WatchlistItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,8">
+                                        <Button DockPanel.Dock="Right" Content="移除" Command="{Binding DataContext.RemoveWatchNickCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding Name}" Style="{StaticResource HudPillButtonStyle}"/>
+                                        <Ellipse Width="10" Height="10" Margin="0,0,12,0" Fill="{Binding StatusHex, Converter={StaticResource HexToBrush}}"/>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" Foreground="White" FontSize="{DynamicResource FontSizeBody}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Status}" Foreground="#9CE2F5" FontSize="{DynamicResource FontSizeXs}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
                                     </DockPanel>
-                                    <TextBlock Text="{Binding Detail}" Foreground="#9CE2F5" FontSize="14" Margin="0,4,0,0"/>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
             </StackPanel>
         </Border>
 
@@ -406,6 +385,9 @@
                     <Button DockPanel.Dock="Right" Content="关闭" Style="{StaticResource HudPillButtonStyle}" Click="OnToggleRecordsClick"/>
                     <TextBlock Text="作战记录" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White"/>
                 </DockPanel>
+                <TextBlock Text="暂无本地作战记录，启动首场对局后自动归档" Foreground="#9CE2F5" TextWrapping="Wrap" FontSize="{DynamicResource FontSizeSm}"
+                           Visibility="{Binding MatchRecords.Count, Converter={StaticResource EqToVis}, ConverterParameter=0}"/>
+                <ScrollViewer MaxHeight="920" VerticalScrollBarVisibility="Auto">
                 <ItemsControl ItemsSource="{Binding MatchRecords}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
@@ -414,17 +396,18 @@
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Duration}" FontFamily="{DynamicResource FontEnMarske}" FontSize="16" Foreground="#A5E4F5" VerticalAlignment="Center"/>
                                     <StackPanel>
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Result}" Foreground="{Binding ResultHex, Converter={StaticResource HexToBrush}}" FontFamily="{DynamicResource FontTitleZh}" FontSize="18" Margin="0,0,10,0"/>
+                                            <TextBlock Text="{Binding Result}" Foreground="#73E5FF" FontFamily="{DynamicResource FontTitleZh}" FontSize="18" Margin="0,0,10,0"/>
                                             <TextBlock Text="{Binding MapName}" FontFamily="{DynamicResource FontTitleZh}" FontSize="18" Foreground="White"/>
                                         </StackPanel>
                                         <TextBlock Text="{Binding FactionName}" Foreground="#CBEAF5" FontSize="14" Margin="0,4,0,0"/>
-                                        <TextBlock Text="{Binding TimeLabel}" Foreground="#7BA4B3" FontSize="13"/>
+                                        <TextBlock Text="{Binding Mode}" Foreground="#9CE2F5"/>
+                                <TextBlock Text="{Binding TimestampIso}" Foreground="#7BA4B3" FontSize="13"/>
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                </ItemsControl></ScrollViewer>
             </StackPanel>
         </Border>
 
@@ -583,11 +566,9 @@
                     </DockPanel>
                 </Grid>
             </Border>
-            <Button Canvas.Left="52" Canvas.Top="960" Width="310" Height="60" Content="预览联机 spawn.ini" Style="{StaticResource HudPillButtonStyle}" Command="{Binding PreviewRoomSpawnIniCommand}"
-                    Visibility="{Binding IsDebugMode, Converter={StaticResource BoolToVis}}"/>
-            <Button Canvas.Left="1510" Canvas.Top="942" Width="358" Height="96" Style="{StaticResource TacticalActionButtonStyle}" Command="{Binding StartMultiplayerMatchCommand}">
+            <controls:AlphaImageButton Canvas.Left="1510" Canvas.Top="942" Width="358" Height="96" Style="{StaticResource TacticalActionButtonStyle}" Command="{Binding StartMultiplayerMatchCommand}">
                 <TextBlock Text="{Binding RoomActionText}" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White"/>
-            </Button>
+            </controls:AlphaImageButton>
         </Canvas>
         <TextBlock Text="{Binding LobbyError}" Foreground="#FFD187" Background="#F0091A24" FontSize="18" Padding="16,5"
                    HorizontalAlignment="Center" VerticalAlignment="Bottom" MaxWidth="1080" TextWrapping="Wrap"

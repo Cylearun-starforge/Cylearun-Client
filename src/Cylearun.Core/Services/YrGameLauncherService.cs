@@ -110,7 +110,8 @@ public sealed class YrGameLauncherService
         if (!string.IsNullOrWhiteSpace(sourceMapPath) && File.Exists(sourceMapPath))
         {
             var destMap = Path.Combine(targetDir, "spawnmap.ini");
-            File.Copy(sourceMapPath, destMap, overwrite: true);
+            bool isMultiplayer = !spawnIni.GetBool("Settings", "IsSinglePlayer", defaultValue: true);
+            SpawnMapPreprocessor.WriteSpawnMap(sourceMapPath, destMap, isMultiplayer);
         }
 
         // 2. Write spawn.ini
@@ -156,7 +157,29 @@ public sealed class YrGameLauncherService
         doc.SetValue("Video", "StretchMovies", settings.StretchMovies, "yes", "no");
         doc.SetValue("Video", "Video.Windowed", settings.WindowedMode, "yes", "no");
         doc.SetValue("Options", "Renderer", settings.Renderer);
+        doc.SetValue("Video", "NoWindowFrame", settings.BorderlessWindowed, "yes", "no");
+        doc.SetValue("Video", "VideoBackBuffer", settings.BackBufferInVram, "yes", "no");
+
+        static string Volume(int percent) => (Math.Clamp(percent, 0, 100) / 100.0)
+            .ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+
+        doc.SetValue("Audio", "ScoreVolume", Volume(settings.MusicVolumePercent));
+        doc.SetValue("Audio", "SoundVolume", Volume(settings.SoundVolumePercent));
+        doc.SetValue("Audio", "VoiceVolume", Volume(settings.SoundVolumePercent));
+        doc.SetValue("Audio", "IsScoreShuffle", "yes");
+        doc.SetValue("Options", "ScrollRate", Math.Clamp(settings.ScrollRate, 0, 6));
+        doc.SetValue("Options", "UnitActionLines", settings.UnitActionLines, "yes", "no");
+        doc.SetValue("Options", "DetailLevel", 2);
         doc.SaveFile(ra2mdPath);
+
+        var path = Path.Combine(gameDirectory, "ddraw.ini");
+        if (!File.Exists(path)) return;
+        var wrapper = IniDocument.LoadFile(path);
+        wrapper.SetValue("ddraw", "width", settings.ScreenWidth);
+        wrapper.SetValue("ddraw", "height", settings.ScreenHeight);
+        wrapper.SetValue("ddraw", "windowed", settings.WindowedMode, "true", "false");
+        wrapper.SetValue("ddraw", "border", !settings.BorderlessWindowed, "true", "false");
+        wrapper.SaveFile(path);
     }
 
     private static LaunchCommandInfo MakeInfo(string exePath, string args, string workDir, GameLaunchMethod method) =>
