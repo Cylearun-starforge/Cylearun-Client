@@ -104,4 +104,34 @@ public sealed class ModernConfigAndSecurityTests
         StringAssert.StartsWith(protectedValue, OperatingSystem.IsWindows() ? "dpapi:" : "plain:");
         Assert.AreEqual(secret, LocalSecretProtector.UnprotectFromBase64(protectedValue));
     }
+
+    [TestMethod]
+    public void SettingsService_PrefersBundledGameDirectory_AndRoundTripsDebugMode()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "CyBundledTest_" + Guid.NewGuid().ToString("N"));
+        var bundledGame = Path.Combine(tempRoot, "Game");
+        Directory.CreateDirectory(bundledGame);
+        File.WriteAllText(Path.Combine(bundledGame, "gamemd.exe"), "stub");
+        try
+        {
+            var detected = SettingsService.AutoDetectGameDirectory(baseDirectory: tempRoot);
+            Assert.AreEqual(bundledGame, detected);
+
+            var tomlPath = Path.Combine(tempRoot, "settings.toml");
+            var svc = new SettingsService(tomlPath);
+            var settings = new LauncherSettings { DebugMode = false, GameDirectory = "" };
+            svc.Save(settings);
+
+            var reloaded = svc.Load();
+            Assert.IsFalse(reloaded.DebugMode);
+
+            reloaded.DebugMode = true;
+            svc.Save(reloaded);
+            Assert.IsTrue(svc.Load().DebugMode);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
 }

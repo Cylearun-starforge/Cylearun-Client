@@ -74,6 +74,15 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F12 &&
+            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            if (DataContext is MainViewModel vm)
+                vm.ToggleDebugMode();
+            e.Handled = true;
+            return;
+        }
+
         bool isAltEnter = (e.Key == Key.System && e.SystemKey == Key.Return) ||
                           ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt && e.Key == Key.Return);
 

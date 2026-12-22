@@ -83,11 +83,13 @@
             <Button Canvas.Left="744" Canvas.Top="724" Width="304" Height="42"
                     Style="{StaticResource HudPillButtonStyle}"
                     Command="{Binding PreviewSpawnIniCommand}"
-                    Content="预览 / 导出 spawn.ini" />
+                    Content="预览 / 导出 spawn.ini"
+                    Visibility="{Binding IsDebugMode, Converter={StaticResource BoolToVis}}" />
 
             <!-- Status Hint -->
             <Border Canvas.Left="744" Canvas.Top="778" Width="304" Padding="10,8"
-                    Background="#99061726" BorderBrush="#4439BEF1" BorderThickness="1">
+                    Background="#99061726" BorderBrush="#4439BEF1" BorderThickness="1"
+                    Visibility="{Binding IsDebugMode, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="{Binding GameStatusSummary}"
                            FontFamily="{DynamicResource FontBodyZh}" FontSize="13"
                            Foreground="#9ED8EA" TextWrapping="Wrap"/>
