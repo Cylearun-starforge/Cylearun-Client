@@ -1,0 +1,135 @@
+name: Release Launcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        required: true
+        description: '发布版本号 / Git Tag（例如 v0.1.0 或 v0.2.0-beta.1）'
+      draft:
+        type: boolean
+        required: false
+        default: true
+        description: '先保存为 Draft 草稿 Release（确认无误后再点 Publish 公开）'
+      prerelease:
+        type: boolean
+        required: false
+        default: false
+        description: '标记为 Pre-release（测试版 / 内测版）'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish (${{ inputs.version }})
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'Woodykaixa'
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.version }}
+      IS_DRAFT: ${{ inputs.draft }}
+      IS_PRERELEASE: ${{ inputs.prerelease }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Validate version and ensure release does not already exist
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+              throw "无效的版本号 '$env:RELEASE_TAG'。请使用类似 v0.1.0 或 v0.2.0-beta.1 的语义化版本 Tag。"
+          }
+          gh release view "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" *> $null
+          if ($LASTEXITCODE -eq 0) {
+              throw "Release '$env:RELEASE_TAG' 已存在。请递增版本号，或先删除已有的 Draft Release 后再重试。"
+          }
+          Write-Host "Version '$env:RELEASE_TAG' validated and available."
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 6.0 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+
+      - name: Run unit tests
+        shell: pwsh
+        run: dotnet test CylearunClient.sln -c Release --nologo
+
+      - name: Build Win7-11 release packages
+        shell: pwsh
+        # 未来若启用签名私钥或 .cypak 内容密钥，可在 release Environment Secrets 中添加并通过 env: 注入，例如：
+        # env:
+        #   CYLEARUN_SIGNING_PRIVATE_KEY: ${{ secrets.CYLEARUN_SIGNING_PRIVATE_KEY }}
+        #   CYLEARUN_CYPAK_KEY: ${{ secrets.CYLEARUN_CYPAK_KEY }}
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Version "$env:RELEASE_TAG"
+          $requiredFiles = @(
+              "dist/CylearunSetup-Win7-11.exe",
+              "dist/Cylearun-Portable-Win7-11-x64.zip",
+              "dist/Cylearun-Portable-Win7-11-x86.zip",
+              "dist/SHA256SUMS.txt"
+          )
+          foreach ($file in $requiredFiles) {
+              if (-not (Test-Path $file)) {
+                  throw "缺少发布产物: $file"
+              }
+              $info = Get-Item $file
+              if ($info.Length -le 0) {
+                  throw "发布产物为空: $file"
+              }
+              Write-Host "Verified $file ($($info.Length) bytes)"
+          }
+
+      - name: Create GitHub Release and upload packages
+        shell: pwsh
+        run: |
+          $shaContent = (Get-Content "dist/SHA256SUMS.txt" -Raw).Trim()
+          $notesHeader = @(
+              "### 下载说明（均已内置 .NET 6 运行库，兼容 Windows 7 SP1 ~ Windows 11）",
+              "",
+              "- **CylearunSetup-Win7-11.exe**：一键安装向导（推荐普通玩家）",
+              "- **Cylearun-Portable-Win7-11-x64.zip**：64 位免安装便携版",
+              "- **Cylearun-Portable-Win7-11-x86.zip**：32/64 位通用免安装便携版",
+              "",
+              "### SHA-256 校验值",
+              "",
+              '```text',
+              $shaContent,
+              '```',
+              "",
+              "---"
+          ) -join "`n"
+
+          $argsList = @(
+              "release", "create", $env:RELEASE_TAG,
+              "dist/CylearunSetup-Win7-11.exe",
+              "dist/Cylearun-Portable-Win7-11-x64.zip",
+              "dist/Cylearun-Portable-Win7-11-x86.zip",
+              "dist/SHA256SUMS.txt",
+              "--repo", $env:GITHUB_REPOSITORY,
+              "--target", $env:GITHUB_SHA,
+              "--title", "Cylearun Launcher $env:RELEASE_TAG",
+              "--generate-notes",
+              "--notes", $notesHeader
+          )
+          if ($env:IS_DRAFT -eq "true") {
+              $argsList += "--draft"
+          }
+          if ($env:IS_PRERELEASE -eq "true") {
+              $argsList += "--prerelease"
+          }
+
+          & gh @argsList
+          if ($LASTEXITCODE -ne 0) {
+              throw "gh release create 失败（退出码 $LASTEXITCODE）"
+          }
