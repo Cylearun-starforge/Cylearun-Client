@@ -19,7 +19,7 @@ public sealed class ModPackDefinition
             || File.Exists(Path.Combine(InstallDirectory, "gamemd-spawn.exe"))
             || File.Exists(Path.Combine(InstallDirectory, "Syringe.exe")));
 
-    public string StatusLabel => IsInstalled ? "已安装" : "未配置目录";
+    public string StatusLabel => IsInstalled ? "已就绪" : "敬请期待";
 }
 
 public static class ModPackCatalog

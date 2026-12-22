@@ -61,6 +61,12 @@ public sealed class SettingsService
                 if (loaded != null)
                 {
                     loaded.ModDirectories ??= new Dictionary<string, string>();
+                    if (string.IsNullOrWhiteSpace(loaded.GameDirectory) || !Directory.Exists(loaded.GameDirectory))
+                    {
+                        var detectedBundled = AutoDetectGameDirectory(activeModId: loaded.ActiveModId);
+                        if (!string.IsNullOrEmpty(detectedBundled))
+                            loaded.GameDirectory = detectedBundled;
+                    }
                     return loaded;
                 }
             }
@@ -73,6 +79,12 @@ public sealed class SettingsService
                 if (migrated != null)
                 {
                     migrated.ModDirectories ??= new Dictionary<string, string>();
+                    if (string.IsNullOrWhiteSpace(migrated.GameDirectory) || !Directory.Exists(migrated.GameDirectory))
+                    {
+                        var detectedBundled = AutoDetectGameDirectory(activeModId: migrated.ActiveModId);
+                        if (!string.IsNullOrEmpty(detectedBundled))
+                            migrated.GameDirectory = detectedBundled;
+                    }
                     Save(migrated);
                     return migrated;
                 }
@@ -84,7 +96,7 @@ public sealed class SettingsService
         }
 
         var defaults = new LauncherSettings();
-        var detected = AutoDetectGameDirectory();
+        var detected = AutoDetectGameDirectory(activeModId: defaults.ActiveModId);
         if (!string.IsNullOrEmpty(detected))
             defaults.GameDirectory = detected;
         return defaults;
@@ -102,17 +114,26 @@ public sealed class SettingsService
         File.WriteAllText(SettingsFilePath, output);
     }
 
-    public static string? AutoDetectGameDirectory()
+    public static string? AutoDetectGameDirectory(string? baseDirectory = null, string? activeModId = null)
     {
+        var root = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
         var candidates = new List<string>();
         var envDir = Environment.GetEnvironmentVariable("CYLEARUN_GAME_DIR");
         if (!string.IsNullOrWhiteSpace(envDir))
             candidates.Add(envDir);
 
+        if (!string.IsNullOrWhiteSpace(activeModId))
+        {
+            candidates.Add(Path.Combine(root, "Mods", activeModId));
+            candidates.Add(Path.GetFullPath(Path.Combine(root, "..", "Mods", activeModId)));
+        }
+
         candidates.AddRange(new[]
         {
-            AppContext.BaseDirectory,
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..")),
+            Path.Combine(root, "Game"),
+            root,
+            Path.GetFullPath(Path.Combine(root, "..", "Game")),
+            Path.GetFullPath(Path.Combine(root, "..")),
             @"C:\Games\Cylearun",
             @"D:\Games\Cylearun",
             @"C:\RA2YR",

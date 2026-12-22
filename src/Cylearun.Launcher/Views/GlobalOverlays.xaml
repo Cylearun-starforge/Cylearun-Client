@@ -169,7 +169,7 @@
 
         <!-- ==================== 3. 游戏设置 SETTINGS ==================== -->
         <Grid Background="#EA030A12" Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVis}}">
-            <Border Width="1160" Height="820" VerticalAlignment="Center" HorizontalAlignment="Center"
+            <Border Width="1040" MaxHeight="840" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Background="#EE061624" BorderBrush="#CC39BEF1" BorderThickness="2" Padding="42">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -181,52 +181,20 @@
                     <DockPanel Grid.Row="0">
                         <Button DockPanel.Dock="Right" Content="✕ 关闭" Style="{StaticResource HudPillButtonStyle}" Click="OnCloseAllClick"/>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="游戏与启动器设置" FontFamily="{DynamicResource FontTitleZh}" FontSize="34" Foreground="White"/>
+                            <TextBlock Text="游戏设置" FontFamily="{DynamicResource FontTitleZh}" FontSize="34" Foreground="White"/>
                             <TextBlock Text="OPTIONS" FontFamily="{DynamicResource FontEnMarske}" FontSize="22" Foreground="#7FE3FF" Margin="14,8,0,0"/>
+                            <Border Visibility="{Binding IsDebugMode, Converter={StaticResource BoolToVis}}"
+                                    Background="#44FFB74D" BorderBrush="#CCFFB74D" BorderThickness="1"
+                                    Padding="8,2" Margin="14,6,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="DEBUG MODE" FontSize="13" Foreground="#FFD187"/>
+                            </Border>
                         </StackPanel>
                     </DockPanel>
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,12,0,16">
                         <StackPanel>
-                            <!-- Game Directory -->
-                            <TextBlock Text="游戏本体路径（红色警戒2：尤里的复仇根目录）" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="#7FE3FF" Margin="0,4,0,8"/>
-                            <Grid Margin="0,0,0,8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="120"/>
-                                    <ColumnDefinition Width="120"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBox Grid.Column="0" Text="{Binding GameDirectory, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource SciFiTextBoxStyle}" Margin="0,0,10,0"/>
-                                <Button Grid.Column="1" Content="浏览目录..." Style="{StaticResource HudPillButtonStyle}" Command="{Binding BrowseGameDirectoryCommand}" Margin="0,0,10,0"/>
-                                <Button Grid.Column="2" Content="自动检测" Style="{StaticResource HudPillButtonStyle}" Command="{Binding AutoDetectGameDirectoryCommand}"/>
-                            </Grid>
-                            <TextBlock Text="{Binding GameStatusSummary}" FontSize="15" Foreground="#9CE2F5" Margin="0,0,0,22"/>
-
-                            <!-- Launch Method -->
-                            <Grid Margin="0,0,0,22">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="320"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,20,0">
-                                    <TextBlock Text="启动协议模式" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="#7FE3FF" Margin="0,0,0,8"/>
-                                    <ComboBox ItemsSource="{Binding LaunchMethods}" SelectedItem="{Binding LaunchMethod}" Style="{StaticResource SciFiComboBoxStyle}"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Text="自定义可执行文件 / 参数（仅 Custom 模式生效）" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="#7FE3FF" Margin="0,0,0,8"/>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBox Grid.Column="0" Text="{Binding CustomExecutable}" Style="{StaticResource SciFiTextBoxStyle}" Margin="0,0,10,0"/>
-                                        <TextBox Grid.Column="1" Text="{Binding CustomArguments}" Style="{StaticResource SciFiTextBoxStyle}"/>
-                                    </Grid>
-                                </StackPanel>
-                            </Grid>
-
                             <!-- Video Settings -->
-                            <TextBlock Text="画面与渲染设置（同步写入 ra2md.ini [Video]）" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="#7FE3FF" Margin="0,0,0,10"/>
+                            <TextBlock Text="画面与显示" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="#7FE3FF" Margin="0,4,0,10"/>
                             <UniformGrid Columns="3" Margin="0,0,0,12">
                                 <StackPanel Margin="0,0,16,0">
                                     <TextBlock Text="分辨率宽度" Foreground="#CBEAF5" Margin="0,0,0,4"/>
@@ -237,19 +205,18 @@
                                     <TextBox Text="{Binding ScreenHeight}" Style="{StaticResource SciFiTextBoxStyle}"/>
                                 </StackPanel>
                                 <StackPanel>
-                                    <TextBlock Text="渲染补丁" Foreground="#CBEAF5" Margin="0,0,0,4"/>
+                                    <TextBlock Text="渲染模式" Foreground="#CBEAF5" Margin="0,0,0,4"/>
                                     <ComboBox ItemsSource="{Binding RendererCandidates}" SelectedItem="{Binding Renderer}" Style="{StaticResource SciFiComboBoxStyle}"/>
                                 </StackPanel>
                             </UniformGrid>
 
                             <WrapPanel Margin="0,6,0,22">
-                                <CheckBox Content="启动时同步写入 ra2md.ini 分辨率" IsChecked="{Binding SyncVideoSettings}" Style="{StaticResource SciFiCheckBoxStyle}" Margin="0,0,32,0"/>
-                                <CheckBox Content="窗口化运行" IsChecked="{Binding WindowedMode}" Style="{StaticResource SciFiCheckBoxStyle}" Margin="0,0,32,0"/>
+                                <CheckBox Content="窗口化运行游戏" IsChecked="{Binding WindowedMode}" Style="{StaticResource SciFiCheckBoxStyle}" Margin="0,0,32,0"/>
                                 <CheckBox Content="拉伸过场动画" IsChecked="{Binding StretchMovies}" Style="{StaticResource SciFiCheckBoxStyle}"/>
                             </WrapPanel>
 
                             <!-- Compatibility -->
-                            <TextBlock Text="Windows 7 – 11 兼容性与体验" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="#7FE3FF" Margin="0,0,0,10"/>
+                            <TextBlock Text="客户端与联机体验" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="#7FE3FF" Margin="0,0,0,10"/>
                             <WrapPanel>
                                 <CheckBox Content="启动器默认全屏显示（快捷键 F11 / Alt+Enter 切换）" IsChecked="{Binding StartFullscreen}" Style="{StaticResource SciFiCheckBoxStyle}" Margin="0,0,32,8"/>
                                 <CheckBox Content="启用鼠标视差背景动画" IsChecked="{Binding EnableParallax}" Style="{StaticResource SciFiCheckBoxStyle}" Margin="0,0,32,8"/>
@@ -260,16 +227,63 @@
                                 <Button Content="立即切换全屏 / 窗口 (F11)" Style="{StaticResource HudPillButtonStyle}" Height="40" Width="260"
                                         Command="{Binding ToggleLauncherFullscreenCommand}" Margin="0,0,24,0"/>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="CnCNet 联机昵称（留空自动生成）" Foreground="#CBEAF5" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBlock Text="联机昵称（留空自动生成）" Foreground="#CBEAF5" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                     <TextBox Text="{Binding CnCNetNickname, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource SciFiTextBoxStyle}" Width="240" Height="38"/>
                                 </StackPanel>
                             </StackPanel>
+
+                            <!-- Developer Debug Module (hidden in normal player releases; Ctrl+Shift+F12 or debug CLI flag) -->
+                            <Border Margin="0,24,0,0" Padding="20,16"
+                                    Background="#33181206" BorderBrush="#99FFB74D" BorderThickness="1"
+                                    Visibility="{Binding IsDebugMode, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <TextBlock Text="开发者调试模块 · DEBUG (Ctrl+Shift+F12 切换)" FontFamily="{DynamicResource FontTitleZh}" FontSize="19" Foreground="#FFD187" Margin="0,0,0,12"/>
+
+                                    <TextBlock Text="游戏本体路径覆盖（默认自动读取内置 Game 目录）" FontFamily="{DynamicResource FontTitleZh}" FontSize="16" Foreground="#FFE0A3" Margin="0,0,0,8"/>
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="120"/>
+                                            <ColumnDefinition Width="120"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" Text="{Binding GameDirectory, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource SciFiTextBoxStyle}" Margin="0,0,10,0"/>
+                                        <Button Grid.Column="1" Content="浏览目录..." Style="{StaticResource HudPillButtonStyle}" Command="{Binding BrowseGameDirectoryCommand}" Margin="0,0,10,0"/>
+                                        <Button Grid.Column="2" Content="自动检测" Style="{StaticResource HudPillButtonStyle}" Command="{Binding AutoDetectGameDirectoryCommand}"/>
+                                    </Grid>
+                                    <TextBlock Text="{Binding GameStatusSummary}" FontSize="14" Foreground="#D8C49B" Margin="0,0,0,16"/>
+
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="280"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                                            <TextBlock Text="启动协议模式" FontFamily="{DynamicResource FontTitleZh}" FontSize="16" Foreground="#FFE0A3" Margin="0,0,0,6"/>
+                                            <ComboBox ItemsSource="{Binding LaunchMethods}" SelectedItem="{Binding LaunchMethod}" Style="{StaticResource SciFiComboBoxStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="自定义可执行文件 / 参数（仅 Custom 模式生效）" FontFamily="{DynamicResource FontTitleZh}" FontSize="16" Foreground="#FFE0A3" Margin="0,0,0,6"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox Grid.Column="0" Text="{Binding CustomExecutable}" Style="{StaticResource SciFiTextBoxStyle}" Margin="0,0,10,0"/>
+                                                <TextBox Grid.Column="1" Text="{Binding CustomArguments}" Style="{StaticResource SciFiTextBoxStyle}"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <CheckBox Content="启动时同步写入 ra2md.ini [Video]" IsChecked="{Binding SyncVideoSettings}" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
 
                     <DockPanel Grid.Row="2" VerticalAlignment="Center" LastChildFill="False">
                         <Button DockPanel.Dock="Left" Content="预览当前 spawn.ini" Style="{StaticResource HudPillButtonStyle}" Height="46" Width="210"
-                                Command="{Binding PreviewSpawnIniCommand}"/>
+                                Command="{Binding PreviewSpawnIniCommand}"
+                                Visibility="{Binding IsDebugMode, Converter={StaticResource BoolToVis}}"/>
                         <Button DockPanel.Dock="Right" Content="保存并返回" Style="{StaticResource HudPillButtonStyle}" Height="46" Width="170"
                                 Click="OnCloseAllClick"/>
                     </DockPanel>

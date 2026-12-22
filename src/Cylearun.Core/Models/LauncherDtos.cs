@@ -87,6 +87,7 @@ public sealed class LauncherSettings
     public bool StartFullscreen { get; set; }
     public bool CloseAfterLaunch { get; set; }
     public bool EnableParallax { get; set; } = true;
+    public bool DebugMode { get; set; }
 }
 
 public sealed class NetworkMatchSessionConfig

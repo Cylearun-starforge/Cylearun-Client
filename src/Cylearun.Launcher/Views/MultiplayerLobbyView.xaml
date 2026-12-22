@@ -583,7 +583,8 @@
                     </DockPanel>
                 </Grid>
             </Border>
-            <Button Canvas.Left="52" Canvas.Top="960" Width="310" Height="60" Content="预览联机 spawn.ini" Style="{StaticResource HudPillButtonStyle}" Command="{Binding PreviewRoomSpawnIniCommand}"/>
+            <Button Canvas.Left="52" Canvas.Top="960" Width="310" Height="60" Content="预览联机 spawn.ini" Style="{StaticResource HudPillButtonStyle}" Command="{Binding PreviewRoomSpawnIniCommand}"
+                    Visibility="{Binding IsDebugMode, Converter={StaticResource BoolToVis}}"/>
             <Button Canvas.Left="1510" Canvas.Top="942" Width="358" Height="96" Style="{StaticResource TacticalActionButtonStyle}" Command="{Binding StartMultiplayerMatchCommand}">
                 <TextBlock Text="{Binding RoomActionText}" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White"/>
             </Button>

@@ -128,7 +128,8 @@
                                         </Border>
                                         <Button Content="▶ 版本设置" Style="{StaticResource HudPillButtonStyle}" Padding="8,3" FontSize="13"
                                                 Command="{Binding DataContext.ConfigureModDirectoryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}"/>
+                                                CommandParameter="{Binding}"
+                                                Visibility="{Binding DataContext.IsDebugMode, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}"/>
                                     </StackPanel>
 
                                     <!-- Bottom-left version -->
@@ -163,7 +164,7 @@
                 </ItemsControl>
 
                 <DockPanel Grid.Row="2" VerticalAlignment="Center" LastChildFill="False">
-                    <TextBlock DockPanel.Dock="Left" Text="{Binding ActiveModDisplayLine, StringFormat='当前激活模组：{0}（点击卡片左侧切换，点击右上角「版本设置」绑定安装目录）'}"
+                    <TextBlock DockPanel.Dock="Left" Text="{Binding ActiveModDisplayLine, StringFormat='当前激活模组：{0}（点击模组卡片即可切换当前播放集）'}"
                                FontFamily="{DynamicResource FontBodyZh}" FontSize="17" Foreground="#CBEAF5" VerticalAlignment="Center"/>
                     <Button DockPanel.Dock="Right" Content="进入主界面" Style="{StaticResource HudPillButtonStyle}"
                             Width="180" Height="48" FontSize="18" Command="{Binding LaunchActiveModCommand}"/>

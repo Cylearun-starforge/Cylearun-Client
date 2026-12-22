@@ -140,6 +140,9 @@ public sealed class MainViewModel : ObservableObject
     private bool _isLaunchInspectorOpen;
     public bool IsLaunchInspectorOpen { get => _isLaunchInspectorOpen; set => SetProperty(ref _isLaunchInspectorOpen, value); }
 
+    private bool _isDebugMode;
+    public bool IsDebugMode { get => _isDebugMode; set => SetProperty(ref _isDebugMode, value); }
+
     // Status Toast
     private string _statusMessage = string.Empty;
     public string StatusMessage { get => _statusMessage; set => SetProperty(ref _statusMessage, value); }
@@ -725,6 +728,7 @@ public sealed class MainViewModel : ObservableObject
     {
         EncodingInitializer.EnsureRegistered();
         Settings = _settingsService.Load();
+        _isDebugMode = Settings.DebugMode || IsDebugEnvironmentRequested();
 
         // Initialize commands
         NavigateCommand = new RelayCommand(p => NavigateTo(p?.ToString()));
@@ -1160,15 +1164,45 @@ public sealed class MainViewModel : ObservableObject
         foreach (var s in RaidSlots) s.SyncHumanProfile(Username, Clan, PlayerTitle);
     }
 
+    private static bool IsDebugEnvironmentRequested()
+    {
+        var env = Environment.GetEnvironmentVariable("CYLEARUN_DEBUG");
+        if (string.Equals(env, "1", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(env, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return Environment.GetCommandLineArgs()
+            .Any(a => a.Equals("--debug", StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void ToggleDebugMode()
+    {
+        IsDebugMode = !IsDebugMode;
+        if (!IsDebugMode)
+            IsLaunchInspectorOpen = false;
+        StatusMessage = IsDebugMode
+            ? "已开启开发者调试模式 (Ctrl+Shift+F12 关闭)"
+            : "已关闭开发者调试模式";
+    }
+
     public void RefreshGameStatus()
     {
         var cmd = _launcherService.ResolveLaunchCommand(Settings.GameDirectory, Settings);
+        if (!cmd.ExecutableExists && string.IsNullOrWhiteSpace(Settings.GameDirectory))
+        {
+            var detected = SettingsService.AutoDetectGameDirectory(activeModId: ActiveMod?.Id);
+            if (!string.IsNullOrEmpty(detected))
+                cmd = _launcherService.ResolveLaunchCommand(detected, Settings);
+        }
+
         IsGameExecutableReady = cmd.ExecutableExists;
         GameStatusSummary = cmd.ExecutableExists
             ? $"就绪：{cmd.ResolvedMethod} ({Path.GetFileName(cmd.ExecutablePath)})"
             : string.IsNullOrWhiteSpace(Settings.GameDirectory)
-                ? "未配置游戏目录（可先预览/导出 spawn.ini）"
-                : $"未在目录中检测到游戏本体：{Settings.GameDirectory}";
+                ? "未检测到内置 Game 目录（仅调试模式需手动指定）"
+                : $"未在目录中检测到游戏可执行文件：{Settings.GameDirectory}";
     }
 
     public void RefreshMaps()
@@ -1559,10 +1593,25 @@ public sealed class MainViewModel : ObservableObject
     private void HandleLaunchResult(LaunchResult result)
     {
         LastLaunchResult = result;
-        StatusMessage = result.Message;
-        if (result.IsDryRun || !result.Launched)
+        if (result.IsDryRun)
         {
-            IsLaunchInspectorOpen = true;
+            if (IsDebugMode)
+            {
+                StatusMessage = result.Message;
+                IsLaunchInspectorOpen = true;
+            }
+            else
+            {
+                StatusMessage = "当前客户端尚未内置游戏本体资源（Game 目录），请安装完整整合包后启动。";
+            }
+            return;
+        }
+
+        StatusMessage = result.Message;
+        if (!result.Launched)
+        {
+            if (IsDebugMode)
+                IsLaunchInspectorOpen = true;
         }
         else if (Settings.CloseAfterLaunch)
         {
