@@ -15,6 +15,7 @@ public static class CnCNetProtocol
     public const string YrChatChannelKey = "ra1-derp";
     public const string YrGamesChannel = "#cncnet-yr-games";
     public const string CylearunChannel = "#cylearun";
+    public const string CylearunGamesChannel = "#cylearun-games";
     public static readonly (string Host, int[] Ports)[] DefaultIrcServers =
     {
         ("irc.gamesurge.net", new[] { 6667, 6660, 6666, 6668, 6669 }),
@@ -42,8 +43,11 @@ public static class CnCNetProtocol
         return nick[..Math.Min(15, nick.Length)];
     }
 
-    public static string GenerateGameChannelName(Random? rng = null) =>
-        $"#cncnet-yr-game{(rng ?? Random.Shared).Next(1000000, 9999999)}";
+    public static string GenerateGameChannelName(Random? rng = null, bool officialYr = false)
+    {
+        string prefix = officialYr ? "#cncnet-yr-game" : "#cy-game";
+        return $"{prefix}{(rng ?? Random.Shared).Next(1000000, 9999999)}";
+    }
 
     public static bool IsValidGameRoomChannelName(string channelName) =>
         channelName is { Length: > 5 } && channelName[0] == '#' &&

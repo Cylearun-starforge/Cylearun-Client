@@ -32,12 +32,12 @@ public sealed class ModernConfigAndSecurityTests
             Assert.IsTrue(File.Exists(tomlPath), "Migration should write settings.toml");
 
             migrated.CnCNetNickname = "CY_Pilot";
-            migrated.ModDirectories["cylearun"] = @"D:\Mods\Cylearun";
+            migrated.Watchlist.Add("Atlas");
             svc.Save(migrated);
 
             var reloaded = new SettingsService(tomlPath).Load();
             Assert.AreEqual("CY_Pilot", reloaded.CnCNetNickname);
-            Assert.AreEqual(@"D:\Mods\Cylearun", reloaded.ModDirectories["cylearun"]);
+            CollectionAssert.Contains(reloaded.Watchlist, "Atlas");
         }
         finally
         {
@@ -106,7 +106,7 @@ public sealed class ModernConfigAndSecurityTests
     }
 
     [TestMethod]
-    public void SettingsService_PrefersBundledGameDirectory_AndRoundTripsDebugMode()
+    public void SettingsService_PrefersBundledGameDirectory_AndPersistsWatchlist()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), "CyBundledTest_" + Guid.NewGuid().ToString("N"));
         var bundledGame = Path.Combine(tempRoot, "Game");
@@ -119,15 +119,12 @@ public sealed class ModernConfigAndSecurityTests
 
             var tomlPath = Path.Combine(tempRoot, "settings.toml");
             var svc = new SettingsService(tomlPath);
-            var settings = new LauncherSettings { DebugMode = false, GameDirectory = "" };
+            var settings = new LauncherSettings { GameDirectory = "" };
+            settings.Watchlist.Add("Nova");
             svc.Save(settings);
 
             var reloaded = svc.Load();
-            Assert.IsFalse(reloaded.DebugMode);
-
-            reloaded.DebugMode = true;
-            svc.Save(reloaded);
-            Assert.IsTrue(svc.Load().DebugMode);
+            CollectionAssert.AreEqual(new[] { "Nova" }, reloaded.Watchlist);
         }
         finally
         {

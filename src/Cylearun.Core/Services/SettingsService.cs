@@ -22,12 +22,12 @@ public sealed class SettingsService
 
     public SettingsService(string? customPath = null)
     {
-        SettingsFilePath = customPath ?? ResolveDefaultSettingsPath("settings.toml");
+        SettingsFilePath = customPath ?? ResolveDefaultUserDataPath("settings.toml");
         var dir = Path.GetDirectoryName(SettingsFilePath) ?? AppContext.BaseDirectory;
         LegacyJsonPath = Path.Combine(dir, "settings.json");
     }
 
-    private static string ResolveDefaultSettingsPath(string fileName)
+    public static string ResolveDefaultUserDataPath(string fileName)
     {
         try
         {
@@ -60,13 +60,7 @@ public sealed class SettingsService
                     : Toml.ToModel<LauncherSettings>(content, options: TomlOptions);
                 if (loaded != null)
                 {
-                    loaded.ModDirectories ??= new Dictionary<string, string>();
-                    if (string.IsNullOrWhiteSpace(loaded.GameDirectory) || !Directory.Exists(loaded.GameDirectory))
-                    {
-                        var detectedBundled = AutoDetectGameDirectory(activeModId: loaded.ActiveModId);
-                        if (!string.IsNullOrEmpty(detectedBundled))
-                            loaded.GameDirectory = detectedBundled;
-                    }
+                    Normalize(loaded);
                     return loaded;
                 }
             }
@@ -78,13 +72,7 @@ public sealed class SettingsService
                 var migrated = JsonSerializer.Deserialize<LauncherSettings>(json, LegacyJsonOptions);
                 if (migrated != null)
                 {
-                    migrated.ModDirectories ??= new Dictionary<string, string>();
-                    if (string.IsNullOrWhiteSpace(migrated.GameDirectory) || !Directory.Exists(migrated.GameDirectory))
-                    {
-                        var detectedBundled = AutoDetectGameDirectory(activeModId: migrated.ActiveModId);
-                        if (!string.IsNullOrEmpty(detectedBundled))
-                            migrated.GameDirectory = detectedBundled;
-                    }
+                    Normalize(migrated);
                     Save(migrated);
                     return migrated;
                 }
@@ -96,10 +84,24 @@ public sealed class SettingsService
         }
 
         var defaults = new LauncherSettings();
-        var detected = AutoDetectGameDirectory(activeModId: defaults.ActiveModId);
-        if (!string.IsNullOrEmpty(detected))
-            defaults.GameDirectory = detected;
+        Normalize(defaults);
         return defaults;
+    }
+
+    private static void Normalize(LauncherSettings settings)
+    {
+        settings.Watchlist ??= new List<string>();
+        if (settings.NewsFeedUrls == null || settings.NewsFeedUrls.Count == 0)
+            settings.NewsFeedUrls = new LauncherSettings().NewsFeedUrls;
+        if (settings.UpdateFeedUrls == null || settings.UpdateFeedUrls.Count == 0)
+            settings.UpdateFeedUrls = new LauncherSettings().UpdateFeedUrls;
+
+        if (string.IsNullOrWhiteSpace(settings.GameDirectory) || !Directory.Exists(settings.GameDirectory))
+        {
+            var detected = AutoDetectGameDirectory();
+            if (!string.IsNullOrEmpty(detected))
+                settings.GameDirectory = detected;
+        }
     }
 
     public void Save(LauncherSettings settings)
@@ -114,19 +116,13 @@ public sealed class SettingsService
         File.WriteAllText(SettingsFilePath, output);
     }
 
-    public static string? AutoDetectGameDirectory(string? baseDirectory = null, string? activeModId = null)
+    public static string? AutoDetectGameDirectory(string? baseDirectory = null)
     {
         var root = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
         var candidates = new List<string>();
         var envDir = Environment.GetEnvironmentVariable("CYLEARUN_GAME_DIR");
         if (!string.IsNullOrWhiteSpace(envDir))
             candidates.Add(envDir);
-
-        if (!string.IsNullOrWhiteSpace(activeModId))
-        {
-            candidates.Add(Path.Combine(root, "Mods", activeModId));
-            candidates.Add(Path.GetFullPath(Path.Combine(root, "..", "Mods", activeModId)));
-        }
 
         candidates.AddRange(new[]
         {

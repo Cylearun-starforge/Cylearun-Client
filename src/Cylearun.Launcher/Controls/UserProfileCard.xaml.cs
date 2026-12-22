@@ -8,15 +8,15 @@ public partial class UserProfileCard : UserControl
 {
     public static readonly DependencyProperty UsernameProperty =
         DependencyProperty.Register(nameof(Username), typeof(string), typeof(UserProfileCard),
-            new PropertyMetadata("用户名test", (d, e) => ((UserProfileCard)d).UpdateTexts()));
+            new PropertyMetadata("指挥官"));
 
     public static readonly DependencyProperty ClanProperty =
         DependencyProperty.Register(nameof(Clan), typeof(string), typeof(UserProfileCard),
-            new PropertyMetadata("<无战队>", (d, e) => ((UserProfileCard)d).UpdateTexts()));
+            new PropertyMetadata("<无战队>"));
 
     public static readonly DependencyProperty PlayerTitleProperty =
         DependencyProperty.Register(nameof(PlayerTitle), typeof(string), typeof(UserProfileCard),
-            new PropertyMetadata("<称号测试>", (d, e) => ((UserProfileCard)d).UpdateTexts()));
+            new PropertyMetadata("<先锋>"));
 
     public static readonly DependencyProperty ShowLogoutProperty =
         DependencyProperty.Register(nameof(ShowLogout), typeof(bool), typeof(UserProfileCard),
@@ -38,17 +38,6 @@ public partial class UserProfileCard : UserControl
     public UserProfileCard()
     {
         InitializeComponent();
-        Loaded += (_, _) => UpdateTexts();
-    }
-
-    private void UpdateTexts()
-    {
-        if (CardButton.Template?.FindName("UsernameText", CardButton) is TextBlock u)
-            u.Text = Username;
-        if (CardButton.Template?.FindName("ClanText", CardButton) is TextBlock c)
-            c.Text = Clan;
-        if (CardButton.Template?.FindName("TitleText", CardButton) is TextBlock t)
-            t.Text = PlayerTitle;
     }
 
     private void OnCardClick(object sender, RoutedEventArgs e)

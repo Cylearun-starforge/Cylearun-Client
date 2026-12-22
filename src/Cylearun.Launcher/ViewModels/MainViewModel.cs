@@ -19,7 +19,6 @@ public enum AppScreen
     Campaign,
     DifficultActivity,
     MultiplayerLobby,
-    ModHub
 }
 
 public enum CampaignSubPage
@@ -31,8 +30,10 @@ public enum CampaignSubPage
     FanMissions
 }
 
-public sealed class NewsSlideItem
+public sealed class NewsSlideItem : ObservableObject
 {
+    private bool _isActive;
+    public bool IsActive { get => _isActive; set => SetProperty(ref _isActive, value); }
     public int Index { get; init; }
     public string Title { get; init; } = string.Empty;
     public string Subtitle { get; init; } = string.Empty;
@@ -51,27 +52,15 @@ public sealed class CollectionItemViewModel
     public string IconAsset { get; init; } = "User/level.png";
 }
 
-public sealed class MatchRecordItem
-{
-    public string Result { get; init; } = "胜利";
-    public string ResultHex { get; init; } = "#5CE882";
-    public string MapName { get; init; } = string.Empty;
-    public string FactionName { get; init; } = string.Empty;
-    public string Mode { get; init; } = "标准对战";
-    public string Duration { get; init; } = "18:42";
-    public string TimeLabel { get; init; } = string.Empty;
-}
-
-public sealed class FriendItem
+public sealed class WatchlistItem
 {
     public string Name { get; init; } = string.Empty;
     public string Status { get; init; } = "在线";
     public string StatusHex { get; init; } = "#5CE882";
-    public string Detail { get; init; } = string.Empty;
 }
 
 [System.Reflection.Obfuscation(Exclude = true, ApplyToMembers = true)]
-public sealed class MainViewModel : ObservableObject
+public sealed partial class MainViewModel : ObservableObject
 {
     private readonly SettingsService _settingsService = new();
     private readonly MapCatalogService _mapService = new();
@@ -111,10 +100,7 @@ public sealed class MainViewModel : ObservableObject
         get => _isSettingsOpen;
         set
         {
-            if (SetProperty(ref _isSettingsOpen, value) && value)
-            {
-                RefreshGameStatus();
-            }
+            SetProperty(ref _isSettingsOpen, value);
         }
     }
 
@@ -137,15 +123,19 @@ public sealed class MainViewModel : ObservableObject
     private bool _isNewsModalOpen;
     public bool IsNewsModalOpen { get => _isNewsModalOpen; set => SetProperty(ref _isNewsModalOpen, value); }
 
-    private bool _isLaunchInspectorOpen;
-    public bool IsLaunchInspectorOpen { get => _isLaunchInspectorOpen; set => SetProperty(ref _isLaunchInspectorOpen, value); }
-
-    private bool _isDebugMode;
-    public bool IsDebugMode { get => _isDebugMode; set => SetProperty(ref _isDebugMode, value); }
-
     // Status Toast
     private string _statusMessage = string.Empty;
-    public string StatusMessage { get => _statusMessage; set => SetProperty(ref _statusMessage, value); }
+    private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    public string StatusMessage
+    {
+        get => _statusMessage;
+        set
+        {
+            _toastTimer.Stop();
+            SetProperty(ref _statusMessage, value);
+            if (!string.IsNullOrEmpty(value)) _toastTimer.Start();
+        }
+    }
 
     // User profile proxies
     public string Username
@@ -199,12 +189,6 @@ public sealed class MainViewModel : ObservableObject
         set { Settings.UseSoftwareRendering = value; OnPropertyChanged(); SaveSettings(); }
     }
 
-    public bool SyncVideoSettings
-    {
-        get => Settings.SyncVideoSettingsToRa2MdIni;
-        set { Settings.SyncVideoSettingsToRa2MdIni = value; OnPropertyChanged(); SaveSettings(); }
-    }
-
     public bool WindowedMode
     {
         get => Settings.WindowedMode;
@@ -223,60 +207,6 @@ public sealed class MainViewModel : ObservableObject
         set { Settings.CloseAfterLaunch = value; OnPropertyChanged(); SaveSettings(); }
     }
 
-    public string GameDirectory
-    {
-        get => Settings.GameDirectory;
-        set
-        {
-            if (Settings.GameDirectory == value) return;
-            Settings.GameDirectory = value;
-            OnPropertyChanged();
-            RefreshGameStatus();
-            RefreshMaps();
-            RefreshSaveGames();
-            SaveSettings();
-        }
-    }
-
-    public GameLaunchMethod LaunchMethod
-    {
-        get => Settings.LaunchMethod;
-        set
-        {
-            if (Settings.LaunchMethod == value) return;
-            Settings.LaunchMethod = value;
-            OnPropertyChanged();
-            RefreshGameStatus();
-            SaveSettings();
-        }
-    }
-
-    public IReadOnlyList<GameLaunchMethod> LaunchMethods => Enum.GetValues<GameLaunchMethod>();
-
-    public string CustomExecutable
-    {
-        get => Settings.CustomExecutable;
-        set { Settings.CustomExecutable = value; OnPropertyChanged(); SaveSettings(); }
-    }
-
-    public string CustomArguments
-    {
-        get => Settings.CustomArguments;
-        set { Settings.CustomArguments = value; OnPropertyChanged(); SaveSettings(); }
-    }
-
-    public int ScreenWidth
-    {
-        get => Settings.ScreenWidth;
-        set { Settings.ScreenWidth = value; OnPropertyChanged(); SaveSettings(); }
-    }
-
-    public int ScreenHeight
-    {
-        get => Settings.ScreenHeight;
-        set { Settings.ScreenHeight = value; OnPropertyChanged(); SaveSettings(); }
-    }
-
     public string Renderer
     {
         get => Settings.Renderer;
@@ -288,12 +218,6 @@ public sealed class MainViewModel : ObservableObject
         "CNC-DDraw", "TS-DDraw", "DDrawCompat", "GDI", "默认"
     };
 
-    private string _gameStatusSummary = "未配置游戏目录";
-    public string GameStatusSummary { get => _gameStatusSummary; set => SetProperty(ref _gameStatusSummary, value); }
-
-    private bool _isGameExecutableReady;
-    public bool IsGameExecutableReady { get => _isGameExecutableReady; set => SetProperty(ref _isGameExecutableReady, value); }
-
     // Home News Carousel
     public ObservableCollection<NewsSlideItem> NewsSlides { get; } = new();
     private int _currentNewsIndex;
@@ -304,8 +228,9 @@ public sealed class MainViewModel : ObservableObject
         {
             if (NewsSlides.Count == 0) return;
             int norm = ((value % NewsSlides.Count) + NewsSlides.Count) % NewsSlides.Count;
-            if (SetProperty(ref _currentNewsIndex, norm))
-                OnPropertyChanged(nameof(CurrentNewsSlide));
+            if (!SetProperty(ref _currentNewsIndex, norm)) return;
+            foreach (var slide in NewsSlides) slide.IsActive = slide.Index == norm;
+            OnPropertyChanged(nameof(CurrentNewsSlide));
         }
     }
     public NewsSlideItem? CurrentNewsSlide => NewsSlides.Count > 0 ? NewsSlides[_currentNewsIndex] : null;
@@ -548,12 +473,6 @@ public sealed class MainViewModel : ObservableObject
         : string.IsNullOrEmpty(_disconnectReason) ? "未连接 CnCNet" : $"连接中断 · {_disconnectReason}";
     public string EmptyRoomHint => IsCnCNetConnected ? "当前筛选下暂无房间，可点击「创建房间」发起对局"
         : IsCnCNetConnecting ? "正在连接 CnCNet 获取实时房间..." : CnCNetStatusText;
-    public IReadOnlyList<ChoiceOption<string>> LobbyChannelOptions { get; } = new ChoiceOption<string>[]
-    {
-        new("#cncnet-yr", "尤里的复仇全球大厅 (#cncnet-yr)"),
-        new("#cylearun", "虚幻专属频道 (#cylearun)")
-    };
-
     private sealed class ChannelHistory
     {
         public ObservableCollection<string> Lines { get; } = new();
@@ -562,26 +481,11 @@ public sealed class MainViewModel : ObservableObject
 
     private readonly Dictionary<string, ChannelHistory> _channels = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["#cncnet-yr"] = new(), ["#cylearun"] = new()
+        ["#cylearun"] = new()
     };
-    private string _channel = "#cncnet-yr";
-    public string CurrentChannel => _channel;
-    public ObservableCollection<string> OnlineChannelUsers => _channels[_channel].Users;
-    public ObservableCollection<string> ActiveLobbyChatLines => _channels[_channel].Lines;
-    public string SelectedLobbyChannelKey
-    {
-        get => _channel;
-        set
-        {
-            if (!LobbyChannelOptions.Any(c => c.Key == value) || !SetProperty(ref _channel, value)) return;
-            OnPropertyChanged(nameof(CurrentChannel));
-            OnPropertyChanged(nameof(OnlineChannelUsers));
-            OnPropertyChanged(nameof(ActiveLobbyChatLines));
-            UpdateStatus();
-            ApplyRoomFilter();
-        }
-    }
-
+    public string CurrentChannel => "#cylearun";
+    public ObservableCollection<string> OnlineChannelUsers => _channels[CurrentChannel].Users;
+    public ObservableCollection<string> ActiveLobbyChatLines => _channels[CurrentChannel].Lines;
     public ObservableCollection<CnCNetTunnelInfo> AvailableTunnels { get; } = new();
     private CnCNetTunnelInfo? _selectedTunnel;
     public CnCNetTunnelInfo? SelectedTunnel
@@ -610,7 +514,6 @@ public sealed class MainViewModel : ObservableObject
     public string? RoomCover => AllMaps.FirstOrDefault(m => m.DisplayName == SelectedRoom?.MapName)?.CoverImagePath;
 
     public ICommand ToggleLauncherFullscreenCommand { get; }
-    public ICommand SwitchLobbyChannelCommand { get; }
     public ICommand SendLobbyChatCommand { get; }
     public ICommand OpenCreateRoomCommand { get; }
     public ICommand ConfirmJoinPasswordCommand { get; }
@@ -620,7 +523,6 @@ public sealed class MainViewModel : ObservableObject
     public ICommand ToggleRoomReadyCommand { get; }
     public ICommand ToggleRoomLockCommand { get; }
     public ICommand AddRoomAiSlotCommand { get; }
-    public ICommand PreviewRoomSpawnIniCommand { get; }
     public ICommand StartMultiplayerMatchCommand { get; }
 
     private bool _isFriendsDrawerOpen;
@@ -645,37 +547,8 @@ public sealed class MainViewModel : ObservableObject
     public IReadOnlyList<string> QuickMatchMapOptions { get; } = new[] { "地图: 冰天雪地", "地图: 围困之都", "地图: 标准锦标赛-A", "地图: 埃及之旅" };
     public IReadOnlyList<string> QuickMatchSizeOptions { get; } = new[] { "房间规模: 2", "房间规模: 4", "房间规模: 6", "房间规模: 8" };
 
-    public ObservableCollection<FriendItem> Friends { get; } = new();
-    public ObservableCollection<MatchRecordItem> MatchRecords { get; } = new();
-
-    // Mod Hub State
-    public ObservableCollection<ModPackDefinition> ModPacks { get; } = new();
-    private ModPackDefinition? _activeMod;
-    public ModPackDefinition? ActiveMod
-    {
-        get => _activeMod;
-        set
-        {
-            if (SetProperty(ref _activeMod, value) && value != null)
-            {
-                Settings.ActiveModId = value.Id;
-                SaveSettings();
-                OnPropertyChanged(nameof(ActiveModDisplayLine));
-            }
-        }
-    }
-    public string ActiveModDisplayLine => ActiveMod == null ? "虚幻 (CY v0.5.1d)" : $"{ActiveMod.NameZh} ({ActiveMod.Version})";
-
-    private bool _isPlayGroupMatrixOpen;
-    public bool IsPlayGroupMatrixOpen { get => _isPlayGroupMatrixOpen; set => SetProperty(ref _isPlayGroupMatrixOpen, value); }
-
-    // Launch Inspector State
-    private LaunchResult? _lastLaunchResult;
-    public LaunchResult? LastLaunchResult
-    {
-        get => _lastLaunchResult;
-        set => SetProperty(ref _lastLaunchResult, value);
-    }
+    public ObservableCollection<WatchlistItem> WatchlistItems { get; } = new();
+    public ObservableCollection<MatchRecordEntry> MatchRecords { get; } = new();
 
     // Commands
     public ICommand NavigateCommand { get; }
@@ -701,7 +574,6 @@ public sealed class MainViewModel : ObservableObject
     public ICommand SetCampaignDifficultyCommand { get; }
     public ICommand StartCampaignCommand { get; }
     public ICommand LaunchSelectedSaveCommand { get; }
-    public ICommand BrowseExternalSaveCommand { get; }
 
     public ICommand OpenRaidCommand { get; }
     public ICommand CloseRaidRoomCommand { get; }
@@ -713,22 +585,13 @@ public sealed class MainViewModel : ObservableObject
     public ICommand JoinSelectedRoomCommand { get; }
     public ICommand QuickMatchCommand { get; }
 
-    public ICommand ActivateModCommand { get; }
-    public ICommand ConfigureModDirectoryCommand { get; }
-    public ICommand LaunchActiveModCommand { get; }
-
-    public ICommand BrowseGameDirectoryCommand { get; }
-    public ICommand AutoDetectGameDirectoryCommand { get; }
-    public ICommand PreviewSpawnIniCommand { get; }
-    public ICommand CopySpawnIniCommand { get; }
-    public ICommand SaveSpawnIniCommand { get; }
     public ICommand OpenCollectionTabCommand { get; }
 
     public MainViewModel()
     {
         EncodingInitializer.EnsureRegistered();
         Settings = _settingsService.Load();
-        _isDebugMode = Settings.DebugMode || IsDebugEnvironmentRequested();
+        _toastTimer.Tick += (_, _) => StatusMessage = "";
 
         // Initialize commands
         NavigateCommand = new RelayCommand(p => NavigateTo(p?.ToString()));
@@ -792,15 +655,14 @@ public sealed class MainViewModel : ObservableObject
                 _ => MainStoryCampaign
             };
             var ini = SpawnIniBuilder.BuildCampaignIni(camp, SelectedCampaignDifficulty, Username);
-            HandleLaunchResult(_launcherService.Launch(ini, Settings));
+            HandleLaunchResult(_launcherService.Launch(ini, Settings), camp.TitleZh, "战役", "—");
         });
         LaunchSelectedSaveCommand = new RelayCommand(() =>
         {
             if (SelectedSaveGame == null) return;
             var ini = SpawnIniBuilder.BuildLoadSaveIni(SelectedSaveGame.FileName, Username);
-            HandleLaunchResult(_launcherService.Launch(ini, Settings));
+            HandleLaunchResult(_launcherService.Launch(ini, Settings), SelectedSaveGame.DisplayTitle, "载入存档", "—");
         });
-        BrowseExternalSaveCommand = new RelayCommand(BrowseExternalSave);
 
         OpenRaidCommand = new RelayCommand(p =>
         {
@@ -816,11 +678,10 @@ public sealed class MainViewModel : ObservableObject
 
         InitializeLobby();
         ToggleLauncherFullscreenCommand = new RelayCommand(() => (Application.Current.MainWindow as MainWindow)?.ToggleFullscreen());
-        SwitchLobbyChannelCommand = new RelayCommand(p => SelectedLobbyChannelKey = p as string ?? "");
         RefreshRoomsCommand = LobbyCommand(async () =>
         {
             if (!_cncnet.IsConnected) await ConnectCnCNetAsync();
-            else await _cncnet.RefreshTunnelsAsync(TunnelCache, _lifetime.Token);
+            else await _cncnet.RefreshTunnelsAsync(TunnelCache, ct: _lifetime.Token);
             ApplyRoomFilter();
         });
         SendLobbyChatCommand = LobbyCommand(() => SendChatAsync(false));
@@ -834,70 +695,17 @@ public sealed class MainViewModel : ObservableObject
         ToggleRoomReadyCommand = LobbyCommand(_cncnet.ToggleReadyAsync);
         ToggleRoomLockCommand = LobbyCommand(_cncnet.ToggleLockAsync);
         AddRoomAiSlotCommand = LobbyCommand(AddRoomAiAsync);
-        PreviewRoomSpawnIniCommand = LobbyCommand(PreviewRoomSpawnAsync);
         StartMultiplayerMatchCommand = LobbyCommand(() => IsRoomHost
             ? _cncnet.LaunchHostedMatchAsync(OccupiedSlots(), MatchOptions, SelectedMap, ct: _lifetime.Token)
             : _cncnet.ToggleReadyAsync());
-        QuickMatchCommand = new RelayCommand(() =>
+        QuickMatchCommand = LobbyCommand(QuickMatchAsync);
+        OpenLaddersCommand = new RelayCommand(() => StatusMessage = "天梯排位赛季服务即将开放");
+        OpenUpdatePageCommand = new RelayCommand(OpenUpdatePage);
+        AddWatchNickCommand = new RelayCommand(AddWatchNick);
+        RemoveWatchNickCommand = new RelayCommand(p =>
         {
-            IsCreateRoomOpen = false;
-            CurrentScreen = AppScreen.Skirmish;
-            StatusMessage = $"已创建快速匹配房间 ({QuickMatchMode} / {QuickMatchMap})";
+            if (p is string nick && Settings.Watchlist.Remove(nick)) SaveWatchlist();
         });
-
-        ActivateModCommand = new RelayCommand(p =>
-        {
-            if (p is ModPackDefinition mod)
-            {
-                ActiveMod = mod;
-                if (mod.IsInstalled)
-                    GameDirectory = mod.InstallDirectory;
-                StatusMessage = $"已切换当前模组：{mod.NameZh} ({mod.Version})";
-            }
-        });
-        ConfigureModDirectoryCommand = new RelayCommand(p =>
-        {
-            if (p is ModPackDefinition mod) ConfigureModFolder(mod);
-        });
-        LaunchActiveModCommand = new RelayCommand(() =>
-        {
-            CurrentScreen = AppScreen.Home;
-            StatusMessage = $"已加载 {ActiveModDisplayLine}";
-        });
-
-        BrowseGameDirectoryCommand = new RelayCommand(BrowseGameDirectory);
-        AutoDetectGameDirectoryCommand = new RelayCommand(() =>
-        {
-            var found = SettingsService.AutoDetectGameDirectory();
-            if (!string.IsNullOrEmpty(found))
-            {
-                GameDirectory = found;
-                StatusMessage = $"已自动检测到游戏目录：{found}";
-            }
-            else
-            {
-                StatusMessage = "未自动检测到 gamemd.exe，请手动选择游戏根目录。";
-            }
-        });
-        PreviewSpawnIniCommand = new RelayCommand(() =>
-        {
-            var ini = SpawnIniBuilder.BuildMatchIni(
-                SkirmishSlots.Select(s => s.Model).ToList(),
-                MatchOptions,
-                SelectedMap,
-                isSinglePlayer: true);
-            LastLaunchResult = _launcherService.Launch(ini, Settings, sourceMapPath: SelectedMap?.FilePath, dryRunOnly: true);
-            IsLaunchInspectorOpen = true;
-        });
-        CopySpawnIniCommand = new RelayCommand(() =>
-        {
-            if (LastLaunchResult != null && !string.IsNullOrEmpty(LastLaunchResult.SpawnIniContent))
-            {
-                Clipboard.SetText(LastLaunchResult.SpawnIniContent);
-                StatusMessage = "已复制 spawn.ini 内容到剪贴板";
-            }
-        });
-        SaveSpawnIniCommand = new RelayCommand(SaveSpawnIniToDisk);
         OpenCollectionTabCommand = new RelayCommand(p =>
         {
             if (p is string tab) CollectionTab = tab;
@@ -905,10 +713,12 @@ public sealed class MainViewModel : ObservableObject
         });
 
         SeedStaticContent();
-        InitializeModPacks();
+        ResolutionPresets = CreateResolutions();
+        RefreshWatchlist();
+        RefreshRecords();
+        _ = RefreshFeedsAsync();
         InitializeSkirmishSlots();
         InitializeRaidSlots();
-        RefreshGameStatus();
         RefreshMaps();
         RefreshSaveGames();
     }
@@ -935,14 +745,6 @@ public sealed class MainViewModel : ObservableObject
             case "MultiplayerLobby":
                 CurrentScreen = AppScreen.MultiplayerLobby;
                 ApplyRoomFilter();
-                break;
-            case "ModHub":
-                IsPlayGroupMatrixOpen = false;
-                CurrentScreen = AppScreen.ModHub;
-                break;
-            case "ModPlayGroup":
-                IsPlayGroupMatrixOpen = true;
-                CurrentScreen = AppScreen.ModHub;
                 break;
             case "Settings":
                 IsSettingsOpen = true;
@@ -978,29 +780,11 @@ public sealed class MainViewModel : ObservableObject
         IsRecordsDrawerOpen = false;
         IsCreateRoomOpen = false;
         CancelPassword();
-        IsLaunchInspectorOpen = false;
     }
 
     private void SeedStaticContent()
     {
-        NewsSlides.Add(new NewsSlideItem
-        {
-            Index = 0,
-            Title = "虚幻最新内测更新内容一览",
-            Subtitle = "点击查阅 v0.5.08 版本更新日志",
-            ImageAsset = "Home/info/A1.png",
-            Body = "• 全新 WPF 原生客户端已重构完成，全面兼容 Windows 7 SP1 ~ Windows 11。\n• 支持 11 个旧世代与新世代阵营、自定义 spawn.ini 协议及 Syringe / gamemd-spawn 一键拉起。\n• 优化多分辨率自适应布局与视差背景硬件加速，告别旧版 Web 运行库依赖。"
-        });
-        NewsSlides.Add(new NewsSlideItem
-        {
-            Index = 1,
-            Title = "新纪元阵营平衡性与突袭模式升级",
-            Subtitle = "F.U.E / 游骑兵 / 先驱者 / 共和国 / 虫群",
-            ImageAsset = "Home/info/A2.png",
-            Body = "• 突袭模式新增 6 人协同房间与任务简报视图，支持快速配置 AI 队友与队伍分配。\n• 地图卫星情报页现已支持解析 .map Waypoint 坐标并交互式点选出生点位。\n• 联机大厅与 MOD 联合大厅已完成界面与本地播放集管理整合。"
-        });
-
-        // Collection items
+        ReplaceSlides(NewsFeedService.CreateDefaultSlides());
         AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "成就", Category = "战役", Title = "余烬初燃", Description = "完成《虚幻》剧情战役序章", Points = 20, Unlocked = true });
         AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "成就", Category = "对战", Title = "钢铁洪流", Description = "在一场遭遇战中击败 3 名冷酷电脑", Points = 50, Unlocked = true });
         AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "成就", Category = "多人模式", Title = "联合指挥", Description = "完成一次 4 人以上协同突袭行动", Points = 40, Unlocked = false });
@@ -1011,29 +795,6 @@ public sealed class MainViewModel : ObservableObject
         AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "皮肤", Category = "基础", Title = "虚幻全息主题", Description = "默认科幻青蓝 HUD 界面主题", Points = 0, Unlocked = true });
         ApplyCollectionFilter();
 
-
-        Friends.Add(new FriendItem { Name = "Starforge_Alpha", Status = "在线 · 大厅中", StatusHex = "#5CE882", Detail = "当前频道：官方01" });
-        Friends.Add(new FriendItem { Name = "IceField_Pro", Status = "游戏中", StatusHex = "#39BEF1", Detail = "冰天雪地 2v2" });
-        Friends.Add(new FriendItem { Name = "Echo_Scout", Status = "离线", StatusHex = "#7BA4B3", Detail = "2 小时前在线" });
-
-        MatchRecords.Add(new MatchRecordItem { Result = "胜利", ResultHex = "#5CE882", MapName = "冰天雪地", FactionName = "地球联合理事会", Mode = "标准对战", Duration = "21:14", TimeLabel = "今天 20:15" });
-        MatchRecords.Add(new MatchRecordItem { Result = "胜利", ResultHex = "#5CE882", MapName = "围困之都", FactionName = "盟军", Mode = "遭遇战 1v3", Duration = "16:40", TimeLabel = "昨天 23:02" });
-        MatchRecords.Add(new MatchRecordItem { Result = "失败", ResultHex = "#FF5A4E", MapName = "标准锦标赛-A", FactionName = "苏联", Mode = "天梯 1v1", Duration = "14:09", TimeLabel = "2天前" });
-    }
-
-    private void InitializeModPacks()
-    {
-        ModPacks.Clear();
-        foreach (var pack in ModPackCatalog.CreateDefaultList())
-        {
-            if (Settings.ModDirectories.TryGetValue(pack.Id, out var savedDir))
-                pack.InstallDirectory = savedDir;
-            else if (pack.Id == "cylearun" && !string.IsNullOrWhiteSpace(Settings.GameDirectory))
-                pack.InstallDirectory = Settings.GameDirectory;
-            ModPacks.Add(pack);
-        }
-
-        ActiveMod = ModPacks.FirstOrDefault(m => m.Id == Settings.ActiveModId) ?? ModPacks.FirstOrDefault();
     }
 
     private void InitializeSkirmishSlots()
@@ -1164,47 +925,6 @@ public sealed class MainViewModel : ObservableObject
         foreach (var s in RaidSlots) s.SyncHumanProfile(Username, Clan, PlayerTitle);
     }
 
-    private static bool IsDebugEnvironmentRequested()
-    {
-        var env = Environment.GetEnvironmentVariable("CYLEARUN_DEBUG");
-        if (string.Equals(env, "1", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(env, "true", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return Environment.GetCommandLineArgs()
-            .Any(a => a.Equals("--debug", StringComparison.OrdinalIgnoreCase));
-    }
-
-    public void ToggleDebugMode()
-    {
-        IsDebugMode = !IsDebugMode;
-        if (!IsDebugMode)
-            IsLaunchInspectorOpen = false;
-        StatusMessage = IsDebugMode
-            ? "已开启开发者调试模式 (Ctrl+Shift+F12 关闭)"
-            : "已关闭开发者调试模式";
-    }
-
-    public void RefreshGameStatus()
-    {
-        var cmd = _launcherService.ResolveLaunchCommand(Settings.GameDirectory, Settings);
-        if (!cmd.ExecutableExists && string.IsNullOrWhiteSpace(Settings.GameDirectory))
-        {
-            var detected = SettingsService.AutoDetectGameDirectory(activeModId: ActiveMod?.Id);
-            if (!string.IsNullOrEmpty(detected))
-                cmd = _launcherService.ResolveLaunchCommand(detected, Settings);
-        }
-
-        IsGameExecutableReady = cmd.ExecutableExists;
-        GameStatusSummary = cmd.ExecutableExists
-            ? $"就绪：{cmd.ResolvedMethod} ({Path.GetFileName(cmd.ExecutablePath)})"
-            : string.IsNullOrWhiteSpace(Settings.GameDirectory)
-                ? "未检测到内置 Game 目录（仅调试模式需手动指定）"
-                : $"未在目录中检测到游戏可执行文件：{Settings.GameDirectory}";
-    }
-
     public void RefreshMaps()
     {
         var dirs = new List<string>();
@@ -1267,6 +987,7 @@ public sealed class MainViewModel : ObservableObject
 
     private void UpdateStatus()
     {
+        RefreshWatchlist();
         OnPropertyChanged(nameof(OnlineChannelCount));
         OnPropertyChanged(nameof(CnCNetStatusText));
         OnPropertyChanged(nameof(EmptyRoomHint));
@@ -1283,11 +1004,12 @@ public sealed class MainViewModel : ObservableObject
         _cncnet.RoomsUpdated += _ => _roomsDirty = true;
         _roomTimer.Tick += (_, _) =>
         {
-            if (!_roomsDirty || CurrentScreen != AppScreen.MultiplayerLobby || SuppressAutoConnect) return;
+            if (!_roomsDirty || SuppressAutoConnect) return;
             _roomsDirty = false;
             AllRooms.Clear();
             foreach (var room in _cncnet.Rooms) AllRooms.Add(room);
             ApplyRoomFilter();
+            RefreshWatchlist();
         };
         _cncnet.ConnectionStateChanged += (connected, reason) => OnUi(() =>
         {
@@ -1295,7 +1017,11 @@ public sealed class MainViewModel : ObservableObject
             ActiveIrcNick = connected ? _cncnet.CurrentNick : "";
             _disconnectReason = connected ? "" : reason;
             if (!connected)
+            {
                 foreach (var history in _channels.Values) history.Users.Clear();
+                AllRooms.Clear();
+                ApplyRoomFilter();
+            }
             UpdateStatus();
         });
         _cncnet.UsersUpdated += (channel, users) => OnUi(() =>
@@ -1321,7 +1047,11 @@ public sealed class MainViewModel : ObservableObject
         _cncnet.MatchLaunchReady += (ini, config, room) => OnUi(() =>
         {
             if (_cncnet.ActiveRoom?.Room.ChannelName != room.ChannelName) return;
-            try { HandleLaunchResult(_launcherService.Launch(ini, Settings, sourceMapPath: SelectedMap?.FilePath)); }
+            try
+            {
+                HandleLaunchResult(_launcherService.Launch(ini, Settings, sourceMapPath: SelectedMap?.FilePath),
+                    room.MapName, room.GameMode, LocalFaction(RoomSlots));
+            }
             catch (Exception ex) { LobbyError = ex.Message; }
         });
     }
@@ -1333,13 +1063,14 @@ public sealed class MainViewModel : ObservableObject
         LobbyError = "";
         UpdateStatus();
         _roomTimer.Start();
-        try { await _cncnet.ConnectAsync(Username, CnCNetNickname, TunnelCache, _lifetime.Token); }
+        try { await _cncnet.ConnectAsync(Username, CnCNetNickname, TunnelCache, includeOfficialYrChannels: false, ct: _lifetime.Token); }
         catch (Exception ex) { _disconnectReason = ex.Message; }
         finally { IsCnCNetConnecting = false; UpdateStatus(); }
     }
 
     public void Shutdown()
     {
+        _toastTimer.Stop();
         _roomTimer.Stop();
         _lifetime.Cancel();
         _cncnet.Dispose();
@@ -1402,7 +1133,7 @@ public sealed class MainViewModel : ObservableObject
         int index = 0;
         foreach (var room in AllRooms)
         {
-            if (room.IsOfficialYrChannel != (_channel == "#cncnet-yr")) continue;
+            if (room.IsOfficialYrChannel) continue;
             if (!room.RoomName.Contains(roomKey, comparison) && !room.RoomId.Contains(roomKey, comparison)) continue;
             if (!room.HostName.Contains(playerKey, comparison) && !room.PlayerNames.Any(n => n.Contains(playerKey, comparison))) continue;
             if (index == FilteredRooms.Count) FilteredRooms.Add(room);
@@ -1517,20 +1248,6 @@ public sealed class MainViewModel : ObservableObject
         return _cncnet.BroadcastRoomStateAsync(slots, SelectedMap?.DisplayName ?? "", OptGameMode);
     }
 
-    private Task PreviewRoomSpawnAsync()
-    {
-        var tunnel = SelectedTunnel ?? ActiveRoomSession?.Tunnel;
-        var config = new NetworkMatchSessionConfig
-        {
-            LocalPlayerName = ActiveIrcNick, IsHost = IsRoomHost, GameId = 1, LocalPort = 1234,
-            TunnelIp = tunnel?.Address ?? "127.0.0.1", TunnelPort = tunnel?.Port ?? 50000
-        };
-        var ini = SpawnIniBuilder.BuildMatchIni(OccupiedSlots(), MatchOptions, SelectedMap, networkSession: config);
-        LastLaunchResult = _launcherService.Launch(ini, Settings, sourceMapPath: SelectedMap?.FilePath, dryRunOnly: true);
-        IsLaunchInspectorOpen = true;
-        return Task.CompletedTask;
-    }
-
 
     public void SeedPreviewLobbyForScreenshot()
     {
@@ -1545,10 +1262,11 @@ public sealed class MainViewModel : ObservableObject
         UpdateStatus();
         for (int i = 0; i < players.Length; i++)
         {
-            var id = $"#cncnet-yr-game{4200 + i}";
+            var id = $"#cy-game{4200 + i}";
             AllRooms.Add(new MultiplayerRoomInfo
             {
-                RoomId = id, ChannelName = id, HostName = players[i], RoomName = $"{players[i]} · 自由对战",
+                IsOfficialYrChannel = false, RoomId = id, ChannelName = id,
+                HostName = players[i], RoomName = $"{players[i]} · 自由对战",
                 MapName = AllMaps.ElementAtOrDefault(i)?.DisplayName ?? "冰天雪地", GameMode = OptGameMode,
                 CurrentPlayers = 2 + i % 3, MaxPlayers = 8, PingMs = 28 + i * 9, HasPassword = i % 3 == 1,
                 TunnelName = SelectedTunnel.Name, TunnelAddress = SelectedTunnel.EndpointKey
@@ -1582,7 +1300,8 @@ public sealed class MainViewModel : ObservableObject
                 MatchOptions,
                 map,
                 isSinglePlayer: isSinglePlayer);
-            HandleLaunchResult(_launcherService.Launch(ini, Settings, sourceMapPath: map?.FilePath));
+            HandleLaunchResult(_launcherService.Launch(ini, Settings, sourceMapPath: map?.FilePath),
+                map?.DisplayName ?? "—", slots == RaidSlots ? "突袭行动" : OptGameMode, LocalFaction(slots));
         }
         catch (Exception ex)
         {
@@ -1590,109 +1309,27 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    private void HandleLaunchResult(LaunchResult result)
+    private static string LocalFaction(IEnumerable<PlayerSlotViewModel> slots) =>
+        slots.FirstOrDefault(s => s.Model.IsLocalPlayer)?.FactionNameZh ?? slots.FirstOrDefault()?.FactionNameZh ?? "—";
+
+    private void HandleLaunchResult(LaunchResult result, string map, string mode, string faction)
     {
-        LastLaunchResult = result;
-        if (result.IsDryRun)
+        StatusMessage = result.IsDryRun ? "当前客户端尚未内置游戏本体资源，请安装完整整合包后启动。" : result.Message;
+        if (!result.Launched) return;
+        try
         {
-            if (IsDebugMode)
+            _history.Add(new MatchRecordEntry
             {
-                StatusMessage = result.Message;
-                IsLaunchInspectorOpen = true;
-            }
-            else
-            {
-                StatusMessage = "当前客户端尚未内置游戏本体资源（Game 目录），请安装完整整合包后启动。";
-            }
-            return;
+                MapName = map, Mode = mode, FactionName = faction,
+                Result = "已启动", TimestampIso = DateTimeOffset.Now.ToString("O")
+            });
+            RefreshRecords();
         }
-
-        StatusMessage = result.Message;
-        if (!result.Launched)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (IsDebugMode)
-                IsLaunchInspectorOpen = true;
+            StatusMessage = "游戏已启动，作战记录保存失败";
         }
-        else if (Settings.CloseAfterLaunch)
-        {
-            Application.Current.Shutdown();
-        }
-    }
-
-    private void BrowseGameDirectory()
-    {
-        using var dialog = new System.Windows.Forms.FolderBrowserDialog
-        {
-            Description = "请选择红色警戒2：尤里的复仇 游戏根目录（包含 gamemd.exe / Syringe.exe）",
-            UseDescriptionForTitle = true,
-            SelectedPath = Directory.Exists(Settings.GameDirectory) ? Settings.GameDirectory : string.Empty
-        };
-        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-        {
-            GameDirectory = dialog.SelectedPath;
-            if (ActiveMod != null && ActiveMod.Id == "cylearun")
-            {
-                ActiveMod.InstallDirectory = dialog.SelectedPath;
-                Settings.ModDirectories[ActiveMod.Id] = dialog.SelectedPath;
-                SaveSettings();
-            }
-        }
-    }
-
-    private void ConfigureModFolder(ModPackDefinition mod)
-    {
-        using var dialog = new System.Windows.Forms.FolderBrowserDialog
-        {
-            Description = $"请选择模组「{mod.NameZh}」的安装目录",
-            UseDescriptionForTitle = true,
-            SelectedPath = Directory.Exists(mod.InstallDirectory) ? mod.InstallDirectory : string.Empty
-        };
-        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-        {
-            mod.InstallDirectory = dialog.SelectedPath;
-            Settings.ModDirectories[mod.Id] = dialog.SelectedPath;
-            SaveSettings();
-            // Refresh collection view cleanly
-            var idx = ModPacks.IndexOf(mod);
-            if (idx >= 0)
-            {
-                ModPacks.RemoveAt(idx);
-                ModPacks.Insert(idx, mod);
-            }
-            if (ActiveMod?.Id == mod.Id && mod.IsInstalled)
-                GameDirectory = mod.InstallDirectory;
-            StatusMessage = $"已绑定「{mod.NameZh}」目录：{dialog.SelectedPath}";
-        }
-    }
-
-    private void BrowseExternalSave()
-    {
-        using var dialog = new System.Windows.Forms.OpenFileDialog
-        {
-            Filter = "红警存档文件 (*.SAV)|*.SAV|所有文件 (*.*)|*.*",
-            Title = "选择要载入的存档文件"
-        };
-        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-        {
-            var ini = SpawnIniBuilder.BuildLoadSaveIni(dialog.FileName, Username);
-            HandleLaunchResult(_launcherService.Launch(ini, Settings));
-        }
-    }
-
-    private void SaveSpawnIniToDisk()
-    {
-        if (LastLaunchResult == null) return;
-        using var dialog = new System.Windows.Forms.SaveFileDialog
-        {
-            FileName = "spawn.ini",
-            Filter = "INI 配置文件 (*.ini)|*.ini",
-            Title = "导出 spawn.ini"
-        };
-        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-        {
-            File.WriteAllText(dialog.FileName, LastLaunchResult.SpawnIniContent, new System.Text.UTF8Encoding(false));
-            StatusMessage = $"已导出：{dialog.FileName}";
-        }
+        if (Settings.CloseAfterLaunch) Application.Current.Shutdown();
     }
 
     public void SaveSettings() => _settingsService.Save(Settings);

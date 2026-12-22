@@ -49,9 +49,9 @@
                 <Image Source="{Binding Source='Game/map_preview_box.png', Converter={StaticResource AssetImg}}"
                        Stretch="Fill" IsHitTestVisible="False"/>
 
-                <!-- Player count badge -->
-                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18,16,0,0"
-                        Background="#CC051320" BorderBrush="#AA39BEF1" BorderThickness="1" Padding="14,6">
+                <!-- Player count badge (covers baked corner text in preview image) -->
+                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,6,0,0"
+                        Background="#F2051320" BorderBrush="#AA39BEF1" BorderThickness="0,0,1,1" Padding="18,12">
                     <TextBlock Text="{Binding SelectedMap.PlayerRangeLabel, FallbackValue='1-4 Player'}"
                                FontFamily="{DynamicResource FontEnMarske}" FontSize="26" Foreground="White"/>
                 </Border>
@@ -69,7 +69,7 @@
             </Grid>
 
             <!-- Center-Bottom: Start Button + 15 Game Options -->
-            <Button Canvas.Left="744" Canvas.Top="614" Width="304" Height="98"
+            <controls:AlphaImageButton Canvas.Left="744" Canvas.Top="614" Width="304" Height="98"
                     Style="{StaticResource TacticalActionButtonStyle}"
                     Command="{Binding StartSkirmishCommand}">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -78,22 +78,7 @@
                     <TextBlock Text="-S-T-A-R-T-" FontFamily="{DynamicResource FontEnMarske}" FontSize="22"
                                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" HorizontalAlignment="Center"/>
                 </StackPanel>
-            </Button>
-
-            <Button Canvas.Left="744" Canvas.Top="724" Width="304" Height="42"
-                    Style="{StaticResource HudPillButtonStyle}"
-                    Command="{Binding PreviewSpawnIniCommand}"
-                    Content="预览 / 导出 spawn.ini"
-                    Visibility="{Binding IsDebugMode, Converter={StaticResource BoolToVis}}" />
-
-            <!-- Status Hint -->
-            <Border Canvas.Left="744" Canvas.Top="778" Width="304" Padding="10,8"
-                    Background="#99061726" BorderBrush="#4439BEF1" BorderThickness="1"
-                    Visibility="{Binding IsDebugMode, Converter={StaticResource BoolToVis}}">
-                <TextBlock Text="{Binding GameStatusSummary}"
-                           FontFamily="{DynamicResource FontBodyZh}" FontSize="13"
-                           Foreground="#9ED8EA" TextWrapping="Wrap"/>
-            </Border>
+            </controls:AlphaImageButton>
 
             <!-- Checkboxes Grid (10 main options) -->
             <Border Canvas.Left="1070" Canvas.Top="606" Width="460" Height="390"
@@ -152,8 +137,6 @@
             <!-- 更换地图 CHANGE MAP -->
             <controls:AlphaImageButton Canvas.Left="1584" Canvas.Top="48" Width="284" Height="222"
                                        ImageSourcePath="Game/change_map.png"
-                                       EnableAlphaHitTest="False"
-                                       Command="{Binding NavigateCommand}" CommandParameter="Skirmish"
                                        Click="OnOpenMapSelectClick">
                 <Grid>
                     <Image Source="{Binding Source='Game/change_map_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="6" Opacity="0.6"/>
@@ -177,7 +160,6 @@
             <!-- 战场情报 SATELLITE.INT -->
             <controls:AlphaImageButton Canvas.Left="1584" Canvas.Top="410" Width="284" Height="222"
                                        ImageSourcePath="Game/satellite.png"
-                                       EnableAlphaHitTest="False"
                                        Click="OnOpenSatelliteClick">
                 <Grid>
                     <Image Source="{Binding Source='Game/satellite_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="6" Opacity="0.6"/>
@@ -189,13 +171,13 @@
             </controls:AlphaImageButton>
 
             <!-- 返回主菜单 BACK -->
-            <Button Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+            <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
                     Command="{Binding BackToHomeCommand}">
                 <StackPanel>
                     <TextBlock Text="返回主菜单" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                     <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                 </StackPanel>
-            </Button>
+            </controls:AlphaImageButton>
         </Canvas>
 
         <!-- ==================== OVERLAY 1: #阵营选择 SIDE SELECT (matching preview_5.png) ==================== -->
@@ -350,27 +332,27 @@
 
                 <!-- Bottom-Right: RANDOM / OBSERVER / SELECT -->
                 <StackPanel Canvas.Left="1552" Canvas.Top="678" Width="280">
-                    <Button Style="{StaticResource TacticalActionButtonStyle}" Height="88" Margin="0,0,0,12"
+                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="88" Margin="0,0,0,12"
                             Command="{Binding CommitRandomSideCommand}">
                         <StackPanel HorizontalAlignment="Center">
                             <TextBlock Text="随机" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                             <TextBlock Text="RANDOM" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
                         </StackPanel>
-                    </Button>
-                    <Button Style="{StaticResource TacticalActionButtonStyle}" Height="88" Margin="0,0,0,12"
+                    </controls:AlphaImageButton>
+                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="88" Margin="0,0,0,12"
                             Command="{Binding CommitObserverSideCommand}">
                         <StackPanel HorizontalAlignment="Center">
                             <TextBlock Text="观察者" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                             <TextBlock Text="OBSERVER" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
                         </StackPanel>
-                    </Button>
-                    <Button Style="{StaticResource TacticalActionButtonStyle}" Height="88"
+                    </controls:AlphaImageButton>
+                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="88"
                             Command="{Binding CommitSideCommand}">
                         <StackPanel HorizontalAlignment="Center">
                             <TextBlock Text="选择" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                             <TextBlock Text="SELECT" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
                         </StackPanel>
-                    </Button>
+                    </controls:AlphaImageButton>
                 </StackPanel>
             </Canvas>
         </Grid>
@@ -472,10 +454,10 @@
                 <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button Content="取消返回" Style="{StaticResource HudPillButtonStyle}" Width="160" Height="56" FontSize="20"
                             Margin="0,0,20,0" Click="OnCloseMapSelectClick"/>
-                    <Button Style="{StaticResource TacticalActionButtonStyle}" Width="260" Height="74"
+                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Width="260" Height="74"
                             Command="{Binding ConfirmMapSelectionCommand}">
                         <TextBlock Text="确认选择地图" FontFamily="{DynamicResource FontTitleZh}" FontSize="24" Foreground="White"/>
-                    </Button>
+                    </controls:AlphaImageButton>
                 </StackPanel>
             </Grid>
         </Grid>

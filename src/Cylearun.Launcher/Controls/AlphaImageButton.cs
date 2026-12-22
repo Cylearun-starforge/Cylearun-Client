@@ -10,15 +10,32 @@ using Cylearun.Launcher.Infrastructure;
 namespace Cylearun.Launcher.Controls;
 
 /// <summary>
-/// Irregular-shape button that performs pixel-alpha hit-testing against a compact
-/// downsampled alpha grid (up to 256x256), preventing transparent regions of
-/// honeycomb buttons from blocking adjacent controls.
+/// Foundational irregular/beveled Polygon Control that performs true pixel-alpha hit-testing
+/// against either its ImageSource or an explicit MaskSourcePath (up to 256x256 alpha grid).
+/// Its template marks visual children IsHitTestVisible="False" so transparent corners never
+/// claim rectangular cursor/hover/click hits.
 /// </summary>
 public class AlphaImageButton : Button
 {
+#if DEBUG
+    public static bool ShowDebugWireframe { get; private set; }
+    public static event EventHandler? DebugWireframeChanged;
+
+    public static void SetDebugWireframeVisible(bool visible)
+    {
+        if (ShowDebugWireframe == visible) return;
+        ShowDebugWireframe = visible;
+        DebugWireframeChanged?.Invoke(null, EventArgs.Empty);
+    }
+#endif
+
     public static readonly DependencyProperty ImageSourcePathProperty =
         DependencyProperty.Register(nameof(ImageSourcePath), typeof(string), typeof(AlphaImageButton),
             new PropertyMetadata(string.Empty, OnImageSourcePathChanged));
+
+    public static readonly DependencyProperty MaskSourcePathProperty =
+        DependencyProperty.Register(nameof(MaskSourcePath), typeof(string), typeof(AlphaImageButton),
+            new PropertyMetadata(string.Empty, OnMaskSourcePathChanged));
 
     public static readonly DependencyProperty ImageSourceProperty =
         DependencyProperty.Register(nameof(ImageSource), typeof(BitmapSource), typeof(AlphaImageButton),
@@ -26,7 +43,7 @@ public class AlphaImageButton : Button
 
     public static readonly DependencyProperty AlphaThresholdProperty =
         DependencyProperty.Register(nameof(AlphaThreshold), typeof(byte), typeof(AlphaImageButton),
-            new PropertyMetadata((byte)20));
+            new PropertyMetadata((byte)24));
 
     public static readonly DependencyProperty ImageStretchProperty =
         DependencyProperty.Register(nameof(ImageStretch), typeof(Stretch), typeof(AlphaImageButton),
@@ -40,10 +57,20 @@ public class AlphaImageButton : Button
         DependencyProperty.Register(nameof(HoverGlowColor), typeof(Color), typeof(AlphaImageButton),
             new PropertyMetadata(Color.FromRgb(0x39, 0xBE, 0xF1)));
 
+    public static readonly DependencyProperty EnableHoverAnimationProperty =
+        DependencyProperty.Register(nameof(EnableHoverAnimation), typeof(bool), typeof(AlphaImageButton),
+            new PropertyMetadata(true));
+
     public string ImageSourcePath
     {
         get => (string)GetValue(ImageSourcePathProperty);
         set => SetValue(ImageSourcePathProperty, value);
+    }
+
+    public string MaskSourcePath
+    {
+        get => (string)GetValue(MaskSourcePathProperty);
+        set => SetValue(MaskSourcePathProperty, value);
     }
 
     public BitmapSource? ImageSource
@@ -76,10 +103,15 @@ public class AlphaImageButton : Button
         set => SetValue(HoverGlowColorProperty, value);
     }
 
+    public bool EnableHoverAnimation
+    {
+        get => (bool)GetValue(EnableHoverAnimationProperty);
+        set => SetValue(EnableHoverAnimationProperty, value);
+    }
+
     private byte[]? _alphaMask;
     private int _maskWidth;
     private int _maskHeight;
-
     private readonly ScaleTransform _scale = new(1.0, 1.0);
     private readonly DropShadowEffect _glow;
 
@@ -105,19 +137,40 @@ public class AlphaImageButton : Button
         MouseLeave += (_, _) => AnimateHover(false);
         PreviewMouseLeftButtonDown += (_, _) => AnimatePress(true);
         PreviewMouseLeftButtonUp += (_, _) => AnimatePress(false);
+
+#if DEBUG
+        Loaded += (_, _) => DebugWireframeChanged += OnDebugWireframeChanged;
+        Unloaded += (_, _) => DebugWireframeChanged -= OnDebugWireframeChanged;
+#endif
     }
+
+#if DEBUG
+    private void OnDebugWireframeChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(new Action(InvalidateVisual));
+#endif
 
     private static void OnImageSourcePathChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is AlphaImageButton btn && e.NewValue is string path)
         {
-            btn.ImageSource = AssetManager.LoadImage(path);
+            btn.ImageSource = string.IsNullOrWhiteSpace(path) ? null : AssetManager.LoadImage(path);
+        }
+    }
+
+    private static void OnMaskSourcePathChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is AlphaImageButton btn && e.NewValue is string path)
+        {
+            if (!string.IsNullOrWhiteSpace(path))
+                btn.BuildAlphaMask(AssetManager.LoadImage(path));
+            else
+                btn.BuildAlphaMask(btn.ImageSource);
         }
     }
 
     private static void OnImageSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        if (d is AlphaImageButton btn)
+        if (d is AlphaImageButton btn && string.IsNullOrWhiteSpace(btn.MaskSourcePath))
         {
             btn.BuildAlphaMask(e.NewValue as BitmapSource);
         }
@@ -134,7 +187,7 @@ public class AlphaImageButton : Button
 
         try
         {
-            int maxDim = 256;
+            const int maxDim = 256;
             double scale = Math.Min(1.0, maxDim / (double)Math.Max(source.PixelWidth, source.PixelHeight));
             BitmapSource target = scale < 1.0
                 ? new TransformedBitmap(source, new ScaleTransform(scale, scale))
@@ -155,20 +208,74 @@ public class AlphaImageButton : Button
                 int rowOffset = y * stride;
                 int maskRow = y * w;
                 for (int x = 0; x < w; x++)
-                {
                     mask[maskRow + x] = pixels[rowOffset + x * 4 + 3];
-                }
             }
 
             _alphaMask = mask;
             _maskWidth = w;
             _maskHeight = h;
+            InvalidateVisual();
         }
         catch
         {
             _alphaMask = null;
         }
     }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        // Ensures HitTestCore is called across the full bounding box while children stay IsHitTestVisible=False.
+        if (ActualWidth > 0 && ActualHeight > 0)
+        {
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
+#if DEBUG
+            if (ShowDebugWireframe)
+                DrawDebugOutline(dc);
+#endif
+        }
+    }
+
+#if DEBUG
+    private void DrawDebugOutline(DrawingContext dc)
+    {
+        var rectPen = new Pen(new SolidColorBrush(Color.FromArgb(90, 255, 80, 80)), 1.0);
+        dc.DrawRectangle(null, rectPen, new Rect(0.5, 0.5, Math.Max(0, ActualWidth - 1), Math.Max(0, ActualHeight - 1)));
+
+        if (_alphaMask == null || _maskWidth < 2 || _maskHeight < 2) return;
+
+        var pen = new Pen(new SolidColorBrush(Color.FromArgb(220, 255, 209, 102)), 1.5);
+        pen.Freeze();
+        double sx = ActualWidth / _maskWidth;
+        double sy = ActualHeight / _maskHeight;
+        byte th = AlphaThreshold;
+
+        var geo = new StreamGeometry();
+        using (var ctx = geo.Open())
+        {
+            for (int y = 0; y < _maskHeight; y += 2)
+            {
+                int row = y * _maskWidth;
+                for (int x = 0; x < _maskWidth; x += 2)
+                {
+                    bool solid = _alphaMask[row + x] >= th;
+                    if (!solid) continue;
+
+                    bool edge = x == 0 || y == 0 || x + 2 >= _maskWidth || y + 2 >= _maskHeight
+                                || _alphaMask[row + x - 2] < th || _alphaMask[row + x + 2] < th
+                                || _alphaMask[(y - 2) * _maskWidth + x] < th || _alphaMask[(y + 2) * _maskWidth + x] < th;
+                    if (!edge) continue;
+
+                    double px = x * sx;
+                    double py = y * sy;
+                    ctx.BeginFigure(new Point(px, py), false, false);
+                    ctx.LineTo(new Point(px + sx * 1.6, py + sy * 1.6), true, false);
+                }
+            }
+        }
+        geo.Freeze();
+        dc.DrawGeometry(null, pen, geo);
+    }
+#endif
 
     protected override HitTestResult? HitTestCore(PointHitTestParameters hitTestParameters)
     {
@@ -189,6 +296,7 @@ public class AlphaImageButton : Button
 
     private void AnimateHover(bool hovered)
     {
+        if (!EnableHoverAnimation) return;
         var dur = TimeSpan.FromMilliseconds(160);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         _scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(hovered ? 1.022 : 1.0, dur) { EasingFunction = ease });
@@ -199,6 +307,7 @@ public class AlphaImageButton : Button
 
     private void AnimatePress(bool pressed)
     {
+        if (!EnableHoverAnimation) return;
         var dur = TimeSpan.FromMilliseconds(70);
         double target = pressed ? 0.985 : (IsMouseOver ? 1.022 : 1.0);
         _scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(target, dur));

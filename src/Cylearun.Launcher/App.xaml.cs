@@ -12,6 +12,8 @@ namespace Cylearun.Launcher;
 
 public partial class App : Application
 {
+    partial void AttachDiagnostics(MainWindow window, MainViewModel vm);
+
     private MainViewModel? _viewModel;
 
     protected override void OnExit(ExitEventArgs e)
@@ -26,6 +28,7 @@ public partial class App : Application
         FontService.RegisterCustomFonts();
 
         var vm = _viewModel = new MainViewModel();
+        FontScaleService.ApplyScale(Resources, vm.Settings.UiScalePercent);
 
         // Apply optional software rendering mode for legacy Win7 GPUs
         if (vm.Settings.UseSoftwareRendering)
@@ -59,6 +62,7 @@ public partial class App : Application
             return;
         }
 
+        AttachDiagnostics(window, vm);
         window.Show();
     }
 
@@ -144,14 +148,6 @@ public partial class App : Application
             vm.SeedPreviewLobbyForScreenshot();
             vm.CurrentScreen = AppScreen.MultiplayerLobby;
             RenderShot("12_multiplayer_lobby.png");
-
-            vm.CloseAllOverlays();
-            vm.CurrentScreen = AppScreen.ModHub;
-            vm.IsPlayGroupMatrixOpen = false;
-            RenderShot("13_mod_hub.png");
-
-            vm.IsPlayGroupMatrixOpen = true;
-            RenderShot("14_mod_playgroup.png");
 
             vm.CloseAllOverlays();
             vm.CurrentScreen = AppScreen.Home;
