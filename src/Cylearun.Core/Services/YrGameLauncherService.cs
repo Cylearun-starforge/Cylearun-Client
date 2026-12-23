@@ -18,7 +18,7 @@ public sealed class LaunchCommandInfo
             : $"\"{ExecutablePath}\" {Arguments}".Trim();
 }
 
-public enum SkirmishOutcome { Exited, Crashed, Unknown }
+public enum SkirmishOutcome { Exited, Crashed, Unknown, CrashedDuringShutdown }
 
 public sealed class LaunchResult
 {

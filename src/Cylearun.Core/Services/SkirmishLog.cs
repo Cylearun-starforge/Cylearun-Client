@@ -23,10 +23,23 @@ internal sealed class SkirmishLogs
         string engine = _engine?.ReadNewText() ?? "";
         string syringe = _syringe?.ReadNewText() ?? "";
         if (engine.Contains("Exception handler fired!") ||
-            syringe.Contains("SyringeDebugger::Run: Done with exit code C000") ||
             (_previousCrashes != null && CrashReports()?.Except(_previousCrashes).Any() == true))
             return SkirmishOutcome.Crashed;
-        return engine.Contains("Game loop finished.") ? SkirmishOutcome.Exited : SkirmishOutcome.Unknown;
+
+        int loopEnd = engine.LastIndexOf("Game loop finished.", StringComparison.Ordinal);
+        const string childExit = "SyringeDebugger::Run: Done with exit code ";
+        int fault = syringe.LastIndexOf(childExit + "C000", StringComparison.Ordinal);
+        if (fault < 0)
+            return loopEnd >= 0 ? SkirmishOutcome.Exited : SkirmishOutcome.Unknown;
+
+        // Only the observed shutdown sequence identifies the phase of the crash.
+        bool closedAfterLoop = loopEnd >= 0 &&
+            engine.LastIndexOf("Closing log file on request 111", StringComparison.Ordinal) > loopEnd;
+        bool accessViolation = syringe.AsSpan(fault).StartsWith(childExit + "C0000005 (3221225477).", StringComparison.Ordinal);
+        bool wrapperReturned = syringe.LastIndexOf("WinMain: Exiting on success.", StringComparison.Ordinal) > fault;
+        return closedAfterLoop && accessViolation && wrapperReturned
+            ? SkirmishOutcome.CrashedDuringShutdown
+            : SkirmishOutcome.Crashed;
     }
 
     private HashSet<string>? CrashReports()

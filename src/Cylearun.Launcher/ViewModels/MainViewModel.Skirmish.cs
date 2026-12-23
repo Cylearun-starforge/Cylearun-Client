@@ -50,9 +50,12 @@ public sealed partial class MainViewModel
             var outcome = await launch.Completion;
             if (outcome != SkirmishOutcome.Exited)
             {
-                StatusMessage = outcome == SkirmishOutcome.Crashed
-                    ? "游戏异常退出。已保留本局设置，可以重新开始。"
-                    : "游戏已退出，未能确认本局结果。";
+                StatusMessage = outcome switch
+                {
+                    SkirmishOutcome.CrashedDuringShutdown => "对局结束后，游戏在退出时发生异常。本局未计入作战记录。",
+                    SkirmishOutcome.Crashed => "游戏异常退出。已保留本局设置，可以重新开始。",
+                    _ => "游戏已退出，未能确认本局结果。"
+                };
                 return;
             }
             StatusMessage = "已返回遭遇战，可以再次开始。";

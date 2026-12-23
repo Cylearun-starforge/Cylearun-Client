@@ -269,6 +269,47 @@ class Fixture {
         Assert.AreEqual(SkirmishOutcome.Crashed, await result.Completion!);
     }
 
+    private const string ClosedEngineLog =
+        "Game loop finished. Average FPS = 59\r\nClosing log file on request 111\r\n";
+    private const string ChildAccessViolation =
+        "SyringeDebugger::Run: Done with exit code C0000005 (3221225477).\r\n" +
+        "WinMain: Exiting on success.\r\n";
+
+    [DataTestMethod]
+    [DataRow(ClosedEngineLog, ChildAccessViolation, SkirmishOutcome.CrashedDuringShutdown)]
+    [DataRow(ClosedEngineLog + "Exception handler fired!\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
+    [DataRow("Closing log file on request 111\r\nGame loop finished.\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
+    [DataRow(ClosedEngineLog, "SyringeDebugger::Run: Done with exit code C0000005 (3221225477).", SkirmishOutcome.Crashed)]
+    [DataRow("", ChildAccessViolation, SkirmishOutcome.Crashed)]
+    [DataRow(ClosedEngineLog, "", SkirmishOutcome.Exited)]
+    public async Task Completion_RequiresFreshOrderedEvidenceFromBothLogsForShutdownCrash(
+        string engineLog, string syringeLog, SkirmishOutcome expected)
+    {
+        InstallTestProcess();
+        File.WriteAllText(InGame("debug/debug.log"), ClosedEngineLog);
+        File.WriteAllText(InGame("syringe.log"), ChildAccessViolation);
+        File.WriteAllText(InGame("debug/debug.log.next"), engineLog);
+        File.WriteAllText(InGame("syringe.log.next"), syringeLog);
+
+        var result = _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName));
+
+        Assert.AreEqual(expected, await result.Completion!);
+    }
+
+    [TestMethod]
+    public async Task Completion_NewEngineCrashReportTakesPriorityOverShutdownEvidence()
+    {
+        InstallTestProcess();
+        Directory.CreateDirectory(InGame("debug/snapshot-20230321-000642"));
+        File.WriteAllText(InGame("debug/snapshot-20230321-000642/except.txt.next"), "Internal Error encountered!");
+        File.WriteAllText(InGame("debug/debug.log.next"), ClosedEngineLog);
+        File.WriteAllText(InGame("syringe.log.next"), ChildAccessViolation);
+
+        var result = _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName));
+
+        Assert.AreEqual(SkirmishOutcome.Crashed, await result.Completion!);
+    }
+
     [TestMethod]
     public async Task Completion_ReportsEarlySyringeCrashEvenBeforeEngineLogExists()
     {
