@@ -1,5 +1,14 @@
 # AGENTS.md — Cylearun-Client
 
+## Delegation and Review
+
+- Delegate independent tasks in parallel when beneficial. Keep small, tightly coupled changes local.
+- Prefer fresh-context subagents. Fork only when the prior conversation is essential.
+- Select the model and reasoning effort according to task complexity and risk.
+- Define scope, file ownership, and expected evidence before delegating.
+- Subagents report results, evidence, and remaining uncertainties. The lead agent independently verifies their work.
+- Request independent review for high-risk changes, especially game launch files, room protocol compatibility, and release packaging. Reviewers report actionable findings with evidence. No findings is a valid outcome.
+
 ## Architecture & Compatibility Guardrails
 - **Pure native C# + WPF**: Do NOT introduce Vue, Electron, WebView2, or Node runtime dependencies.
 - **Windows 7 SP1–11 compatibility**: Keep `TargetFramework` strictly at `net6.0` (`Cylearun.Core`, tests) / `net6.0-windows` (`Cylearun.Launcher`, `Cylearun.Installer`) and `LangVersion` at `10.0`.

@@ -28,7 +28,9 @@
             <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
         </Style>
         <Style x:Key="BotSelector" TargetType="ComboBox" BasedOn="{StaticResource SciFiComboBoxStyle}">
-            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="FontFamily" Value="{DynamicResource FontTitleZh}"/>
+            <Setter Property="FontSize" Value="21"/>
+            <Setter Property="Foreground" Value="#9B9A9A"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBox">
