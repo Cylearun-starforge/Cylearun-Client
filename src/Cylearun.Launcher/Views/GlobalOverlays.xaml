@@ -5,7 +5,8 @@
              Width="1920" Height="1080">
     <Grid>
         <!-- ==================== 1. 用户信息档 USER PROFILE ==================== -->
-        <Grid Background="#EA030A12" Visibility="{Binding IsUserProfileOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsUserProfileOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#EA030A12" Margin="-1200,-600,-1200,-600"/>
             <Canvas Width="1920" Height="1080">
                 <StackPanel Canvas.Left="260" Canvas.Top="70" Orientation="Horizontal">
                     <TextBlock Text="用户信息档" FontFamily="{DynamicResource FontTitleZh}" FontSize="40" Foreground="White"/>
@@ -84,7 +85,8 @@
         </Grid>
 
         <!-- ==================== 2. 收藏 COLLECT ==================== -->
-        <Grid Background="#EA030A12" Visibility="{Binding IsCollectionOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsCollectionOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#EA030A12" Margin="-1200,-600,-1200,-600"/>
             <Canvas Width="1920" Height="1080">
                 <StackPanel Canvas.Left="240" Canvas.Top="64" Orientation="Horizontal">
                     <TextBlock Text="收藏" FontFamily="{DynamicResource FontTitleZh}" FontSize="40" Foreground="White"/>
@@ -169,7 +171,8 @@
         </Grid>
 
         <!-- ==================== 3. 游戏设置 SETTINGS ==================== -->
-        <Grid Background="#EA030A12" Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#EA030A12" Margin="-1200,-600,-1200,-600"/>
             <Border Width="1360" MaxHeight="940" Background="#F3061624" BorderBrush="#CC39BEF1" BorderThickness="2" Padding="36" VerticalAlignment="Center" TextElement.Foreground="#E2F6FF" TextElement.FontSize="{DynamicResource FontSizeBody}">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -244,7 +247,8 @@
         </Grid>
 
         <!-- ==================== 4. 载入存档 LOAD SAVE ==================== -->
-        <Grid Background="#EA030A12" Visibility="{Binding IsLoadSaveOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsLoadSaveOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#EA030A12" Margin="-1200,-600,-1200,-600"/>
             <Border Width="980" Height="680" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Background="#EE061624" BorderBrush="#CC39BEF1" BorderThickness="2" Padding="36">
                 <Grid>
@@ -290,7 +294,8 @@
         </Grid>
 
         <!-- ==================== 5. 征服之旅 CONQUER BRIEFING ==================== -->
-        <Grid Background="#EA030A12" Visibility="{Binding IsConquerOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsConquerOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#EA030A12" Margin="-1200,-600,-1200,-600"/>
             <Border Width="860" Padding="42" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Background="#EE071A2A" BorderBrush="#CC39BEF1" BorderThickness="2">
                 <StackPanel>
@@ -308,7 +313,8 @@
         </Grid>
 
         <!-- ==================== 6. 资讯更新日志 MODAL ==================== -->
-        <Grid Background="#DC02080E" Visibility="{Binding IsNewsModalOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsNewsModalOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#DC02080E" Margin="-1200,-600,-1200,-600"/>
             <Border Width="780" Padding="38" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Background="#EE071A2A" BorderBrush="#CC39BEF1" BorderThickness="2">
                 <StackPanel>

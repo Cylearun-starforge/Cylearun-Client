@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
         xmlns:views="clr-namespace:Cylearun.Launcher.Views"
         Title="Cylearun · 虚幻 启动器"
         Width="1366" Height="768"
@@ -22,10 +23,39 @@
                             UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
 
-    <Grid Background="#050E16">
-        <!-- Responsive 1920x1080 Design Stage -->
+    <Grid x:Name="RootViewport" Background="#050E16" ClipToBounds="True">
+        <!-- Layer 0: Full-bleed proportional parallax background covering any window aspect ratio -->
+        <Viewbox Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+            <Grid Width="1920" Height="1080">
+                <controls:ParallaxStage BackLayerPath="Home/background/background_subface.png"
+                                        MidLayerPath="Home/background/background_ground.png"
+                                        TopLayerPath="Basic/background_top.png"
+                                        ParallaxEnabled="{Binding EnableParallax}"
+                                        Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=Home}" />
+                <controls:ParallaxStage BackLayerPath="Skirmish/background.png"
+                                        TopLayerPath="Basic/background_top.png"
+                                        ParallaxEnabled="{Binding EnableParallax}"
+                                        Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=Skirmish}" />
+                <controls:ParallaxStage BackLayerPath="Campaign/cloud.png"
+                                        MidLayerPath="Campaign/jet.png"
+                                        TopLayerPath="Basic/background_top.png"
+                                        ParallaxEnabled="{Binding EnableParallax}"
+                                        Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=Campaign}" />
+                <controls:ParallaxStage BackLayerPath="DifficultActivity/background.png"
+                                        MidLayerPath="DifficultActivity/man.png"
+                                        TopLayerPath="Basic/background_top.png"
+                                        ParallaxEnabled="{Binding EnableParallax}"
+                                        Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=DifficultActivity}" />
+                <controls:ParallaxStage BackLayerPath="Extracted/Multiplayer/lobby_bg.png"
+                                        TopLayerPath="Basic/background_top.png"
+                                        ParallaxEnabled="{Binding EnableParallax}"
+                                        Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=MultiplayerLobby}" />
+            </Grid>
+        </Viewbox>
+
+        <!-- Layer 1: Responsive 1920x1080 Design Stage -->
         <Viewbox Stretch="Uniform">
-            <Grid Width="1920" Height="1080" ClipToBounds="True" x:Name="DesignStage">
+            <Grid Width="1920" Height="1080" x:Name="DesignStage">
                 <views:HomeView x:Name="HomeViewControl" Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=Home}" />
                 <views:SkirmishView Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=Skirmish}" />
                 <views:CampaignView Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=Campaign}" />

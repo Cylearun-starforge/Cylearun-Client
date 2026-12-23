@@ -35,12 +35,7 @@
             <Setter Property="Padding" Value="16,8"/>
         </Style>
     </UserControl.Resources>
-    <Grid ClipToBounds="True">
-        <!-- Extracted Lobby Background -->
-        <controls:ParallaxStage BackLayerPath="Extracted/Multiplayer/lobby_bg.png"
-                                TopLayerPath="Basic/background_top.png"
-                                ParallaxEnabled="{Binding EnableParallax}" />
-
+    <Grid>
         <Canvas Width="1920" Height="1080">
             <!-- Top Header -->
             <StackPanel Canvas.Left="46" Canvas.Top="36" Orientation="Horizontal">
@@ -412,7 +407,8 @@
         </Border>
 
         <!-- ==================== CREATE ROOM MODAL ==================== -->
-        <Grid Background="#CC02080E" Visibility="{Binding IsCreateRoomOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsCreateRoomOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#CC02080E" Margin="-1200,-600,-1200,-600"/>
             <Border Width="520" Padding="34" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Background="#EE071A2A" BorderBrush="#CC39BEF1" BorderThickness="2">
                 <StackPanel>
@@ -433,7 +429,8 @@
                 </StackPanel>
             </Border>
         </Grid>
-        <Grid Background="#CC02080E" Visibility="{Binding IsPasswordModalOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsPasswordModalOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#CC02080E" Margin="-1200,-600,-1200,-600"/>
             <Border Style="{StaticResource PanelCard}" Width="520" VerticalAlignment="Center" Padding="34">
                 <StackPanel>
                     <TextBlock Text="输入房间密码" FontSize="28" Foreground="White"/>
@@ -447,8 +444,9 @@
             </Border>
         </Grid>
 
-        <Canvas Background="#FD04101A" Visibility="{Binding IsInMultiplayerRoom, Converter={StaticResource BoolToVis}}"
+        <Canvas Width="1920" Height="1080" Visibility="{Binding IsInMultiplayerRoom, Converter={StaticResource BoolToVis}}"
                 TextElement.Foreground="#C8EEFA" TextElement.FontSize="20">
+            <Rectangle Canvas.Left="-1200" Canvas.Top="-600" Width="4320" Height="2280" Fill="#FD04101A"/>
             <StackPanel Canvas.Left="52" Canvas.Top="40" Width="630">
                 <TextBlock Text="{Binding MultiplayerRoomTitle}" FontFamily="{DynamicResource FontTitleZh}" FontSize="38" Foreground="White" TextTrimming="CharacterEllipsis"/>
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">

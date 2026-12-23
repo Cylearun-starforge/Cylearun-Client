@@ -3,26 +3,27 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
              Width="1920" Height="1080">
-    <Grid ClipToBounds="True">
-        <!-- 3-layer mouse-follow parallax planet & grid background -->
-        <controls:ParallaxStage BackLayerPath="Home/background/background_subface.png"
-                                MidLayerPath="Home/background/background_ground.png"
-                                TopLayerPath="Basic/background_top.png"
-                                ParallaxEnabled="{Binding EnableParallax}" />
-
+    <Grid>
         <Canvas Width="1920" Height="1080">
             <!-- ==================== TOP-LEFT: 992x414 STEPPED POLYGON NEWS MARQUEE (主页.psd 1:1) ==================== -->
             <Grid x:Name="MarqueeContainer"
                   Canvas.Left="70" Canvas.Top="54" Width="992" Height="414"
                   MouseEnter="OnMarqueeMouseEnter" MouseLeave="OnMarqueeMouseLeave">
-                <!-- Masked carousel viewport using Home/info/alpha.png -->
-                <Grid Width="992" Height="414" ClipToBounds="True" IsHitTestVisible="False">
-                    <Grid.OpacityMask>
-                        <ImageBrush ImageSource="{Binding Source='Home/info/alpha.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
-                    </Grid.OpacityMask>
+                <!-- Masked carousel viewport using stationary Home/info/alpha.png -->
+                <Canvas Width="992" Height="414" IsHitTestVisible="False" Background="#01000000">
+                    <Canvas.Clip>
+                        <RectangleGeometry Rect="0,0,992,414"/>
+                    </Canvas.Clip>
+                    <Canvas.OpacityMask>
+                        <ImageBrush ImageSource="{Binding Source='Home/info/alpha.png', Converter={StaticResource AssetImg}}"
+                                    Viewport="0,0,992,414"
+                                    ViewportUnits="Absolute"
+                                    Stretch="Fill"/>
+                    </Canvas.OpacityMask>
 
-                    <!-- Smooth horizontal sliding track -->
-                    <ItemsControl x:Name="NewsTrack" ItemsSource="{Binding NewsSlides}" Height="414" HorizontalAlignment="Left">
+                    <!-- Unconstrained horizontal track of full 992x414 rectangular slides -->
+                    <ItemsControl x:Name="NewsTrack" Canvas.Left="0" Canvas.Top="0"
+                                  ItemsSource="{Binding NewsSlides}" Height="414">
                         <ItemsControl.RenderTransform>
                             <TranslateTransform x:Name="MarqueeSlideTransform" X="0"/>
                         </ItemsControl.RenderTransform>
@@ -64,7 +65,7 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </Grid>
+                </Canvas>
 
                 <!-- Polygon-masked click surface (only opaque area inside alpha.png responds) -->
                 <controls:AlphaImageButton Width="992" Height="414"
