@@ -50,6 +50,8 @@ GameMode=standard,high";
         var entry = new MapCatalogService().LoadSkirmishMaps(_game).Single();
 
         Assert.AreEqual("围困之都", entry.Id);
+        Assert.AreEqual("2-4 Player", entry.PlayerRangeLabel);
+        Assert.IsFalse(entry.Description.Contains("1-4"), "The description must not override the map's actual capacity.");
         Assert.AreEqual(Path.Combine(_game, "Maps", "Battle", "围困之都.map"), entry.FilePath);
         CollectionAssert.AreEqual(new[] { "标准对决-传统" }, entry.Modes.ToArray());
         Assert.AreEqual(259, entry.SpawnPoints[0].CellX);

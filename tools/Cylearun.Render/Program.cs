@@ -15,6 +15,7 @@ using Cylearun.Core.Models;
 using Cylearun.Launcher.Controls;
 using Cylearun.Launcher.Infrastructure;
 using Cylearun.Launcher.ViewModels;
+using Cylearun.Launcher.Views;
 
 namespace Cylearun.Render;
 
@@ -81,6 +82,45 @@ internal static class Program
             }
         }
         File.WriteAllLines(Path.Combine(args[0], "ResourceFailures.txt"), failures);
+        InspectMapPreview(args[0]);
+    }
+
+    private static void InspectMapPreview(string output)
+    {
+        const string coverPath = "DefaultMaps/围困之都.png";
+        var cover = AssetManager.LoadImage(coverPath) ?? throw new FileNotFoundException(coverPath);
+        var view = new SkirmishView();
+        var map = new GameMapInfo { DisplayName = "围困之都", CoverImagePath = coverPath };
+        view.DataContext = new { SelectedMap = map, IsMapSelectOpen = false, IsSatelliteOpen = false, IsSideSelectOpen = false };
+        Arrange(view);
+        var parts = VisibleParts(view).ToList();
+        var image = parts.OfType<Image>().Single(x => x.Source == cover);
+        var bounds = image.TransformToAncestor(view).TransformBounds(new Rect(image.RenderSize));
+        var preview = new
+        {
+            bounds.X, bounds.Y, bounds.Width, bounds.Height,
+            Titles = parts.OfType<TextBlock>().Count(x => x.Text == map.DisplayName),
+            Counts = parts.OfType<TextBlock>().Count(x => x.Text == map.PlayerRangeLabel)
+        };
+        File.WriteAllText(Path.Combine(output, "MapPreview.json"), JsonSerializer.Serialize(preview));
+
+        // Exercise selection with the same cover in the grid and the details panel.
+        view.DataContext = new
+        {
+            SelectedMap = map, MapBrowserSelected = map, FilteredMaps = new[] { map },
+            IsMapSelectOpen = true, IsSatelliteOpen = false, IsSideSelectOpen = false
+        };
+        Arrange(view);
+        var sizes = VisibleParts(view).OfType<Image>().Where(x => x.Source == cover)
+            .Select(x => x.TransformToAncestor(view).TransformBounds(new Rect(x.RenderSize)))
+            .OrderBy(box => box.Width).Select(box => new { box.Width, box.Height });
+        File.WriteAllText(Path.Combine(output, "MapSelector.json"), JsonSerializer.Serialize(sizes));
+
+        var noImage = new GameMapInfo { DisplayName = "无图战区", CoverImagePath = "DefaultMaps/missing.png" };
+        view.DataContext = new { SelectedMap = noImage, IsMapSelectOpen = false, IsSatelliteOpen = false, IsSideSelectOpen = false };
+        Arrange(view);
+        File.WriteAllLines(Path.Combine(output, "MissingCover.txt"),
+            VisibleParts(view).OfType<TextBlock>().Select(t => t.Text));
     }
 
     private static bool LoadsBundledFace(FontFamily family)
@@ -104,10 +144,7 @@ internal static class Program
 
     private static void Measure(PlayerSlotRow row, string path, Size? host = null)
     {
-        row.Measure(host ?? new Size(double.PositiveInfinity, double.PositiveInfinity));
-        row.Arrange(new Rect(host ?? row.DesiredSize));
-        row.UpdateLayout();
-        row.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        Arrange(row, host);
 
         var parts = new SortedDictionary<string, object>(StringComparer.Ordinal);
         foreach (var part in VisibleParts(row))
@@ -123,6 +160,14 @@ internal static class Program
         }
         var layout = new { Width = row.ActualWidth, Height = row.ActualHeight, Parts = parts };
         File.WriteAllText(path + ".json", JsonSerializer.Serialize(layout, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static void Arrange(FrameworkElement element, Size? host = null)
+    {
+        element.Measure(host ?? new Size(double.PositiveInfinity, double.PositiveInfinity));
+        element.Arrange(new Rect(host ?? element.DesiredSize));
+        element.UpdateLayout();
+        element.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
     }
 
     // An offscreen control has no PresentationSource, so IsVisible is always false.

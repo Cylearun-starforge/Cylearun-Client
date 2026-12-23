@@ -4,6 +4,38 @@
              xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
              Width="1920" Height="1080">
     <Grid>
+        <Grid.Resources>
+            <!-- CY cover art includes its title, inset map and an old player count.
+                 Keep the entire 590 × 350 canvas and replace just the count. -->
+            <DataTemplate x:Key="MapCover">
+                <Viewbox Stretch="Uniform" ToolTip="{Binding DisplayName}">
+                    <Grid Width="590" Height="350" Background="#071725">
+                        <Image x:Name="Cover" Source="{Binding CoverImagePath, Converter={StaticResource AssetImg}}"
+                               Stretch="Uniform" AutomationProperties.Name="{Binding DisplayName}"/>
+                        <TextBlock x:Name="Fallback" Visibility="Collapsed" Text="{Binding DisplayName}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White"
+                                   FontFamily="{DynamicResource FontTitleZh}" FontSize="32"/>
+                        <Border Margin="13,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                Width="210" Height="38" BorderBrush="#5CB9EE" BorderThickness="2,0,0,0">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Color="#15517F" Offset="0"/>
+                                    <GradientStop Color="#0C3557" Offset="0.67"/>
+                                    <GradientStop Color="#000C3557" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <TextBlock Text="{Binding PlayerRangeLabel}" VerticalAlignment="Center" Margin="13,0,0,0"
+                                       FontFamily="{DynamicResource FontEnMarske}" FontSize="21" Foreground="White"/>
+                        </Border>
+                    </Grid>
+                </Viewbox>
+                <DataTemplate.Triggers>
+                    <Trigger SourceName="Cover" Property="Source" Value="{x:Null}">
+                        <Setter TargetName="Fallback" Property="Visibility" Value="Visible"/>
+                    </Trigger>
+                </DataTemplate.Triggers>
+            </DataTemplate>
+        </Grid.Resources>
         <!-- Main Skirmish HUD -->
         <Canvas Width="1920" Height="1080">
             <!-- Left Column: Player Slots + Add Slot -->
@@ -39,32 +71,10 @@
             </Viewbox>
 
             <!-- Center-Top: Map Preview Box -->
-            <Grid Canvas.Left="780" Canvas.Top="75" Width="750" Height="525">
-                <Border Background="#CC061320" BorderBrush="#AA39BEF1" BorderThickness="1"/>
-                <Image Source="{Binding SelectedMap.CoverImagePath, Converter={StaticResource AssetImg}}"
-                       Stretch="UniformToFill" Margin="6"/>
+            <Grid Canvas.Left="780" Canvas.Top="75" Width="886" Height="525">
+                <ContentPresenter Content="{Binding SelectedMap}" ContentTemplate="{StaticResource MapCover}"/>
                 <Image Source="{Binding Source='Game/map_preview_box.png', Converter={StaticResource AssetImg}}"
                        Stretch="Fill" IsHitTestVisible="False"/>
-
-                <!-- Player count badge (covers baked corner text in preview image) -->
-                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,6,0,0"
-                        Background="#051320" BorderBrush="#AA39BEF1" BorderThickness="0,0,1,1"
-                        MinWidth="218" Height="74" Padding="18,12">
-                    <TextBlock Text="{Binding SelectedMap.PlayerRangeLabel, FallbackValue='1-4 Player'}"
-                               VerticalAlignment="Center" HorizontalAlignment="Center"
-                               FontFamily="{DynamicResource FontEnMarske}" FontSize="26" Foreground="White"/>
-                </Border>
-
-                <!-- Map Title -->
-                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,18"
-                        Background="#BB04101A" Padding="18,8">
-                    <TextBlock Text="{Binding SelectedMap.DisplayName, FallbackValue='围困之都'}"
-                               FontFamily="{DynamicResource FontTitleZh}" FontSize="40" Foreground="White">
-                        <TextBlock.Effect>
-                            <DropShadowEffect Color="#39BEF1" BlurRadius="10" ShadowDepth="0" Opacity="0.55"/>
-                        </TextBlock.Effect>
-                    </TextBlock>
-                </Border>
             </Grid>
 
             <!-- Center-Bottom: Start Button + 15 Game Options -->
@@ -132,7 +142,7 @@
 
             <!-- ==================== RIGHT COLUMN ==================== -->
             <!-- 更换地图 CHANGE MAP -->
-            <controls:AlphaImageButton Canvas.Left="1584" Canvas.Top="48" Width="284" Height="222"
+            <controls:AlphaImageButton Canvas.Left="1678" Canvas.Top="69" Width="192" Height="220"
                                        ImageSourcePath="Game/change_map.png"
                                        Click="OnOpenMapSelectClick">
                 <Grid>
@@ -145,18 +155,18 @@
             </controls:AlphaImageButton>
 
             <!-- 当前模式 -->
-            <Border Canvas.Left="1584" Canvas.Top="288" Width="284" Padding="14,10"
+            <Border Canvas.Left="1685" Canvas.Top="303" Width="180" Padding="8,10"
                     Background="#CC071828" BorderBrush="#9939BEF1" BorderThickness="1">
                 <StackPanel>
-                    <TextBlock Text="当前模式：" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#9CE2F5" Margin="0,0,0,6"/>
-                    <ComboBox Style="{StaticResource SciFiComboBoxStyle}" SelectedIndex="0">
-                        <ComboBoxItem Content="标准对决 · 传统"/>
-                    </ComboBox>
+                    <TextBlock Text="当前模式" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#9CE2F5" Margin="0,0,0,6"/>
+                    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                        <TextBlock Text="标准对决 · 传统" FontFamily="{DynamicResource FontTitleZh}" FontSize="21" Foreground="White"/>
+                    </Viewbox>
                 </StackPanel>
             </Border>
 
             <!-- 战场情报 SATELLITE.INT -->
-            <controls:AlphaImageButton Canvas.Left="1584" Canvas.Top="410" Width="284" Height="222"
+            <controls:AlphaImageButton Canvas.Left="1678" Canvas.Top="431" Width="191" Height="169"
                                        ImageSourcePath="Game/satellite.png"
                                        Click="OnOpenSatelliteClick">
                 <Grid>
@@ -395,24 +405,14 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Button Width="282" Height="198" Margin="8" Cursor="Hand"
+                                        <Button Width="282" Height="170" Margin="8" Cursor="Hand"
+                                                AutomationProperties.Name="{Binding DisplayName}" ToolTip="{Binding DisplayName}"
                                                 Background="Transparent" BorderThickness="0" Padding="0"
                                                 Click="OnMapCardClick" Tag="{Binding}">
                                             <Button.Template>
                                                 <ControlTemplate TargetType="Button">
                                                     <Border x:Name="CardBd" Background="#CC081B2C" BorderBrush="#6639BEF1" BorderThickness="1">
-                                                        <Grid>
-                                                            <Image Source="{Binding CoverImagePath, Converter={StaticResource AssetImg}}"
-                                                                   Stretch="UniformToFill" Margin="3"/>
-                                                            <Border Background="#99000000" VerticalAlignment="Bottom" Padding="10,6">
-                                                                <DockPanel>
-                                                                    <TextBlock Text="{Binding PlayerCountBadge}" DockPanel.Dock="Right"
-                                                                               FontFamily="{DynamicResource FontEnMarske}" FontSize="16" Foreground="#7FE3FF"/>
-                                                                    <TextBlock Text="{Binding DisplayName}" FontFamily="{DynamicResource FontTitleZh}" FontSize="19"
-                                                                               Foreground="White" TextTrimming="CharacterEllipsis"/>
-                                                                </DockPanel>
-                                                            </Border>
-                                                        </Grid>
+                                                        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource MapCover}"/>
                                                     </Border>
                                                     <ControlTemplate.Triggers>
                                                         <Trigger Property="IsMouseOver" Value="True">
@@ -432,8 +432,8 @@
                     <!-- Right Detail Panel -->
                     <Border Grid.Column="1" Margin="20,0,0,0" Background="#CC071725" BorderBrush="#9939BEF1" BorderThickness="1" Padding="20">
                         <StackPanel>
-                            <Border Height="270" BorderBrush="#6639BEF1" BorderThickness="1" Margin="0,0,0,16">
-                                <Image Source="{Binding MapBrowserSelected.CoverImagePath, Converter={StaticResource AssetImg}}" Stretch="UniformToFill"/>
+                            <Border BorderBrush="#6639BEF1" BorderThickness="1" Margin="0,0,0,16">
+                                <ContentPresenter Content="{Binding MapBrowserSelected}" ContentTemplate="{StaticResource MapCover}"/>
                             </Border>
                             <TextBlock Text="{Binding MapBrowserSelected.DisplayName}" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White"/>
                             <TextBlock Text="{Binding MapBrowserSelected.PlayerRangeLabel}" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#7FE3FF" Margin="0,4,0,12"/>
