@@ -631,7 +631,7 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusMessage = $"已将玩家出生点设置为 {spawnIdx} 号点位";
             }
         });
-        StartSkirmishCommand = new RelayCommand(() => ExecuteMatchLaunch(SkirmishSlots, SelectedMap, true));
+        StartSkirmishCommand = new RelayCommand(async () => await PlaySkirmishAsync(), () => !_skirmishRunning);
 
         SetCampaignSubPageCommand = new RelayCommand(p =>
         {
@@ -673,7 +673,7 @@ public sealed partial class MainViewModel : ObservableObject
         StartRaidMatchCommand = new RelayCommand(() =>
         {
             var raidMap = AllMaps.FirstOrDefault(m => m.Id == ActiveRaid?.MapId) ?? SelectedMap;
-            ExecuteMatchLaunch(RaidSlots, raidMap, true);
+            ExecuteRaidLaunch(raidMap);
         });
 
         InitializeLobby();
@@ -821,7 +821,7 @@ public sealed partial class MainViewModel : ObservableObject
             ColorIndex = 1,
             SpawnLocation = 2,
             Team = PlayerTeam.B
-        }, 1, OpenSideSelectForSlot, RemoveSkirmishSlot));
+        }, 1, OpenSideSelectForSlot, RemoveSkirmishSlot) { SupportsBotStyles = false });
 
         SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
         {
@@ -830,7 +830,7 @@ public sealed partial class MainViewModel : ObservableObject
             ColorIndex = 2,
             SpawnLocation = 0,
             Team = PlayerTeam.None
-        }, 2, OpenSideSelectForSlot, RemoveSkirmishSlot));
+        }, 2, OpenSideSelectForSlot, RemoveSkirmishSlot) { SupportsBotStyles = false });
     }
 
     private void InitializeRaidSlots()
@@ -880,6 +880,7 @@ public sealed partial class MainViewModel : ObservableObject
             Team = PlayerTeam.None
         }, idx, OpenSideSelectForSlot, RemoveSkirmishSlot)
         {
+            SupportsBotStyles = false,
             MaxSpawnLocations = SelectedMap?.MaxPlayers ?? 8
         });
         OnPropertyChanged(nameof(CanAddSkirmishSlot));
@@ -927,21 +928,18 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void RefreshMaps()
     {
-        var dirs = new List<string>();
-        if (!string.IsNullOrWhiteSpace(Settings.GameDirectory))
+        IReadOnlyList<GameMapInfo> loaded;
+        try
         {
-            dirs.Add(Path.Combine(Settings.GameDirectory, "Maps"));
-            dirs.Add(Path.Combine(Settings.GameDirectory, "Maps", "Battle"));
-            dirs.Add(Settings.GameDirectory);
+            loaded = _mapService.LoadSkirmishMaps(Settings.GameDirectory);
         }
-
-        var extraMaps = Environment.GetEnvironmentVariable("CYLEARUN_MAPS_DIR");
-        if (!string.IsNullOrWhiteSpace(extraMaps) && Directory.Exists(extraMaps))
-            dirs.Add(extraMaps);
-
-        dirs.Add(Path.Combine(AppContext.BaseDirectory, "Assets", "DefaultMaps"));
-
-        var loaded = _mapService.LoadMaps(dirs);
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            loaded = Array.Empty<GameMapInfo>();
+        }
+        _previewMapsOnly = loaded.Count == 0;
+        if (_previewMapsOnly)
+            loaded = _mapService.LoadMaps(new[] { Path.Combine(AppContext.BaseDirectory, "Assets", "DefaultMaps") });
         AllMaps.Clear();
         foreach (var m in loaded) AllMaps.Add(m);
 
@@ -1291,17 +1289,17 @@ public sealed partial class MainViewModel : ObservableObject
         RoomChatLines.Add("<CY_Orion> 再等一位指挥官。");
     }
 
-    private void ExecuteMatchLaunch(IEnumerable<PlayerSlotViewModel> slots, GameMapInfo? map, bool isSinglePlayer)
+    private void ExecuteRaidLaunch(GameMapInfo? map)
     {
         try
         {
             var ini = SpawnIniBuilder.BuildMatchIni(
-                slots.Select(s => s.Model).ToList(),
+                RaidSlots.Select(s => s.Model).ToList(),
                 MatchOptions,
                 map,
-                isSinglePlayer: isSinglePlayer);
+                isSinglePlayer: true);
             HandleLaunchResult(_launcherService.Launch(ini, Settings, sourceMapPath: map?.FilePath),
-                map?.DisplayName ?? "—", slots == RaidSlots ? "突袭行动" : OptGameMode, LocalFaction(slots));
+                map?.DisplayName ?? "—", "突袭行动", LocalFaction(RaidSlots));
         }
         catch (Exception ex)
         {

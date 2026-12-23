@@ -58,13 +58,13 @@ public sealed class IniAndSpawnTests
         Assert.AreEqual("5", ini.GetValue("Settings", "UnitCount"));
         Assert.AreEqual("2", ini.GetValue("Settings", "AIPlayers"));
         Assert.AreEqual("PlayerOne", ini.GetValue("Settings", "Name"));
-        Assert.AreEqual("6", ini.GetValue("Settings", "Side")); // fue = 6
+        Assert.AreEqual("7", ini.GetValue("Settings", "Side")); // 地联
         Assert.AreEqual("5", ini.GetValue("Settings", "Color"));
 
         // Bots mapped to Multi2 & Multi3
-        Assert.AreEqual("0", ini.GetValue("HouseCountries", "Multi2")); // allied
+        Assert.AreEqual("1", ini.GetValue("HouseCountries", "Multi2")); // allied
         Assert.AreEqual("0", ini.GetValue("HouseHandicaps", "Multi2")); // Hard=0
-        Assert.AreEqual("1", ini.GetValue("HouseCountries", "Multi3")); // soviet
+        Assert.AreEqual("3", ini.GetValue("HouseCountries", "Multi3")); // soviet
         Assert.AreEqual("2", ini.GetValue("HouseHandicaps", "Multi3")); // Easy=2
 
         // Fixed spawns written 0-based; random omitted

@@ -5,6 +5,7 @@ namespace Cylearun.Core.Services;
 
 public sealed class MapCatalogService
 {
+    private const string TraditionalMode = "标准对决-传统";
     private static readonly string[] MapSections = { "Header", "Basic" };
 
     private static readonly Dictionary<string, string> KnownDescriptions = new(StringComparer.OrdinalIgnoreCase)
@@ -20,6 +21,42 @@ public sealed class MapCatalogService
         ["黄金国"] = "富饶的矿脉资源使该地图节奏极快，适合体验大规模重型科技集群决战。",
         ["美国小镇"] = "开阔公路与密集民居构成的典型遭遇战地图，前期抢占中心枢纽极为关键。"
     };
+
+    public IReadOnlyList<GameMapInfo> LoadSkirmishMaps(string gameDirectory)
+    {
+        if (!Directory.Exists(gameDirectory)) return Array.Empty<GameMapInfo>();
+
+        IniDocument catalog;
+        string[] files;
+        try
+        {
+            catalog = IniDocument.LoadFile(Path.Combine(gameDirectory, "INI", "CylearunMaps.ini"));
+            files = Directory.GetFiles(Path.Combine(gameDirectory, "Maps", "Battle"), "*.map",
+                new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Array.Empty<GameMapInfo>();
+        }
+
+        var indexed = catalog.GetSection("MultiMaps")?.Entries
+            .Select(entry => entry.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (indexed == null) return Array.Empty<GameMapInfo>();
+
+        var maps = new List<GameMapInfo>();
+        // Resolve catalog keys from real files. Never use an INI value as a path.
+        foreach (var file in files)
+        {
+            var key = @"Maps\Battle\" + Path.GetFileNameWithoutExtension(file);
+            if (!indexed.Contains(key)) continue;
+            var modes = catalog.GetValue(key, "GameModes").Split(',', StringSplitOptions.TrimEntries);
+            if (!modes.Contains(TraditionalMode)) continue;
+
+            var map = TryParseMapFile(file, false, catalog.GetSection(key));
+            if (map != null) maps.Add(map);
+        }
+        return OrderForDisplay(maps);
+    }
 
     public IReadOnlyList<GameMapInfo> LoadMaps(IEnumerable<string> searchDirectories)
     {
@@ -59,14 +96,19 @@ public sealed class MapCatalogService
             }
         }
 
-        // Put 围困之都 first if present to match PSD preview
-        return results
+        return OrderForDisplay(results);
+    }
+
+    private static IReadOnlyList<GameMapInfo> OrderForDisplay(IEnumerable<GameMapInfo> maps) =>
+        maps
             .OrderBy(m => m.Id.Equals("围困之都", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
             .ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToList();
-    }
 
-    public GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault = false)
+    public GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault = false) =>
+        TryParseMapFile(mapFilePath, isBundledDefault, null);
+
+    private static GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault, IniSection? skirmish)
     {
         try
         {
@@ -84,7 +126,7 @@ public sealed class MapCatalogService
 
             bool official = isBundledDefault || ini.GetBool("Basic", "Official", true);
             string rawModes = ini.GetValue("Basic", "GameMode", string.Empty);
-            var modes = ParseModes(rawModes);
+            var modes = skirmish == null ? ParseModes(rawModes) : new[] { TraditionalMode };
 
             int startX = ini.GetInt("Header", "StartX", 0);
             int startY = ini.GetInt("Header", "StartY", 0);
@@ -92,6 +134,15 @@ public sealed class MapCatalogService
             int height = Math.Max(1, ini.GetInt("Header", "Height", 100));
 
             var markers = ParseWaypoints(ini, numStarts > 0 ? numStarts : maxPlayers, startX, startY, width, height);
+            if (skirmish != null)
+            {
+                if (int.TryParse(skirmish.Get("MaxPlayers"), out int limit))
+                    maxPlayers = Math.Min(maxPlayers, limit);
+                // Slot numbers are passed to the engine. A missing start leaves a gap.
+                markers = markers.Take(maxPlayers).TakeWhile((point, i) => point.Index == i + 1).ToArray();
+                maxPlayers = markers.Count;
+                if (maxPlayers < Math.Max(2, minPlayers)) return null;
+            }
 
             var pngPath = Path.ChangeExtension(mapFilePath, ".png");
             string cover = File.Exists(pngPath) ? pngPath : string.Empty;

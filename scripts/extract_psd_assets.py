@@ -4,6 +4,7 @@ Pure-Python 16-bit PSD (Lr16) layer extractor for Cylearun YR Launcher.
 Zero third-party dependencies required (uses only stdlib struct/zlib/os).
 
 Extracts artwork layers from:
+  - 自定义游戏.psd
   - 联机大厅.psd
   - MOD联合大厅页.psd
   - 战役界面.psd
@@ -335,6 +336,9 @@ def main():
     out_dir = args.out_dir
     os.makedirs(out_dir, exist_ok=True)
     jobs = [
+        # Native slot frames include the PSD glow. The profile uses a different 170px frame.
+        ("自定义游戏.psd", ["玩家信息/头像/"], "头像框", "Skirmish/avatar_frame.png", None, 123),
+        ("自定义游戏.psd", ["玩家信息/段位/"], "头像框 拷贝", "Skirmish/rank_frame.png", None, 89),
         # --- 联机大厅.psd ---
         ("联机大厅.psd", ["联机大厅/背景"], "图层 628", "Multiplayer/lobby_bg.png", (0, 0, 2070, 1230), 2070),
         ("联机大厅.psd", ["快速匹配"], "darius-kalinauskas-city-guys-v2", "Multiplayer/quick_play_bg.png", (122, 205, 365, 528), 640),

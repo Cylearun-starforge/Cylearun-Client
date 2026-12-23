@@ -18,6 +18,8 @@ public sealed class LaunchCommandInfo
             : $"\"{ExecutablePath}\" {Arguments}".Trim();
 }
 
+public enum SkirmishOutcome { Exited, Crashed, Unknown }
+
 public sealed class LaunchResult
 {
     public bool Launched { get; init; }
@@ -27,9 +29,10 @@ public sealed class LaunchResult
     public string Message { get; init; } = string.Empty;
     public LaunchCommandInfo Command { get; init; } = new();
     public int? ProcessId { get; init; }
+    public Task<SkirmishOutcome>? Completion { get; init; }
 }
 
-public sealed class YrGameLauncherService
+public sealed partial class YrGameLauncherService
 {
     public LaunchCommandInfo ResolveLaunchCommand(string gameDirectory, LauncherSettings settings)
     {
@@ -148,15 +151,21 @@ public sealed class YrGameLauncherService
         };
     }
 
-    public static void UpdateRa2MdVideoSettings(string gameDirectory, LauncherSettings settings)
+    public static void UpdateRa2MdVideoSettings(string gameDirectory, LauncherSettings settings) =>
+        UpdateGameSettings(gameDirectory, settings, isCylearun: false);
+
+    private static void UpdateGameSettings(string gameDirectory, LauncherSettings settings, bool isCylearun)
     {
-        var ra2mdPath = Path.Combine(gameDirectory, "ra2md.ini");
-        var doc = File.Exists(ra2mdPath) ? IniDocument.LoadFile(ra2mdPath) : new IniDocument();
+        var settingsPath = Path.Combine(gameDirectory, isCylearun ? "RA2CY.ini" : "ra2md.ini");
+        var doc = File.Exists(settingsPath) ? IniDocument.LoadFile(settingsPath) : new IniDocument();
         doc.SetValue("Video", "ScreenWidth", settings.ScreenWidth);
         doc.SetValue("Video", "ScreenHeight", settings.ScreenHeight);
         doc.SetValue("Video", "StretchMovies", settings.StretchMovies, "yes", "no");
-        doc.SetValue("Video", "Video.Windowed", settings.WindowedMode, "yes", "no");
-        doc.SetValue("Options", "Renderer", settings.Renderer);
+        // The CY cnc-ddraw profile controls its own window. Enabling both paths
+        // leaves the legacy game window white even while the simulation runs.
+        var path = Path.Combine(gameDirectory, "ddraw.ini");
+        bool wrapperWindow = isCylearun && File.Exists(path) && File.Exists(Path.Combine(gameDirectory, "ddraw.dll"));
+        doc.SetValue("Video", "Video.Windowed", settings.WindowedMode && !wrapperWindow, "yes", "no");
         doc.SetValue("Video", "NoWindowFrame", settings.BorderlessWindowed, "yes", "no");
         doc.SetValue("Video", "VideoBackBuffer", settings.BackBufferInVram, "yes", "no");
 
@@ -166,13 +175,16 @@ public sealed class YrGameLauncherService
         doc.SetValue("Audio", "ScoreVolume", Volume(settings.MusicVolumePercent));
         doc.SetValue("Audio", "SoundVolume", Volume(settings.SoundVolumePercent));
         doc.SetValue("Audio", "VoiceVolume", Volume(settings.SoundVolumePercent));
-        doc.SetValue("Audio", "IsScoreShuffle", "yes");
         doc.SetValue("Options", "ScrollRate", Math.Clamp(settings.ScrollRate, 0, 6));
         doc.SetValue("Options", "UnitActionLines", settings.UnitActionLines, "yes", "no");
-        doc.SetValue("Options", "DetailLevel", 2);
-        doc.SaveFile(ra2mdPath);
+        if (!isCylearun)
+        {
+            doc.SetValue("Options", "Renderer", settings.Renderer);
+            doc.SetValue("Options", "DetailLevel", 2);
+            doc.SetValue("Audio", "IsScoreShuffle", "yes");
+        }
+        doc.SaveFile(settingsPath);
 
-        var path = Path.Combine(gameDirectory, "ddraw.ini");
         if (!File.Exists(path)) return;
         var wrapper = IniDocument.LoadFile(path);
         wrapper.SetValue("ddraw", "width", settings.ScreenWidth);

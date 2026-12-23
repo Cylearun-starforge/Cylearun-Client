@@ -36,6 +36,10 @@ _Avoid_: Friend backend, social graph
 
 ## Multiplayer & Engine Boundary
 
+**Playable Skirmish**:
+A local battle in which the player can issue orders, deploy a base, build and engage an AI opponent on the selected map.
+_Avoid_: Process started, loading screen
+
 **Lobby Channel**:
 The public chat channel where *Cylearun* players congregate and converse without mixing in room advertisement spam.
 _Avoid_: Global chat, mixed room channel
@@ -49,7 +53,7 @@ A compact single-packet room configuration update sent by the room host to synch
 _Avoid_: Fragmented JSON sync, multi-line state dump
 
 **Engine Boundary**:
-The outbound handoff files (`spawn.ini`, `spawnmap.ini`, and video keys in `ra2md.ini`) written strictly when launching the game executable; all internal launcher data uses modern typed formats.
+The point where a player's match choices and preferences become instructions for the bundled game.
 _Avoid_: Internal INI config
 
 **Match Record**:

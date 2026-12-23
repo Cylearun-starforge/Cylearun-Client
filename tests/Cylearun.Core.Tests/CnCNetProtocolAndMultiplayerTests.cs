@@ -128,11 +128,13 @@ public sealed class CnCNetProtocolAndMultiplayerTests
         Assert.AreEqual("0.0.0.0", ini.GetValue("Other1", "Ip"));
         Assert.AreEqual("2345", ini.GetValue("Other1", "Port"));
         Assert.IsTrue(ini.GetBool("Other1", "IsSpectator"));
+        // Cylearun Resources/GameOptions.ini, [General] SpectatorInternalSideIndex.
+        Assert.AreEqual("14", ini.GetValue("Other1", "Side"));
         Assert.IsTrue(ini.GetBool("IsSpectator", "Multi1"));
         Assert.AreEqual("2", ini.GetValue("SpawnLocations", "Multi1"));
         Assert.AreEqual("3", ini.GetValue("SpawnLocations", "Multi2"));
         Assert.AreEqual("4", ini.GetValue("SpawnLocations", "Multi3"));
-        Assert.AreEqual("6", ini.GetValue("HouseCountries", "Multi3"));
+        Assert.AreEqual("7", ini.GetValue("HouseCountries", "Multi3"));
         Assert.AreEqual("0", ini.GetValue("HouseColors", "Multi3"));
         Assert.AreEqual("2", ini.GetValue("Multi1_Alliances", "HouseAllyOne"));
         Assert.AreEqual("0", ini.GetValue("Multi3_Alliances", "HouseAllyOne"));
@@ -140,8 +142,8 @@ public sealed class CnCNetProtocolAndMultiplayerTests
         var other = SpawnIniBuilder.BuildMatchIni(slots, new(), null, randomSeed: 313,
             networkSession: new() { LocalPlayerName = "pEeR" });
         Assert.AreEqual("Peer", other.GetValue("Settings", "Name"));
-        Assert.AreEqual("1", ini.GetValue("Settings", "Side"));
-        Assert.AreEqual("1", other.GetValue("Other1", "Side"));
+        Assert.AreEqual("3", ini.GetValue("Settings", "Side"));
+        Assert.AreEqual("3", other.GetValue("Other1", "Side"));
         Assert.IsFalse(other.ContainsSection("Tunnel"));
         Assert.IsFalse(other.GetSection("Settings")!.ContainsKey("MaxAhead"));
     }
@@ -404,7 +406,9 @@ public sealed class CnCNetProtocolAndMultiplayerTests
             Assert.AreEqual(hostIni.GetValue("Settings", "GameID"), guestIni.GetValue("Settings", "GameID"));
             Assert.AreEqual(hostIni.GetValue("Settings", "Side"), guestIni.GetValue("Other1", "Side"));
             Assert.AreEqual("6", guestIni.GetValue("SpawnLocations", "Multi1"));
-            Assert.AreEqual("6", guestIni.GetValue("HouseCountries", "Multi3"));
+            // Cylearun Resources/GameOptions.ini maps 地联 (FUE) to internal side 7.
+            Assert.AreEqual("7", hostIni.GetValue("HouseCountries", "Multi3"));
+            Assert.AreEqual("7", guestIni.GetValue("HouseCountries", "Multi3"));
             Assert.AreEqual(version == 3 ? 2 : 202, guestIni.GetInt("Settings", "Port"));
             Assert.AreEqual(hostIni.GetInt("Other1", "Port"), guestIni.GetInt("Settings", "Port"));
         }

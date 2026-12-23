@@ -7,13 +7,13 @@
         <!-- Main Skirmish HUD -->
         <Canvas Width="1920" Height="1080">
             <!-- Left Column: Player Slots + Add Slot -->
-            <ScrollViewer Canvas.Left="54" Canvas.Top="48" Width="636" Height="980"
-                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel>
+            <!-- PSD safe area starts at (75,75). Eight slots fit at a 118px pitch. -->
+            <Viewbox Canvas.Left="61" Canvas.Top="67" Width="683" Stretch="Uniform">
+                <StackPanel Width="683">
                     <ItemsControl ItemsSource="{Binding SkirmishSlots}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <controls:PlayerSlotRow />
+                                <controls:PlayerSlotRow Margin="0,0,0,-3"/>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -22,24 +22,24 @@
                     <Button Command="{Binding AddSkirmishSlotCommand}"
                             Visibility="{Binding CanAddSkirmishSlot, Converter={StaticResource BoolToVis}}"
                             FocusVisualStyle="{x:Null}"
-                            Width="106" Height="106" HorizontalAlignment="Left" Margin="12,4,0,20"
+                            Width="123" Height="121" HorizontalAlignment="Left"
                             Cursor="Hand" Background="Transparent" BorderThickness="0"
                             ToolTip="添加新空位 / 电脑对手">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
                                 <Grid>
-                                    <Border Margin="10" Background="#B804101A"/>
-                                    <Image Source="{Binding Source='User/box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
-                                    <Image Source="{Binding Source='Game/plus.png', Converter={StaticResource AssetImg}}" Width="42" Height="42" Stretch="Uniform"/>
+                                    <Border Margin="12" Background="#3804101A"/>
+                                    <Image Source="{Binding Source='Extracted/Skirmish/avatar_frame.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                                    <Image Source="{Binding Source='Game/plus.png', Converter={StaticResource AssetImg}}" Width="49" Height="48" Stretch="Uniform"/>
                                 </Grid>
                             </ControlTemplate>
                         </Button.Template>
                     </Button>
                 </StackPanel>
-            </ScrollViewer>
+            </Viewbox>
 
             <!-- Center-Top: Map Preview Box -->
-            <Grid Canvas.Left="724" Canvas.Top="48" Width="776" Height="538">
+            <Grid Canvas.Left="780" Canvas.Top="75" Width="750" Height="525">
                 <Border Background="#CC061320" BorderBrush="#AA39BEF1" BorderThickness="1"/>
                 <Image Source="{Binding SelectedMap.CoverImagePath, Converter={StaticResource AssetImg}}"
                        Stretch="UniformToFill" Margin="6"/>
@@ -48,8 +48,10 @@
 
                 <!-- Player count badge (covers baked corner text in preview image) -->
                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,6,0,0"
-                        Background="#F2051320" BorderBrush="#AA39BEF1" BorderThickness="0,0,1,1" Padding="18,12">
+                        Background="#051320" BorderBrush="#AA39BEF1" BorderThickness="0,0,1,1"
+                        MinWidth="218" Height="74" Padding="18,12">
                     <TextBlock Text="{Binding SelectedMap.PlayerRangeLabel, FallbackValue='1-4 Player'}"
+                               VerticalAlignment="Center" HorizontalAlignment="Center"
                                FontFamily="{DynamicResource FontEnMarske}" FontSize="26" Foreground="White"/>
                 </Border>
 
@@ -66,7 +68,7 @@
             </Grid>
 
             <!-- Center-Bottom: Start Button + 15 Game Options -->
-            <controls:AlphaImageButton Canvas.Left="744" Canvas.Top="614" Width="304" Height="98"
+            <controls:AlphaImageButton Canvas.Left="777" Canvas.Top="614" Width="285" Height="97"
                     Style="{StaticResource TacticalActionButtonStyle}"
                     Command="{Binding StartSkirmishCommand}">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -88,14 +90,16 @@
                     <StackPanel Grid.Column="0">
                         <CheckBox Content="随机工具箱" IsChecked="{Binding OptCrate}" Style="{StaticResource SciFiCheckBoxStyle}"/>
                         <CheckBox Content="快速游戏" IsChecked="{Binding OptFastGame}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="永久小地图" IsChecked="{Binding OptFreeRadar}" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                        <CheckBox Content="永久小地图" IsEnabled="False" Opacity="0.52" Style="{StaticResource SciFiCheckBoxStyle}"/>
                         <CheckBox Content="允许游戏内结盟" IsChecked="{Binding OptAllyInGame}" Style="{StaticResource SciFiCheckBoxStyle}"/>
                         <CheckBox Content="盟友基地旁建设" IsChecked="{Binding OptBuildOnAlly}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="自动维修" IsChecked="{Binding OptAutoRepair}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="多位工程师" IsChecked="{Binding OptMultiEngineer}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="恢复战争迷雾" IsChecked="{Binding OptWarFog}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="隐藏初始位置" IsChecked="{Binding OptHideLocation}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="启用昼夜更替" IsChecked="{Binding OptDayNight}" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                        <StackPanel IsEnabled="False" Opacity="0.52">
+                            <CheckBox Content="自动维修" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                            <CheckBox Content="多位工程师" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                            <CheckBox Content="恢复战争迷雾" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                            <CheckBox Content="隐藏初始位置" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                            <CheckBox Content="启用昼夜更替" Style="{StaticResource SciFiCheckBoxStyle}"/>
+                        </StackPanel>
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Margin="8,2,0,0">
@@ -108,24 +112,20 @@
                                   Style="{StaticResource SciFiComboBoxStyle}" Margin="0,2,0,10"/>
 
                         <TextBlock Text="游戏速度" FontFamily="{DynamicResource FontBodyZh}" FontSize="15" Foreground="#9BD8EA"/>
-                        <ComboBox ItemsSource="{Binding FpsOptions}" SelectedValuePath="Key"
+                        <ComboBox ItemsSource="{Binding SkirmishSpeeds}" SelectedValuePath="Key"
                                   SelectedValue="{Binding OptFps}"
                                   Style="{StaticResource SciFiComboBoxStyle}" Margin="0,2,0,10">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate><TextBlock Text="{Binding Value}"/></DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
-
-                        <TextBlock Text="战场时间" FontFamily="{DynamicResource FontBodyZh}" FontSize="15" Foreground="#9BD8EA"/>
-                        <ComboBox ItemsSource="{Binding BattleTimeOptions}" SelectedValuePath="Key"
-                                  SelectedValue="{Binding OptBattleTime}"
-                                  Style="{StaticResource SciFiComboBoxStyle}" Margin="0,2,0,10">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate><TextBlock Text="{Binding Value}"/></DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-
-                        <CheckBox Content="极端天气" IsChecked="{Binding OptExtremeWeather}" Style="{StaticResource SciFiCheckBoxStyle}" Margin="0,6,0,0"/>
+                        <StackPanel IsEnabled="False" Opacity="0.52">
+                            <TextBlock Text="战场时间" FontFamily="{DynamicResource FontBodyZh}" FontSize="15" Foreground="#9BD8EA"/>
+                            <ComboBox Style="{StaticResource SciFiComboBoxStyle}" SelectedIndex="0" Margin="0,2,0,10">
+                                <ComboBoxItem Content="地图默认"/>
+                            </ComboBox>
+                            <CheckBox Content="极端天气" Style="{StaticResource SciFiCheckBoxStyle}" Margin="0,6,0,0"/>
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -149,8 +149,9 @@
                     Background="#CC071828" BorderBrush="#9939BEF1" BorderThickness="1">
                 <StackPanel>
                     <TextBlock Text="当前模式：" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#9CE2F5" Margin="0,0,0,6"/>
-                    <ComboBox ItemsSource="{Binding GameModeOptions}" SelectedItem="{Binding OptGameMode}"
-                              Style="{StaticResource SciFiComboBoxStyle}"/>
+                    <ComboBox Style="{StaticResource SciFiComboBoxStyle}" SelectedIndex="0">
+                        <ComboBoxItem Content="标准对决 · 传统"/>
+                    </ComboBox>
                 </StackPanel>
             </Border>
 
@@ -218,7 +219,7 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
-                <!-- AI difficulty/style dropdowns when editing a Bot -->
+                <!-- AI difficulty when editing a Bot -->
                 <StackPanel Canvas.Left="308" Canvas.Top="596" Orientation="Horizontal"
                             Visibility="{Binding IsEditingBot, Converter={StaticResource BoolToVis}}">
                     <ComboBox Width="190" Margin="0,0,18,0" Style="{StaticResource SciFiComboBoxStyle}"
@@ -227,9 +228,6 @@
                         <ComboBoxItem Content="难度: 中等" Tag="Medium"/>
                         <ComboBoxItem Content="难度: 简单" Tag="Easy"/>
                     </ComboBox>
-                    <ComboBox Width="210" Style="{StaticResource SciFiComboBoxStyle}"
-                              ItemsSource="{Binding EditingSlot.BotStyles}"
-                              SelectedItem="{Binding EditingSlot.BotStyle}"/>
                 </StackPanel>
 
                 <!-- Right Header: 新世代阵营 Future -->
@@ -337,7 +335,7 @@
                         </StackPanel>
                     </controls:AlphaImageButton>
                     <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="88" Margin="0,0,0,12"
-                            Command="{Binding CommitObserverSideCommand}">
+                            Command="{Binding CommitObserverSideCommand}" IsEnabled="False">
                         <StackPanel HorizontalAlignment="Center">
                             <TextBlock Text="观察者" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                             <TextBlock Text="OBSERVER" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
@@ -371,8 +369,6 @@
                         <TextBlock Text="MAP SELECTOR" FontFamily="{DynamicResource FontEnMarske}" FontSize="22" Foreground="#9CE2F5" Margin="14,8,30,0"/>
                         <Button Content="官方战区" Style="{StaticResource HudPillButtonStyle}" Margin="0,0,8,0"
                                 Click="OnOfficialMapsTab"/>
-                        <Button Content="非官方 / 自定义" Style="{StaticResource HudPillButtonStyle}"
-                                Click="OnUnofficialMapsTab"/>
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">

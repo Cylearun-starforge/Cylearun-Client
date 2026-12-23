@@ -115,19 +115,16 @@
                 </StackPanel>
 
                 <!-- Left: 6 Co-op Slots -->
-                <ScrollViewer Canvas.Left="54" Canvas.Top="104" Width="636" Height="910"
-                              VerticalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding RaidSlots}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <controls:PlayerSlotRow />
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
+                <ItemsControl Canvas.Left="61" Canvas.Top="104" Width="683" ItemsSource="{Binding RaidSlots}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <controls:PlayerSlotRow />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
                 <!-- Center-Top: Raid Map Preview -->
-                <Border Canvas.Left="724" Canvas.Top="104" Width="776" Height="420"
+                <Border Canvas.Left="780" Canvas.Top="104" Width="720" Height="420"
                         Background="#CC061320" BorderBrush="#AA39BEF1" BorderThickness="2">
                     <Grid>
                         <Image Source="{Binding SelectedMap.CoverImagePath, Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Opacity="0.88"/>
@@ -141,7 +138,7 @@
                 </Border>
 
                 <!-- Start Button + Room Checkboxes -->
-                <controls:AlphaImageButton Canvas.Left="744" Canvas.Top="552" Width="304" Height="96"
+                <controls:AlphaImageButton Canvas.Left="780" Canvas.Top="552" Width="284" Height="96"
                         Style="{StaticResource TacticalActionButtonStyle}"
                         Command="{Binding StartRaidMatchCommand}">
                     <StackPanel HorizontalAlignment="Center">
@@ -157,7 +154,7 @@
                 </StackPanel>
 
                 <!-- Room Chat Box -->
-                <Border Canvas.Left="724" Canvas.Top="672" Width="776" Height="340"
+                <Border Canvas.Left="780" Canvas.Top="672" Width="720" Height="340"
                         Background="#CC051320" BorderBrush="#8839BEF1" BorderThickness="1" Padding="16">
                     <Grid>
                         <Grid.RowDefinitions>

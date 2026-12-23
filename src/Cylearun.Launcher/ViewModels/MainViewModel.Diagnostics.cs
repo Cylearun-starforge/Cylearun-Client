@@ -13,7 +13,7 @@ public sealed partial class MainViewModel : IDiagnosticsHost
     {
         get
         {
-            var command = _launcherService.ResolveLaunchCommand(Settings.GameDirectory, Settings);
+            var command = _launcherService.ResolveSkirmishCommand(Settings);
             return command.ExecutableExists ? command.DisplayCommandLine : "未找到游戏程序";
         }
     }
@@ -33,6 +33,12 @@ public sealed partial class MainViewModel : IDiagnosticsHost
 
     public string GenerateCurrentSpawnIniPreview(out string commandLine)
     {
+        if (!IsInMultiplayerRoom && !IsRaidRoomOpen)
+        {
+            var preview = PrepareSkirmish(preview: true);
+            commandLine = preview.Command.DisplayCommandLine;
+            return preview.SpawnIniContent;
+        }
         var tunnel = SelectedTunnel ?? ActiveRoomSession?.Tunnel;
         var config = IsInMultiplayerRoom ? new NetworkMatchSessionConfig
         {

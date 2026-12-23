@@ -11,7 +11,7 @@
     <ApplicationIcon>Assets\Basic\Cylearun.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
-    <Version>1.0.0</Version>
+    <Version>0.3.0</Version>
     <Product>Cylearun YR Launcher</Product>
     <Company>Cylearun Developers</Company>
     <Description>Command &amp; Conquer: Red Alert 2 - Yuri's Revenge Modern Launcher (Windows 7-11)</Description>

@@ -105,6 +105,13 @@ public sealed class PlayerSlotViewModel : ObservableObject
     public string PingText => $"{Model.PingMs}ms";
 
     public IReadOnlyList<string> BotStyles => BotCombatStyles.All;
+    public bool SupportsBotStyles { get; init; } = true;
+    public static IReadOnlyList<ChoiceOption<BotDifficulty>> DifficultyOptions { get; } = new ChoiceOption<BotDifficulty>[]
+    {
+        new(BotDifficulty.Easy, "难度 · 简单"),
+        new(BotDifficulty.Medium, "难度 · 中等"),
+        new(BotDifficulty.Hard, "难度 · 冷酷")
+    };
 
     public ICommand CycleStateCommand { get; }
     public ICommand OpenSideSelectCommand { get; }

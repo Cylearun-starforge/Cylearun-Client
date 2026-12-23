@@ -29,14 +29,21 @@ public static class YrColorPalette
 
     public static readonly IReadOnlyList<ColorOption> Colors = new ColorOption[]
     {
-        new(0, "耀金", "#E6C82E"),
-        new(1, "赤红", "#E03C3C"),
-        new(2, "天蓝", "#2E78E6"),
-        new(3, "翠绿", "#2EC866"),
-        new(4, "烈橙", "#F08C24"),
-        new(5, "青色", "#00B8D4"),
-        new(6, "紫罗兰", "#9C42E6"),
-        new(7, "樱粉", "#F06292")
+        // Cylearun Resources/GameOptions.ini [MPColors], indexed by engine color ID.
+        new(0, "白色", "#EEEEEE"),
+        new(1, "深红", "#AF0028"),
+        new(2, "红色", "#D20000"),
+        new(3, "橘色", "#FF9B00"),
+        new(4, "黄色", "#E6C814"),
+        new(5, "蓝色", "#0050FF"),
+        new(6, "天蓝", "#00FFFF"),
+        new(7, "深蓝", "#000082"),
+        new(8, "绿色", "#14B400"),
+        new(9, "深绿", "#006400"),
+        new(10, "紫色", "#9B00FF"),
+        new(11, "深紫", "#3C0082"),
+        new(12, "粉色", "#DC4BDC"),
+        new(13, "褐色", "#783C00")
     };
 
     public static ColorOption Get(int index)

@@ -106,6 +106,46 @@ public sealed class ModernConfigAndSecurityTests
     }
 
     [TestMethod]
+    public void PortableCopyLoadsItsOwnGameInsteadOfWritingToTheOriginalInstallation()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var old = Directory.CreateDirectory(Path.Combine(root, "Old")).FullName;
+            var copy = Directory.CreateDirectory(Path.Combine(root, "Copy")).FullName;
+            var game = Directory.CreateDirectory(Path.Combine(copy, "Game")).FullName;
+            foreach (string folder in new[] { old, game })
+                File.WriteAllText(Path.Combine(folder, "gamemd.exe"), "");
+            var path = Path.Combine(copy, "settings.toml");
+            File.WriteAllText(path, $"GameDirectory = '{old}'\nUsername = 'Pilot'");
+
+            var settings = new SettingsService(path, baseDirectory: copy).Load();
+            Assert.AreEqual(game, settings.GameDirectory);
+            Assert.AreEqual("Pilot", settings.Username);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [TestMethod]
+    public void MissingBundleDoesNotSelectAnUnrelatedParentGame()
+    {
+        var parent = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var launcher = parent.CreateSubdirectory("Preview");
+            File.WriteAllText(Path.Combine(parent.FullName, "gamemd.exe"), "");
+            Assert.IsNull(SettingsService.AutoDetectGameDirectory(launcher.FullName));
+        }
+        finally
+        {
+            parent.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public void SettingsService_PrefersBundledGameDirectory_AndPersistsWatchlist()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), "CyBundledTest_" + Guid.NewGuid().ToString("N"));

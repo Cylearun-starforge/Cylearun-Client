@@ -20,8 +20,11 @@ public sealed class SettingsService
     public string SettingsFilePath { get; }
     public string LegacyJsonPath { get; }
 
-    public SettingsService(string? customPath = null)
+    private readonly string _baseDirectory;
+
+    public SettingsService(string? customPath = null, string? baseDirectory = null)
     {
+        _baseDirectory = baseDirectory ?? AppContext.BaseDirectory;
         SettingsFilePath = customPath ?? ResolveDefaultUserDataPath("settings.toml");
         var dir = Path.GetDirectoryName(SettingsFilePath) ?? AppContext.BaseDirectory;
         LegacyJsonPath = Path.Combine(dir, "settings.json");
@@ -88,7 +91,7 @@ public sealed class SettingsService
         return defaults;
     }
 
-    private static void Normalize(LauncherSettings settings)
+    private void Normalize(LauncherSettings settings)
     {
         settings.Watchlist ??= new List<string>();
         if (settings.NewsFeedUrls == null || settings.NewsFeedUrls.Count == 0)
@@ -96,12 +99,8 @@ public sealed class SettingsService
         if (settings.UpdateFeedUrls == null || settings.UpdateFeedUrls.Count == 0)
             settings.UpdateFeedUrls = new LauncherSettings().UpdateFeedUrls;
 
-        if (string.IsNullOrWhiteSpace(settings.GameDirectory) || !Directory.Exists(settings.GameDirectory))
-        {
-            var detected = AutoDetectGameDirectory();
-            if (!string.IsNullOrEmpty(detected))
-                settings.GameDirectory = detected;
-        }
+        // A copied settings.toml can still point to the original player's installation.
+        settings.GameDirectory = AutoDetectGameDirectory(_baseDirectory) ?? "";
     }
 
     public void Save(LauncherSettings settings)
@@ -119,38 +118,13 @@ public sealed class SettingsService
     public static string? AutoDetectGameDirectory(string? baseDirectory = null)
     {
         var root = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
-        var candidates = new List<string>();
-        var envDir = Environment.GetEnvironmentVariable("CYLEARUN_GAME_DIR");
-        if (!string.IsNullOrWhiteSpace(envDir))
-            candidates.Add(envDir);
-
-        candidates.AddRange(new[]
-        {
-            Path.Combine(root, "Game"),
-            root,
-            Path.GetFullPath(Path.Combine(root, "..", "Game")),
-            Path.GetFullPath(Path.Combine(root, "..")),
-            @"C:\Games\Cylearun",
-            @"D:\Games\Cylearun",
-            @"C:\RA2YR",
-            @"D:\RA2YR",
-            @"C:\Games\RA2YR",
-            @"D:\Games\RA2YR",
-            @"C:\Westwood\RA2",
-            @"D:\Westwood\RA2"
-        });
-
-        foreach (var dir in candidates)
-        {
-            if (!Directory.Exists(dir)) continue;
-            if (File.Exists(Path.Combine(dir, "gamemd.exe"))
-                || File.Exists(Path.Combine(dir, "gamemd-spawn.exe"))
-                || File.Exists(Path.Combine(dir, "Syringe.exe")))
-            {
-                return dir;
-            }
-        }
-
+        string bundled = Path.Combine(root, "Game");
+        if (Directory.Exists(bundled)) return bundled;
+        if (File.Exists(Path.Combine(root, "rulescy.ini"))) return root;
+#if DEBUG
+        string? developerCopy = Environment.GetEnvironmentVariable("CYLEARUN_GAME_DIR");
+        if (Directory.Exists(developerCopy)) return developerCopy;
+#endif
         return null;
     }
 }
