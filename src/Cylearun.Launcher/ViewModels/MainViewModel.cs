@@ -267,7 +267,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 int maxSpawns = value?.MaxPlayers ?? 8;
                 foreach (var s in SkirmishSlots) s.MaxSpawnLocations = maxSpawns;
-                BroadcastOptions();
+                BroadcastOptions(mapChanged: true);
                 OnPropertyChanged(nameof(CanAddSkirmishSlot));
             }
         }
@@ -692,12 +692,11 @@ public sealed partial class MainViewModel : ObservableObject
         CancelJoinPasswordCommand = new RelayCommand(CancelPassword);
         LeaveMultiplayerRoomCommand = LobbyCommand(() => _cncnet.LeaveActiveRoomAsync(_lifetime.Token));
         SendRoomChatCommand = LobbyCommand(() => SendChatAsync(true));
-        ToggleRoomReadyCommand = LobbyCommand(_cncnet.ToggleReadyAsync);
+        ToggleRoomReadyCommand = LobbyCommand(ToggleRoomReadyAsync);
         ToggleRoomLockCommand = LobbyCommand(_cncnet.ToggleLockAsync);
         AddRoomAiSlotCommand = LobbyCommand(AddRoomAiAsync);
         StartMultiplayerMatchCommand = LobbyCommand(() => IsRoomHost
-            ? _cncnet.LaunchHostedMatchAsync(OccupiedSlots(), MatchOptions, SelectedMap, ct: _lifetime.Token)
-            : _cncnet.ToggleReadyAsync());
+            ? StartHostedMatchAsync() : ToggleRoomReadyAsync());
         QuickMatchCommand = LobbyCommand(QuickMatchAsync);
         OpenLaddersCommand = new RelayCommand(() => StatusMessage = "天梯排位赛季服务即将开放");
         OpenUpdatePageCommand = new RelayCommand(OpenUpdatePage);
@@ -940,10 +939,17 @@ public sealed partial class MainViewModel : ObservableObject
         _previewMapsOnly = loaded.Count == 0;
         if (_previewMapsOnly)
             loaded = _mapService.LoadMaps(new[] { Path.Combine(AppContext.BaseDirectory, "Assets", "DefaultMaps") });
-        AllMaps.Clear();
-        foreach (var m in loaded) AllMaps.Add(m);
-
-        SelectedMap = AllMaps.FirstOrDefault(m => m.Id == SelectedMap?.Id) ?? AllMaps.FirstOrDefault();
+        var previousId = SelectedMap?.Id;
+        _syncingRoom = true;
+        try
+        {
+            AllMaps.Clear();
+            foreach (var m in loaded) AllMaps.Add(m);
+            SelectedMap = _cncnet.ActiveRoom is { } session
+                ? ResolveRoomMap(session.Room)
+                : AllMaps.FirstOrDefault(m => m.Id == previousId) ?? AllMaps.FirstOrDefault();
+        }
+        finally { _syncingRoom = false; }
         MapBrowserSelected = SelectedMap;
         ApplyMapFilter();
     }
@@ -1044,10 +1050,11 @@ public sealed partial class MainViewModel : ObservableObject
         _cncnet.JoinError += error => OnUi(() => LobbyError = error);
         _cncnet.MatchLaunchReady += (ini, config, room) => OnUi(() =>
         {
-            if (_cncnet.ActiveRoom?.Room.ChannelName != room.ChannelName) return;
+            if (_cncnet.ActiveRoom is not { } current || current.Room.ChannelName != room.ChannelName) return;
             try
             {
-                HandleLaunchResult(_launcherService.Launch(ini, Settings, sourceMapPath: SelectedMap?.FilePath),
+                using var file = RoomMapFile.OpenForLaunch(RoomMaps, current.Room, room, ini.GetValue("Settings", "MapName"));
+                HandleLaunchResult(_launcherService.Launch(ini, Settings, sourceMapPath: file.Map.FilePath),
                     room.MapName, room.GameMode, LocalFaction(RoomSlots));
             }
             catch (Exception ex) { LobbyError = ex.Message; }
@@ -1117,7 +1124,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private static bool SameListing(MultiplayerRoomInfo a, MultiplayerRoomInfo b) =>
         a.RoomId == b.RoomId && a.RoomName == b.RoomName && a.HostName == b.HostName &&
-        a.MapName == b.MapName && a.GameMode == b.GameMode && a.TunnelAddress == b.TunnelAddress &&
+        a.MapName == b.MapName && a.MapSha1 == b.MapSha1 && a.GameMode == b.GameMode && a.TunnelAddress == b.TunnelAddress &&
         a.TunnelName == b.TunnelName && a.PingMs == b.PingMs && a.HasPassword == b.HasPassword &&
         a.IsLocked == b.IsLocked && a.CurrentPlayers == b.CurrentPlayers && a.MaxPlayers == b.MaxPlayers &&
         a.PlayerNames.SequenceEqual(b.PlayerNames);
@@ -1146,10 +1153,11 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (!_cncnet.IsConnected) throw new InvalidOperationException("请先连接 CnCNet");
         if (NewRoomMaxPlayers is < 2 or > 8) throw new InvalidOperationException("人数范围为 2 至 8");
+        using var map = RoomMapFile.OpenSelected(RoomMaps, SelectedMap);
         if (_cncnet.ActiveLobbyChannel != CurrentChannel)
             _cncnet.SetActiveLobbyChannel(CurrentChannel);
         await _cncnet.CreateRoomAsync(string.IsNullOrWhiteSpace(NewRoomName) ? $"{ActiveIrcNick} 的房间" : NewRoomName.Trim(),
-            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, SelectedMap?.DisplayName ?? "", "", OptGameMode, _lifetime.Token);
+            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, map.Map.DisplayName, map.Sha1, OptGameMode, _lifetime.Token);
         NewRoomPassword = "";
         IsCreateRoomOpen = false;
     }
@@ -1183,7 +1191,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         if (session == null && IsInMultiplayerRoom && !IsRoomHost)
         {
-            SelectedMap = _previousMap;
+            SelectedMap = AllMaps.FirstOrDefault(m => m.Id == _previousMap?.Id) ?? AllMaps.FirstOrDefault();
             OptGameMode = _previousMode;
         }
         if (session is { IsHost: false } && !IsInMultiplayerRoom)
@@ -1201,11 +1209,8 @@ public sealed partial class MainViewModel : ObservableObject
             try
             {
                 SelectedTunnel = AvailableTunnels.FirstOrDefault(t => t.EndpointKey == session.Room.TunnelAddress);
-                if (!session.IsHost)
-                {
-                    SelectedMap = AllMaps.FirstOrDefault(m => m.DisplayName == session.Room.MapName);
-                    OptGameMode = session.Room.GameMode;
-                }
+                if (previewSlots == null) SelectedMap = ResolveRoomMap(session.Room);
+                if (!session.IsHost) OptGameMode = session.Room.GameMode;
                 var slots = previewSlots ?? session.Slots;
                 for (int i = 0; i < 8; i++)
                 {
@@ -1231,10 +1236,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     private List<PlayerSlot> OccupiedSlots() => RoomSlots.Where(s => s.IsOccupied).Select(s => s.Model).ToList();
 
-    private void BroadcastOptions()
+    private void BroadcastOptions(bool mapChanged = false)
     {
         if (IsRoomHost && !_syncingRoom && !SuppressAutoConnect)
-            _ = RunLobbyAsync(() => _cncnet.BroadcastRoomStateAsync(OccupiedSlots(), SelectedMap?.DisplayName ?? "", OptGameMode));
+            _ = RunLobbyAsync(() => BroadcastRoomOptionsAsync(OccupiedSlots(), mapChanged));
     }
 
     private Task AddRoomAiAsync()
@@ -1243,7 +1248,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!IsRoomHost || slots.Count >= Math.Min(ActiveRoomSession!.Room.MaxPlayers, SelectedMap?.MaxPlayers ?? 8))
             throw new InvalidOperationException("没有可用的玩家位置");
         slots.Add(new PlayerSlot { State = SlotState.Bot, ColorIndex = slots.Count, IsReady = true });
-        return _cncnet.BroadcastRoomStateAsync(slots, SelectedMap?.DisplayName ?? "", OptGameMode);
+        return BroadcastRoomOptionsAsync(slots, mapChanged: false);
     }
 
 

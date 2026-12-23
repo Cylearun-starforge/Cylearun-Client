@@ -51,6 +51,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     private CancellationTokenSource? debouncedStateCts;
     private readonly int stateDebounceMs;
     private LaunchData? pending;
+    private readonly HashSet<int> seenLaunchIds = new();
     private int lastGame;
 
     public string ActiveLobbyChannel { get; private set; } = CylearunChannel;
@@ -291,6 +292,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         CancelDelayedAdvertise();
         active = null;
         pending = null;
+        seenLaunchIds.Clear();
         lastGame = 0;
         bridge?.Dispose();
         bridge = null;
@@ -524,7 +526,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         return SendStateAsync(session);
     }
 
-    public Task BroadcastRoomStateAsync(IReadOnlyList<PlayerSlot> slots, string mapName, string gameMode)
+    public Task BroadcastRoomStateAsync(IReadOnlyList<PlayerSlot> slots, string mapName, string gameMode,
+        string? mapSha1 = null)
     {
         if (slots.Count > 8) throw new ArgumentOutOfRangeException(nameof(slots));
         CnCNetRoomSession session;
@@ -532,6 +535,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         {
             if (active is not { IsHost: true }) throw new InvalidOperationException("Host required.");
             active.Slots = slots.Select(s => s.Copy()).ToArray();
+            active.Room.MapSha1 = mapSha1 ?? (mapName == active.Room.MapName ? active.Room.MapSha1 : "");
             active.Room.MapName = mapName;
             active.Room.GameMode = gameMode;
             session = active.Snapshot();
@@ -589,6 +593,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         [Key(3)] public bool Locked { get; set; }
         [Key(4)] public CympSeat[] Slots { get; set; } = Array.Empty<CympSeat>();
         [Key(5)] public CympLaunchData? Launch { get; set; }
+        [Key(6)] public byte[]? MapSha1 { get; set; }
     }
 
     private sealed record LaunchData(int Id, int Seed, GameMatchOptions Options, string Map);
@@ -597,10 +602,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     {
         if (stateDebounceMs <= 0)
         {
-            var snap = ActiveRoom;
-            if (snap == null || !IsCurrent(snap)) return Task.CompletedTask;
-            _ = ObserveAsync(WriteStateAsync(snap, null, lifetime.Token));
-            ScheduleInitialAdvertise(snap.Room);
+            _ = ObserveAsync(WriteRoomUpdateAsync(session.Room.ChannelName, lifetime.Token));
             return Task.CompletedTask;
         }
 
@@ -620,12 +622,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             try
             {
                 await Task.Delay(stateDebounceMs, cts.Token).ConfigureAwait(false);
-                var current = ActiveRoom;
-                if (current is { IsHost: true } && IgnoreCase.Equals(current.Room.ChannelName, session.Room.ChannelName))
-                {
-                    await WriteStateAsync(current, null, cts.Token).ConfigureAwait(false);
-                    ScheduleInitialAdvertise(current.Room);
-                }
+                await WriteRoomUpdateAsync(session.Room.ChannelName, cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { if (disposed == 0) JoinError?.Invoke(ex.Message); }
@@ -639,6 +636,23 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         return Task.CompletedTask;
     }
 
+    private async Task WriteRoomUpdateAsync(string channel, CancellationToken ct)
+    {
+        // Never enqueue an ordinary snapshot between a launch CYMP and START.
+        // Release as soon as queued so subsequent edits can still coalesce.
+        await stateWriter.WaitAsync(ct).ConfigureAwait(false);
+        Task notice;
+        try
+        {
+            var current = ActiveRoom;
+            if (current is not { IsHost: true } || !IgnoreCase.Equals(current.Room.ChannelName, channel)) return;
+            notice = WriteStateAsync(current, null, ct);
+            ScheduleInitialAdvertise(current.Room);
+        }
+        finally { stateWriter.Release(); }
+        await notice.ConfigureAwait(false);
+    }
+
     private bool IsCurrent(CnCNetRoomSession session)
     {
         lock (gate) return active?.Room.ChannelName == session.Room.ChannelName && disposed == 0;
@@ -650,6 +664,9 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         var state = new CympState
         {
             Map = room.MapName,
+            // Append the 20 raw bytes to keep CYMP within a single IRC notice.
+            MapSha1 = room.MapSha1 is { Length: 40 } && room.MapSha1.All(Uri.IsHexDigit)
+                ? Convert.FromHexString(room.MapSha1) : null,
             Mode = room.GameMode,
             Tunnel = room.TunnelAddress,
             Locked = room.IsLocked,
@@ -675,7 +692,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         var b64 = Convert.ToBase64String(payload);
         ct.ThrowIfCancellationRequested();
         if (!IsCurrent(session)) throw new InvalidOperationException("Room has changed.");
-        return irc.SendCtcpNoticeAsync(room.ChannelName, "CYMP " + b64, coalesceKey: "state:" + room.ChannelName);
+        return irc.SendCtcpNoticeAsync(room.ChannelName, "CYMP " + b64,
+            coalesceKey: launch == null ? "state:" + room.ChannelName : null);
     }
 
     private async Task ReceiveAsync(string channel, string nick, string message)
@@ -712,6 +730,10 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                     var bytes = Convert.FromBase64String(message[5..]);
                     var state = MessagePackSerializer.Deserialize<CympState>(bytes, CympOptions);
                     if (state == null || state.Slots.Length > 8) return;
+                    // A later full snapshot supersedes the old launch, even for a
+                    // same-name map. A replay cannot make the old launch pending again.
+                    if (state.Launch != null && !seenLaunchIds.Add(state.Launch.Id)) return;
+                    pending = null;
                     var slots = state.Slots.Select(s => new PlayerSlot
                     {
                         State = (SlotState)s.S, Username = s.N, FactionId = s.F, ColorIndex = s.C, SpawnLocation = s.P,
@@ -723,6 +745,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                     active.Slots = slots;
                     active.IsReady = slots.Any(s => s.IsLocalPlayer && s.IsReady);
                     active.Room.MapName = state.Map;
+                    active.Room.MapSha1 = state.MapSha1 is { Length: 20 }
+                        ? Convert.ToHexString(state.MapSha1).ToLowerInvariant() : "";
                     active.Room.GameMode = state.Mode;
                     active.Room.IsLocked = state.Locked;
                     active.Room.TunnelAddress = state.Tunnel;
@@ -749,6 +773,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                          message.StartsWith("CYSTARTV3 ", StringComparison.Ordinal))
                 {
                     if (!int.TryParse(message.Split(' ', ';')[1], out int id) || id <= 0 || id == lastGame) return;
+                    if (!active.Room.IsOfficialYrChannel && pending?.Id != id)
+                        throw new InvalidDataException("缺少匹配的开局快照，请等待房主重新开始。");
                     if (pending != null && pending.Id != id) return;
                     launch = pending ?? new LaunchData(id, id, new GameMatchOptions { GameMode = active.Room.GameMode }, active.Room.MapName);
                     pending = null;
@@ -857,7 +883,12 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             if (ini.Sections.SelectMany(s => s.Entries).Any(e => e.Value.Any(char.IsControl)))
                 throw new InvalidDataException("Invalid control character in match settings.");
             ct.ThrowIfCancellationRequested();
-            if (!IsCurrent(session)) return;
+            lock (gate)
+            {
+                if (active?.Room.ChannelName != session.Room.ChannelName || disposed != 0) return;
+                if (active.Room.MapName != session.Room.MapName || !IgnoreCase.Equals(active.Room.MapSha1, session.Room.MapSha1))
+                    throw new InvalidOperationException("房间地图已变更，请重新开始。");
+            }
             if (session.IsHost)
             {
                 await irc.SendCtcpNoticeAsync(session.Room.ChannelName, start, coalesceKey: "start:" + session.Room.ChannelName).ConfigureAwait(false);
