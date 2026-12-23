@@ -31,7 +31,9 @@ CylearunClient.sln
 ├── src/Cylearun.Core/          # 纯净核心库：INI/spawn.ini、地图/存档、启动器服务、CnCNet 协议/中继/IRC/V3桥接
 ├── src/Cylearun.Launcher/      # 纯原生 WPF 客户端：Win7-11 清单、动态字体、Alpha 异形按钮、6 套视图与弹窗
 ├── src/Cylearun.Installer/     # WPF 单文件一键安装向导（内嵌 win-x86 自包含 payload.zip，支持静默安装）
-├── tests/Cylearun.Core.Tests/  # MSTest 单元测试（22 项，覆盖 INI/启动/CnCNet 协议/V3 回环桥接）
+├── tests/Cylearun.Core.Tests/  # MSTest 核心逻辑测试
+├── tests/Cylearun.Visual.Tests/ # WPF 布局快照、缩放、资源检查与可选 PNG 验收
+├── tools/Cylearun.Render/      # 离线渲染组件，不随启动器发布
 └── scripts/
     ├── extract_psd_assets.py   # 纯 Python 16-bit PSD (Lr16) 图层提取脚本
     └── build_release.ps1       # 一键打包脚本
@@ -39,15 +41,23 @@ CylearunClient.sln
 
 ## 构建、测试与打包命令
 ```powershell
-# 运行全部单元测试（22/22）
+# 运行核心逻辑与组件快照测试
 dotnet test CylearunClient.sln -c Release
 
-# 生成 16 张 1920x1080 界面自检截图（含联机大厅与联机房间覆层）
+# 组件布局与资源检查
+dotnet test tests/Cylearun.Visual.Tests -c Release
+
+# 美术验收时额外比较 PNG
+dotnet test tests/Cylearun.Visual.Tests -c Release --environment CYLEARUN_VERIFY_PNG=1
+
+# 生成常规与超宽屏界面自检截图
 Start-Process -FilePath src\Cylearun.Launcher\bin\Release\net6.0-windows\Cylearun.Launcher.exe -ArgumentList "--verify-screenshots","<输出目录>" -Wait
 
 # 一键打包 Windows 7-11 发布包（输出至 dist\）
 pwsh -File scripts/build_release.ps1
 ```
+
+玩家槽对照《自定义游戏.psd》校准。参见[快照基准、差异图和更新方法](tests/Cylearun.Visual.Tests/README.md)。
 
 ## 后续可选扩展方向
 1. **自定义 `spawn.ini` 扩展字段**：如需严格匹配 Cylearun Mod `rulesmd.ini` / Ares 补丁键名，可一键对齐 `[Settings]` 和 `[AIStyles]` 键名。
