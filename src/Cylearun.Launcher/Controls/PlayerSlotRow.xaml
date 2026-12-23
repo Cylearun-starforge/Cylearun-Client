@@ -1,14 +1,14 @@
 <UserControl x:Class="Cylearun.Launcher.Controls.PlayerSlotRow"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Width="575" Height="106" Margin="0,0,0,10">
+             Width="612" Height="106" Margin="0,0,0,10">
     <Grid>
-        <!-- Main slot content container shifted right of avatar -->
-        <Grid Margin="72,6,0,6">
+        <!-- Main slot content container flush with avatar right border -->
+        <Grid Margin="88,5,0,6">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="228"/>
+                <ColumnDefinition Width="254"/>
                 <ColumnDefinition Width="52"/>
-                <ColumnDefinition Width="178"/>
+                <ColumnDefinition Width="176"/>
                 <ColumnDefinition Width="42"/>
             </Grid.ColumnDefinitions>
 
@@ -20,7 +20,7 @@
                        Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
 
                 <!-- Human info -->
-                <StackPanel Margin="26,8,16,8" VerticalAlignment="Center"
+                <StackPanel Margin="20,8,20,8" VerticalAlignment="Center"
                             Visibility="{Binding IsHuman, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{Binding DisplayName}"
                                FontFamily="{DynamicResource FontTitleZh}" FontSize="22"
@@ -34,9 +34,10 @@
                 </StackPanel>
 
                 <!-- Bot info -->
-                <StackPanel Margin="26,8,10,8" VerticalAlignment="Center"
+                <StackPanel Margin="18,6,46,6" VerticalAlignment="Center"
                             Visibility="{Binding IsBot, Converter={StaticResource BoolToVis}}">
                     <Button Command="{Binding CycleDifficultyCommand}"
+                            FocusVisualStyle="{x:Null}"
                             Background="Transparent" BorderThickness="0" Padding="0"
                             HorizontalAlignment="Left" Cursor="Hand"
                             ToolTip="AI 难度">
@@ -47,16 +48,18 @@
                     <ComboBox ItemsSource="{Binding BotStyles}"
                               SelectedItem="{Binding BotStyle}"
                               Style="{StaticResource SciFiComboBoxStyle}"
-                              Height="28" FontSize="13" Margin="0,6,0,0"/>
+                              Height="26" MinHeight="26" FontSize="13" Margin="0,4,0,0"/>
                 </StackPanel>
 
                 <!-- Empty label -->
                 <Button Command="{Binding CycleStateCommand}"
+                        FocusVisualStyle="{x:Null}"
+                        HorizontalContentAlignment="Left"
                         Background="Transparent" BorderThickness="0" Cursor="Hand"
                         Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="空位"
                                FontFamily="{DynamicResource FontTitleZh}" FontSize="22"
-                               Foreground="#99A8BDC6" Margin="-68,0,0,0"/>
+                               Foreground="#B0BFD0D8" Margin="24,0,0,0" VerticalAlignment="Center"/>
                 </Button>
             </Grid>
 
@@ -71,6 +74,7 @@
 
                 <!-- Team ribbon click-to-cycle -->
                 <Button Command="{Binding CycleTeamCommand}" Cursor="Hand"
+                        FocusVisualStyle="{x:Null}"
                         Width="34" Height="52" VerticalAlignment="Top" HorizontalAlignment="Center"
                         Margin="0,-8,0,0" Background="Transparent" BorderThickness="0"
                         ToolTip="队伍"
@@ -93,6 +97,7 @@
 
             <!-- Faction Card (click to open SideSelectOverlay) -->
             <Button Grid.Column="2" Command="{Binding OpenSideSelectCommand}" Cursor="Hand"
+                    FocusVisualStyle="{x:Null}"
                     Background="Transparent" BorderThickness="0" Padding="0">
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
@@ -127,6 +132,7 @@
             <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Center"
                         Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}">
                 <Button Command="{Binding CycleSpawnCommand}" Width="38" Height="38" Margin="0,0,0,4"
+                        FocusVisualStyle="{x:Null}"
                         Cursor="Hand" ToolTip="出生点">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
@@ -141,6 +147,7 @@
                 </Button>
 
                 <Button Command="{Binding CycleColorCommand}" Width="38" Height="38"
+                        FocusVisualStyle="{x:Null}"
                         Cursor="Hand" ToolTip="颜色">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
@@ -155,16 +162,18 @@
             </StackPanel>
         </Grid>
 
-        <!-- Avatar Box on left overlapping card -->
+        <!-- Avatar Box on left flush with card border -->
         <Button Command="{Binding CycleStateCommand}" Cursor="Hand"
-                Width="96" Height="96" HorizontalAlignment="Left" VerticalAlignment="Center"
+                FocusVisualStyle="{x:Null}"
+                Width="106" Height="106" HorizontalAlignment="Left" VerticalAlignment="Center"
                 Background="Transparent" BorderThickness="0" Padding="0" Panel.ZIndex="6"
                 ToolTip="席位类型">
             <Button.Template>
                 <ControlTemplate TargetType="Button">
                     <Grid>
+                        <Border Margin="10" Background="#B804101A"/>
                         <Image Source="{Binding AvatarAsset, Converter={StaticResource AssetImg}}"
-                               Stretch="UniformToFill" Margin="11"
+                               Stretch="UniformToFill" Margin="10"
                                Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
                         <Image Source="{Binding Source='User/box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
                     </Grid>

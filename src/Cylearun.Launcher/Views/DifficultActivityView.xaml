@@ -3,13 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
              Width="1920" Height="1080">
-    <Grid ClipToBounds="True">
-        <!-- Atmospheric Alley Silhouette Background -->
-        <controls:ParallaxStage BackLayerPath="DifficultActivity/background.png"
-                                MidLayerPath="DifficultActivity/man.png"
-                                TopLayerPath="Basic/background_top.png"
-                                ParallaxEnabled="{Binding EnableParallax}" />
-
+    <Grid>
         <!-- ==================== HUB: 3 Staggered Raid Nodes (matching preview_2.png) ==================== -->
         <Canvas Width="1920" Height="1080"
                 Visibility="{Binding IsRaidRoomOpen, Converter={StaticResource InvBoolToVis}}">
@@ -110,8 +104,8 @@
         </Canvas>
 
         <!-- ==================== OVERLAY: 突袭房间界面 RAID ROOM ==================== -->
-        <Grid Background="#DC030B14"
-              Visibility="{Binding IsRaidRoomOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsRaidRoomOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#DC030B14" Margin="-1200,-600,-1200,-600"/>
             <Canvas Width="1920" Height="1080">
                 <!-- Header -->
                 <StackPanel Canvas.Left="76" Canvas.Top="34" Orientation="Horizontal">
@@ -121,7 +115,7 @@
                 </StackPanel>
 
                 <!-- Left: 6 Co-op Slots -->
-                <ScrollViewer Canvas.Left="54" Canvas.Top="104" Width="610" Height="910"
+                <ScrollViewer Canvas.Left="54" Canvas.Top="104" Width="636" Height="910"
                               VerticalScrollBarVisibility="Auto">
                     <ItemsControl ItemsSource="{Binding RaidSlots}">
                         <ItemsControl.ItemTemplate>
@@ -236,8 +230,8 @@
             </Canvas>
 
             <!-- Mission Briefing Modal -->
-            <Grid Background="#DD02080E"
-                  Visibility="{Binding IsRaidBriefOpen, Converter={StaticResource BoolToVis}}">
+            <Grid Visibility="{Binding IsRaidBriefOpen, Converter={StaticResource BoolToVis}}">
+                <Rectangle Fill="#DD02080E" Margin="-1200,-600,-1200,-600"/>
                 <Border Width="860" Padding="42" VerticalAlignment="Center" HorizontalAlignment="Center"
                         Background="#EE071A2A" BorderBrush="#CC39BEF1" BorderThickness="2">
                     <StackPanel>

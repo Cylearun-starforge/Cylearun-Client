@@ -71,18 +71,20 @@ public partial class App : Application
         try
         {
             Directory.CreateDirectory(outputDir);
-            var stage = window.DesignStage;
 
-            // Headless measure/arrange at full native 1920x1080 design resolution
-            void RenderShot(string fileName)
+            // Render full RootViewport (Layer 0 full-bleed background + Layer 1 uniform HUD)
+            void RenderShot(string fileName, int width = 1920, int height = 1080)
             {
-                stage.Measure(new Size(1920, 1080));
-                stage.Arrange(new Rect(0, 0, 1920, 1080));
-                stage.UpdateLayout();
+                window.Width = width;
+                window.Height = height;
+                var root = window.RootViewport;
+                root.Measure(new Size(width, height));
+                root.Arrange(new Rect(0, 0, width, height));
+                root.UpdateLayout();
                 Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
 
-                var rtb = new RenderTargetBitmap(1920, 1080, 96, 96, PixelFormats.Pbgra32);
-                rtb.Render(stage);
+                var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                rtb.Render(root);
 
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(rtb));
@@ -104,6 +106,17 @@ public partial class App : Application
             vm.CurrentScreen = AppScreen.Home;
             RenderShot("01_home.png");
 
+            window.HomeViewControl.SetSlideOffsetForVerification(-496);
+            RenderShot("01b_home_marquee_mid.png");
+
+            vm.CurrentNewsIndex = 1;
+            window.HomeViewControl.SetSlideOffsetForVerification(-992);
+            RenderShot("01c_home_marquee_slide2.png");
+
+            vm.CurrentNewsIndex = 0;
+            window.HomeViewControl.SetSlideOffsetForVerification(0);
+            RenderShot("01d_home_ultrawide_21x9.png", 1920, 810);
+
             vm.IsUserProfileOpen = true;
             RenderShot("02_user_profile.png");
 
@@ -114,6 +127,7 @@ public partial class App : Application
             vm.CloseAllOverlays();
             vm.CurrentScreen = AppScreen.Skirmish;
             RenderShot("04_skirmish.png");
+            RenderShot("04b_skirmish_ultrawide_21x9.png", 1920, 810);
 
             vm.EditingSlot = vm.SkirmishSlots[0];
             vm.IsSideSelectOpen = true;
@@ -153,6 +167,7 @@ public partial class App : Application
             vm.CurrentScreen = AppScreen.Home;
             vm.IsSettingsOpen = true;
             RenderShot("15_settings.png");
+            RenderShot("15b_settings_ultrawide_21x9.png", 1920, 810);
 
             vm.CloseAllOverlays();
             vm.CurrentScreen = AppScreen.MultiplayerLobby;

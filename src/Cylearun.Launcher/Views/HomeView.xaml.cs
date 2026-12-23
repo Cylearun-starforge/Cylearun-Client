@@ -76,6 +76,12 @@ public partial class HomeView : UserControl
         MarqueeSlideTransform.BeginAnimation(TranslateTransform.XProperty, anim);
     }
 
+    internal void SetSlideOffsetForVerification(double offsetX)
+    {
+        MarqueeSlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
+        MarqueeSlideTransform.X = offsetX;
+    }
+
     private void OnMarqueeMouseEnter(object sender, MouseEventArgs e) => _isMarqueeHovered = true;
     private void OnMarqueeMouseLeave(object sender, MouseEventArgs e) => _isMarqueeHovered = false;
 

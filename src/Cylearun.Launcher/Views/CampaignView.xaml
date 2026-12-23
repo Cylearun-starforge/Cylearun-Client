@@ -3,13 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
              Width="1920" Height="1080">
-    <Grid ClipToBounds="True">
-        <!-- Parallax Aircraft & Clouds Background -->
-        <controls:ParallaxStage BackLayerPath="Campaign/cloud.png"
-                                MidLayerPath="Campaign/jet.png"
-                                TopLayerPath="Basic/background_top.png"
-                                ParallaxEnabled="{Binding EnableParallax}" />
-
+    <Grid>
         <!-- ==================== SUB-PAGE 1: 战役主大厅 (matching preview_3.png) ==================== -->
         <Canvas Width="1920" Height="1080"
                 Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=Hub}">
@@ -118,8 +112,8 @@
         </Canvas>
 
         <!-- ==================== SUB-PAGE 2: 新战役界面 ==================== -->
-        <Grid Background="#CC040E18"
-              Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=MainStory}">
+        <Grid Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=MainStory}">
+            <Rectangle Fill="#CC040E18" Margin="-1200,-600,-1200,-600"/>
             <Canvas Width="1920" Height="1080">
                 <StackPanel Canvas.Left="240" Canvas.Top="56" Orientation="Horizontal">
                     <TextBlock Text="新战役" FontFamily="{DynamicResource FontTitleZh}" FontSize="40" Foreground="White"/>
@@ -226,8 +220,8 @@
         </Grid>
 
         <!-- ==================== SUB-PAGE 3: 额外战役界面 (4 DLCs) ==================== -->
-        <Grid Background="#D4040E18"
-              Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=Expansion}">
+        <Grid Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=Expansion}">
+            <Rectangle Fill="#D4040E18" Margin="-1200,-600,-1200,-600"/>
             <Canvas Width="1920" Height="1080">
                 <StackPanel Canvas.Left="1352" Canvas.Top="186" Orientation="Horizontal">
                     <TextBlock Text="额外战役" FontFamily="{DynamicResource FontTitleZh}" FontSize="38" Foreground="White"/>
@@ -323,8 +317,8 @@
         </Grid>
 
         <!-- ==================== SUB-PAGE 4: 选关档案库 / 非官方战役 ==================== -->
-        <Grid Background="#DC040E18"
-              Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=Archives}">
+        <Grid Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=Archives}">
+            <Rectangle Fill="#DC040E18" Margin="-1200,-600,-1200,-600"/>
             <Grid Margin="140,86,140,86">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="70"/>
@@ -371,8 +365,8 @@
             </Grid>
         </Grid>
 
-        <Grid Background="#DC040E18"
-              Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=FanMissions}">
+        <Grid Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=FanMissions}">
+            <Rectangle Fill="#DC040E18" Margin="-1200,-600,-1200,-600"/>
             <Grid Margin="140,86,140,86">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="70"/>

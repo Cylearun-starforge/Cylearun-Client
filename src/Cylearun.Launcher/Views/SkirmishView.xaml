@@ -3,16 +3,11 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
              Width="1920" Height="1080">
-    <Grid ClipToBounds="True">
-        <!-- Background -->
-        <controls:ParallaxStage BackLayerPath="Skirmish/background.png"
-                                TopLayerPath="Basic/background_top.png"
-                                ParallaxEnabled="{Binding EnableParallax}" />
-
+    <Grid>
         <!-- Main Skirmish HUD -->
         <Canvas Width="1920" Height="1080">
             <!-- Left Column: Player Slots + Add Slot -->
-            <ScrollViewer Canvas.Left="54" Canvas.Top="48" Width="610" Height="980"
+            <ScrollViewer Canvas.Left="54" Canvas.Top="48" Width="636" Height="980"
                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <ItemsControl ItemsSource="{Binding SkirmishSlots}">
@@ -26,12 +21,14 @@
                     <!-- Add New Empty Slot Button -->
                     <Button Command="{Binding AddSkirmishSlotCommand}"
                             Visibility="{Binding CanAddSkirmishSlot, Converter={StaticResource BoolToVis}}"
-                            Width="96" Height="96" HorizontalAlignment="Left" Margin="0,4,0,20"
+                            FocusVisualStyle="{x:Null}"
+                            Width="106" Height="106" HorizontalAlignment="Left" Margin="12,4,0,20"
                             Cursor="Hand" Background="Transparent" BorderThickness="0"
                             ToolTip="添加新空位 / 电脑对手">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
                                 <Grid>
+                                    <Border Margin="10" Background="#B804101A"/>
                                     <Image Source="{Binding Source='User/box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
                                     <Image Source="{Binding Source='Game/plus.png', Converter={StaticResource AssetImg}}" Width="42" Height="42" Stretch="Uniform"/>
                                 </Grid>
@@ -181,8 +178,8 @@
         </Canvas>
 
         <!-- ==================== OVERLAY 1: #阵营选择 SIDE SELECT (matching preview_5.png) ==================== -->
-        <Grid Background="#E8030A12"
-              Visibility="{Binding IsSideSelectOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsSideSelectOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#E8030A12" Margin="-1200,-600,-1200,-600"/>
             <Canvas Width="1920" Height="1080">
                 <!-- Left Header: 旧世代阵营 Bygone -->
                 <StackPanel Canvas.Left="412" Canvas.Top="72" Orientation="Horizontal">
@@ -358,8 +355,8 @@
         </Grid>
 
         <!-- ==================== OVERLAY 2: #地图选择 MAP SELECT ==================== -->
-        <Grid Background="#EA030A12"
-              Visibility="{Binding IsMapSelectOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsMapSelectOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#EA030A12" Margin="-1200,-600,-1200,-600"/>
             <Grid Margin="110,72,110,72">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="72"/>
@@ -463,8 +460,8 @@
         </Grid>
 
         <!-- ==================== OVERLAY 3: #额外地图框 SATELLITE INTELLIGENCE ==================== -->
-        <Grid Background="#EC030B14"
-              Visibility="{Binding IsSatelliteOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Visibility="{Binding IsSatelliteOpen, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#EC030B14" Margin="-1200,-600,-1200,-600"/>
             <Grid Width="1540" Height="820" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Border Background="#DD051320" BorderBrush="#AA39BEF1" BorderThickness="2"/>
                 <Image Source="{Binding Source='Game/map/preview/map_border.png', Converter={StaticResource AssetImg}}" Stretch="Fill" IsHitTestVisible="False"/>
