@@ -39,11 +39,20 @@ public partial class App
         logo.MouseLeftButtonDown += (_, e) => { e.Handled = true; Open(); };
         var button = new Button
         {
-            Content = "DIAGNOSTICS · F12", Foreground = Brushes.Orange, BorderBrush = Brushes.Orange,
+#if DEVELOPER
+            Content = "MOD 开发者版  ·  F12", HorizontalAlignment = HorizontalAlignment.Center,
+            ToolTip = "打开对局诊断，查看 spawn.ini 预览和按钮命中轮廓",
+#else
+            Content = "DIAGNOSTICS · F12", HorizontalAlignment = HorizontalAlignment.Right,
+#endif
+            Foreground = Brushes.Orange, BorderBrush = Brushes.Orange,
             BorderThickness = new Thickness(1), Background = Brushes.Black, FontSize = 15,
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+            VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(12), Padding = new Thickness(10, 4, 10, 4)
         };
+#if DEVELOPER
+        window.Title = "Cylearun · MOD 开发者版";
+#endif
         button.Click += (_, _) => Open();
         Panel.SetZIndex(button, 1000);
         window.DesignStage.Children.Add(button);

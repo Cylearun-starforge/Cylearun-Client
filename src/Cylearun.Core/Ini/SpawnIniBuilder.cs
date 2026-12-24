@@ -56,17 +56,22 @@ public static class SpawnIniBuilder
         int seed = randomSeed ?? Random.Shared.Next();
         var ini = new IniDocument();
         ini.SetValue("Settings", "Scenario", "spawnmap.ini");
-        ini.SetValue("Settings", "UIGameMode", "标准对决-传统");
-        ini.SetValue("Settings", "UIMapName", map.DisplayName);
-        ini.SetValue("Settings", "GameMode", 1);
+        WriteTraditionalOptions(ini, options, map);
         ini.SetValue("Settings", "PlayerCount", 1);
         ini.SetValue("Settings", "Seed", seed);
+        WriteMatchOptions(ini, options);
+        WritePlayers(ini, active, new Random(seed), null, map.IsLightCone, traditionalSkirmish: true);
+        return ini;
+    }
+
+    private static void WriteTraditionalOptions(IniDocument ini, GameMatchOptions options, GameMapInfo? map)
+    {
+        ini.SetValue("Settings", "UIGameMode", "标准对决-传统");
+        if (map != null) ini.SetValue("Settings", "UIMapName", map.DisplayName);
+        ini.SetValue("Settings", "GameMode", 1);
         ini.SetValue("Settings", "AlliesAllowed", options.AllyInGame, "True", "False");
         // The legacy launcher writes the speed list index. Zero means uncapped.
         ini.SetValue("Settings", "GameSpeed", options.Fps switch { > 60 => 0, 60 => 1, _ => 2 });
-        WriteMatchOptions(ini, options);
-        WritePlayers(ini, active, new Random(seed), null, traditionalSkirmish: true);
-        return ini;
     }
 
     private static void WriteMatchOptions(IniDocument ini, GameMatchOptions options)
@@ -98,18 +103,26 @@ public static class SpawnIniBuilder
 
         var rng = randomSeed.HasValue ? new Random(randomSeed.Value) : new Random();
         var ini = new IniDocument();
+        bool lightCone = map?.IsLightCone == true;
 
         // [Settings] global match options
         ini.SetValue("Settings", "Scenario", scenarioFileName);
-        ini.SetValue("Settings", "GameSpeed", options.ToYrGameSpeed());
+        if (networkSession != null && options.GameMode is GameMatchOptions.TraditionalMode or "标准对战(传统)" or "标准对决-传统")
+            WriteTraditionalOptions(ini, options, map);
+        else if (networkSession != null && lightCone)
+            throw new InvalidOperationException("光锥开发版联机仅支持标准对战[传统]，请更换房间。");
+        else
+        {
+            ini.SetValue("Settings", "GameSpeed", options.ToYrGameSpeed());
+            ini.SetValue("Settings", "GameMode", options.GameMode);
+        }
         ini.SetValue("Settings", "Firestorm", false);
         ini.SetValue("Settings", "CustomLoadScreen", string.Empty);
         ini.SetValue("Settings", "IsSinglePlayer", networkSession == null && isSinglePlayer);
-        ini.SetValue("Settings", "SidebarHack", true, "True", "False");
+        if (!lightCone) ini.SetValue("Settings", "SidebarHack", true, "True", "False");
         WriteMatchOptions(ini, options);
         ini.SetValue("Settings", "MultiEngineer", options.MultiEngineer, "True", "False");
         ini.SetValue("Settings", "FogOfWar", options.WarFog, "True", "False");
-        ini.SetValue("Settings", "GameMode", options.GameMode);
 
         // Cylearun extended flags (harmlessly ignored by vanilla spawner if unsupported)
         ini.SetValue("Settings", "FreeRadar", options.FreeRadar, "True", "False");
@@ -128,16 +141,16 @@ public static class SpawnIniBuilder
             rng = new Random(resolvedSeed);
             ini.SetValue("Settings", "Seed", resolvedSeed);
         }
-        WritePlayers(ini, activeSlots, rng, networkSession, traditionalSkirmish: false);
+        WritePlayers(ini, activeSlots, rng, networkSession, lightCone, traditionalSkirmish: false);
         return ini;
     }
 
     private static void WritePlayers(
         IniDocument ini, List<PlayerSlot> activeSlots, Random rng,
-        NetworkMatchSessionConfig? networkSession, bool traditionalSkirmish)
+        NetworkMatchSessionConfig? networkSession, bool lightCone, bool traditionalSkirmish)
     {
         ini.SetValue("Settings", "AIPlayers", activeSlots.Count(s => s.State == SlotState.Bot));
-        var playableFactions = FactionCatalog.AllPlayable;
+        var playableFactions = lightCone ? FactionCatalog.BygoneFactions : FactionCatalog.AllPlayable;
         var usedColors = activeSlots.Select(s => s.ColorIndex).ToHashSet();
         var teamMembers = new Dictionary<PlayerTeam, List<int>>
         {
@@ -180,6 +193,13 @@ public static class SpawnIniBuilder
             int resolvedSide = faction.SideIndex < 0
                 ? playableFactions[rng.Next(playableFactions.Count)].SideIndex
                 : faction.SideIndex;
+            // LC's [Countries] starts with Americans at zero. CY starts at one.
+            if (lightCone)
+            {
+                resolvedSide = isObserver ? 0 : resolvedSide - 1;
+                if (resolvedSide < 0 || resolvedSide >= playableFactions.Count)
+                    throw new InvalidOperationException("光锥开发版不支持所选阵营，请确认各方游戏版本并重新选择阵营。");
+            }
 
             int resolvedColor = slot.ColorIndex;
             if (resolvedColor < 0 || resolvedColor >= YrColorPalette.Colors.Count ||
@@ -197,6 +217,10 @@ public static class SpawnIniBuilder
         if (networkSession != null)
             resolved = resolved.OrderBy(x => x.Slot.State == SlotState.Human ? x.Color : int.MaxValue).ToList();
 
+        // The IRC nickname limit is one character longer than ClientDefinitions.ini.
+        // Allocate engine aliases in shared house order, never in local/remote order.
+        var reservedNames = humans.Select(h => h.DisplayName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int nextAlias = 1;
         int skirmishHumanIndex = 0;
         for (int playerIndex = 0; playerIndex < resolved.Count; playerIndex++)
         {
@@ -221,7 +245,15 @@ public static class SpawnIniBuilder
             {
                 int humanIndex = networkSession == null ? skirmishHumanIndex++ : humans.IndexOf(slot);
                 string section = humanIndex == 0 ? "Settings" : $"Other{humanIndex}";
-                ini.SetValue(section, "Name", slot.DisplayName);
+                // The bundled spawner drops a non-ASCII local name, leaving zero players
+                // when the scenario loads. Preserve the profile and localized map titles.
+                string name = slot.DisplayName;
+                if (traditionalSkirmish && name.Any(c => c > 127)) name = "Commander";
+                if (networkSession != null && (name.Length > 14 || name.Any(c => c > 127)))
+                {
+                    do { name = $"LCPlayer{nextAlias++}"; } while (!reservedNames.Add(name));
+                }
+                ini.SetValue(section, "Name", name);
                 ini.SetValue(section, "Side", resolvedSide);
                 ini.SetValue(section, "Color", resolvedColor);
                 if (traditionalSkirmish || isObserver || networkSession != null)

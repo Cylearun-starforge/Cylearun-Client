@@ -16,31 +16,63 @@ public sealed partial class MainViewModel
         new(30, "正常 (30 FPS)"), new(60, "快速 (60 FPS)"), new(120, "不限速")
     };
 
-    private LaunchResult PrepareSkirmish(bool preview)
+    private string? SkirmishCapacityWarning(GameMapInfo map, bool choosingMap = false)
     {
-        if (!preview && (_previewMapsOnly || SelectedMap == null))
-            throw new InvalidOperationException("未找到可用的遭遇战地图，请检查《虚幻》整合包。");
-
-        var ini = SpawnIniBuilder.BuildSkirmishIni(SkirmishSlots.Select(s => s.Model).ToList(),
-            MatchOptions, SelectedMap, randomSeed: preview ? 42 : null);
-        return _launcherService.LaunchSkirmish(ini, Settings, SelectedMap?.FilePath, dryRunOnly: preview);
+        int players = SkirmishSlots.Count(s => s.IsOccupied);
+        if (players <= map.MaxPlayers) return null;
+        string action = choosingMap ? "返回房间移除" : "移除";
+        return $"「{map.DisplayName}」最多支持 {map.MaxPlayers} 人，当前有 {players} 人。" +
+            $"请{action} {players - map.MaxPlayers} 名电脑，或选择更大的地图。";
     }
 
-    private async Task PlaySkirmishAsync()
+    private LaunchResult PrepareSkirmish(bool preview, bool raid = false)
     {
-        if (_skirmishRunning) return;
+        using var mission = raid ? RaidMapFile.OpenForLaunch(AllMaps, ActiveRaid) : null;
+        var map = raid ? mission!.Map : SelectedMap;
+        var slots = raid ? RaidSlots : SkirmishSlots;
+        if (!preview && (_previewMapsOnly || map == null))
+            throw new InvalidOperationException("未找到可用的遭遇战地图，请检查《虚幻》整合包。");
+        if (!raid && map != null && SkirmishCapacityWarning(map) is { } warning)
+            throw new InvalidOperationException(warning);
+
+        var ini = SpawnIniBuilder.BuildSkirmishIni(slots.Select(s => s.Model).ToList(),
+            MatchOptions, map, randomSeed: preview ? 42 : null);
+        return _launcherService.LaunchSkirmish(ini, Settings, map, dryRunOnly: preview);
+    }
+
+    private Task PlaySkirmishAsync(bool raid = false)
+    {
+        if (_skirmishRunning || !CanPlayCurrentVersion()) return Task.CompletedTask;
+        return PlayMatchAsync(() => PrepareSkirmish(preview: false, raid),
+            (raid ? RaidMap : SelectedMap)?.DisplayName ?? "", raid ? "突袭演练" : "标准对决-传统",
+            LocalFaction(raid ? RaidSlots : SkirmishSlots), raid: raid);
+    }
+
+    private async Task PlayMatchAsync(Func<LaunchResult> launchMatch, string mapName, string mode,
+        string faction, bool raid = false, bool network = false, IDisposable? bridge = null)
+    {
+        void ReportFailure(string message)
+        {
+            StatusMessage = message;
+            if (network) LobbyError = message;
+        }
+
         _skirmishRunning = true;
         var window = Application.Current.MainWindow;
         try
         {
             var started = DateTimeOffset.Now;
-            var launch = PrepareSkirmish(preview: false);
+            LocalSupport?.Record(SupportEvent.GameLaunchRequested);
+            var launch = launchMatch();
             if (!launch.Launched || launch.Completion == null)
             {
-                StatusMessage = "游戏未能启动，请检查《虚幻》整合包。";
+                LocalSupport?.Record(SupportEvent.GameLaunchFailed);
+                ReportFailure("游戏未能启动，请检查《虚幻》整合包。");
                 return;
             }
-            if (Settings.CloseAfterLaunch)
+            LocalSupport?.Record(SupportEvent.GameStarted);
+            // The in-process V3 bridge must survive until the game exits.
+            if (!network && Settings.CloseAfterLaunch)
             {
                 Application.Current.Shutdown();
                 return;
@@ -48,46 +80,57 @@ public sealed partial class MainViewModel
 
             window.Hide();
             var outcome = await launch.Completion;
-            if (outcome != SkirmishOutcome.Exited)
+            LocalSupport?.RecordOutcome(outcome);
+            if (outcome == SkirmishOutcome.CrashedDuringShutdown)
             {
-                StatusMessage = outcome switch
-                {
-                    SkirmishOutcome.CrashedDuringShutdown => "对局结束后，游戏在退出时发生异常。本局未计入作战记录。",
-                    SkirmishOutcome.Crashed => "游戏异常退出。已保留本局设置，可以重新开始。",
-                    _ => "游戏已退出，未能确认本局结果。"
-                };
+                StatusMessage = "对局已结束。游戏在退出时发生异常，本局未计入作战记录。";
                 return;
             }
-            StatusMessage = "已返回遭遇战，可以再次开始。";
+            if (outcome != SkirmishOutcome.Exited)
+            {
+                ReportFailure(outcome switch
+                {
+                    SkirmishOutcome.Crashed => "游戏异常退出。已保留本局设置，可以重新开始。",
+                    _ => "游戏已退出，未能确认本局结果。"
+                });
+                return;
+            }
+            StatusMessage = network ? "联机对局已结束。" :
+                raid ? "已返回突袭演练房间。" : "已返回遭遇战，可以再次开始。";
             try
             {
                 _history.Add(new MatchRecordEntry
                 {
-                    MapName = SelectedMap!.DisplayName, Mode = "标准对决-传统",
-                    FactionName = LocalFaction(SkirmishSlots), Result = "已退出",
+                    MapName = mapName, Mode = mode,
+                    FactionName = faction, Result = "已退出",
                     TimestampIso = started.ToString("O")
                 });
                 RefreshRecords();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                StatusMessage = "已返回遭遇战，作战记录保存失败。";
+                LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
+                StatusMessage = "已返回房间，作战记录保存失败。";
             }
         }
         catch (InvalidOperationException ex)
         {
-            StatusMessage = ex.Message;
+            LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
+            ReportFailure(ex.Message);
         }
-        catch (FileNotFoundException)
+        catch (FileNotFoundException ex)
         {
-            StatusMessage = "游戏文件或所选地图缺失，请检查《虚幻》整合包。";
+            LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
+            ReportFailure("游戏文件或所选地图缺失，请检查《虚幻》整合包。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException)
         {
-            StatusMessage = "启动失败，请检查游戏文件是否完整、可写且未被占用。";
+            LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
+            ReportFailure("启动失败，请检查游戏文件是否完整、可写且未被占用。");
         }
         finally
         {
+            bridge?.Dispose();
             _skirmishRunning = false;
             if (!window.IsVisible && !window.Dispatcher.HasShutdownStarted)
             {

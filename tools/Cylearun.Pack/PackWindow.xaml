@@ -1,0 +1,363 @@
+<Window x:Class="Cylearun.Pack.PackWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cylearun 资源打包工具" Width="968" Height="670" MinWidth="800" MinHeight="540"
+        WindowStyle="None" WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
+        Background="#EFF3F6" Foreground="#182D40" FontFamily="Microsoft YaHei UI, Microsoft YaHei, Segoe UI"
+        FontSize="14" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
+        AllowDrop="True" PreviewDragOver="DragFiles" PreviewDrop="DropFiles" Closing="CheckClosing"
+        PreviewKeyDown="ViewerKeyDown">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="78" ResizeBorderThickness="5" GlassFrameThickness="0"
+                      CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <SolidColorBrush x:Key="Muted" Color="#52697D"/>
+        <SolidColorBrush x:Key="Accent" Color="#006B66"/>
+        <SolidColorBrush x:Key="Line" Color="#D8E2E9"/>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#A6C9C7"/>
+            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="15,8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border Background="{TemplateBinding Background}" BorderThickness="1" CornerRadius="6"
+                                    BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                            </Border>
+                            <Border Name="Hover" CornerRadius="6"/>
+                            <Border Name="Focus" CornerRadius="7" Margin="-2"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Hover" Property="Background" Value="#180BB5AB"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Hover" Property="Background" Value="#26002936"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Focus" Property="BorderBrush" Value="#C27516"/>
+                                <Setter TargetName="Focus" Property="BorderThickness" Value="2"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.58"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="PasswordBox">
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="FontSize" Value="17"/>
+            <Setter Property="BorderBrush" Value="#BFCFDA"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="PasswordBox">
+                        <Border Background="White" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                CornerRadius="5">
+                            <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Pane" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="22,18"/>
+        </Style>
+        <Style x:Key="Step" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="Label">
+            <Setter Property="Padding" Value="0,0,0,6"/>
+            <Setter Property="Foreground" Value="#30475D"/>
+        </Style>
+        <Style x:Key="ResourceList" TargetType="ListBox">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <DockPanel Margin="4,7">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Size}" FontFamily="Segoe UI" Width="82"
+                                       TextAlignment="Right" Foreground="{StaticResource Muted}"/>
+                            <Path Stroke="#568B94" StrokeThickness="1.3" VerticalAlignment="Center"
+                                  Data="M1,0 H9 L13,4 V16 H1 Z M9,0 V4 H13 M4,8 H10 M4,11 H9"/>
+                            <TextBlock Margin="10,0,4,0" Text="{Binding RelativePath}" ToolTip="{Binding RelativePath}"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="84"/>
+            <RowDefinition/>
+            <RowDefinition Height="64"/>
+        </Grid.RowDefinitions>
+
+        <Border Padding="26,0" Background="#122B3F">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="退出" Click="Exit" VerticalAlignment="Center"
+                        WindowChrome.IsHitTestVisibleInChrome="True" Background="#223D52" Foreground="#F2FAFF"
+                        BorderBrush="#536D7E" Padding="18,6" TabIndex="20" AutomationProperties.AutomationId="Exit"/>
+                <Button x:Name="ViewPack" DockPanel.Dock="Right" Content="查看资源包" Click="SwitchMode"
+                        AutomationProperties.AutomationId="ViewPack" IsEnabled="{Binding ElementName=Workspace, Path=IsEnabled}"
+                        VerticalAlignment="Center" Margin="0,0,12,0" Padding="18,6" TabIndex="19"
+                        WindowChrome.IsHitTestVisibleInChrome="True" Background="#164E52" Foreground="#C3FAEF" BorderBrush="#539F99"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                    <Path Fill="#73DACD" Data="M1,7 H15 V17 H1 Z M3,7 V5 A5,5 0 0 1 13,5 V7 H11 V5 A3,3 0 0 0 5,5 V7 Z M7,10 V14 H9 V10 Z"/>
+                    <TextBlock Foreground="#C4DCE7" FontSize="13" Margin="9,0,0,0" Text="本地处理"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Canvas Width="45" Height="46">
+                        <Path Fill="#14A99C" Data="M1,31 L22,20 43,31 22,43 Z"/>
+                        <Path Fill="#4CD4C0" Stroke="#122B3F" StrokeThickness="2" Data="M0,22 L22,10 44,22 22,35 Z"/>
+                        <Path Fill="#A7F4DD" Stroke="#122B3F" StrokeThickness="2" Data="M0,13 L22,1 44,13 22,26 Z"/>
+                        <Path Stroke="#158C83" StrokeThickness="2" Data="M15,13 L20,16 29,11"/>
+                    </Canvas>
+                    <StackPanel Margin="14,0,0,0">
+                        <TextBlock Foreground="#89DECF" FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="12" Text="CYLEARUN   /   MOD"/>
+                        <TextBlock x:Name="Heading" Foreground="White" FontWeight="Bold" FontSize="23" Text="资源打包工具"/>
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Grid x:Name="Workspace" Grid.Row="1" Margin="24,20,24,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.55*"/>
+                <ColumnDefinition Width="18"/>
+                <ColumnDefinition Width="*" MinWidth="326"/>
+            </Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Pane}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="32"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Style="{StaticResource Step}"><Run Foreground="{StaticResource Accent}">01</Run>  资源清单</TextBlock>
+                    <Button x:Name="Rescan" Padding="8,4" HorizontalAlignment="Right" Visibility="Collapsed" TabIndex="2"
+                            FontSize="13" BorderBrush="Transparent" Content="重新扫描" Click="RefreshSource"/>
+                    <Border Grid.Row="1" Margin="0,14,0,18" Padding="14,14" Background="#EBF8F5"
+                            BorderBrush="#ACDCD2" BorderThickness="1" CornerRadius="8">
+                        <DockPanel>
+                            <Button x:Name="ChooseSource" DockPanel.Dock="Right" TabIndex="1" VerticalAlignment="Center"
+                                    Content="选择文件夹" Click="SelectSource" AutomationProperties.AutomationId="ChooseAssets"/>
+                            <Path Stroke="{StaticResource Accent}" StrokeThickness="1.8" VerticalAlignment="Center"
+                                  StrokeLineJoin="Round" Data="M1,20 V2 H10 L13,5 H25 V9 M1,20 L5,9 H29 L25,20 Z"/>
+                            <StackPanel VerticalAlignment="Center" Margin="12,0,10,0">
+                                <TextBlock x:Name="SourceTitle" TextTrimming="CharacterEllipsis" Text="拖入 Assets 文件夹" Foreground="#005F5A" FontSize="15" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="SourcePath" Text="请选择资源根目录" TextTrimming="CharacterEllipsis"
+                                           Margin="0,4,0,0" FontSize="12" Foreground="#3D6D70"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="6,0,8,8">
+                        <DockPanel TextBlock.Foreground="{StaticResource Muted}" TextBlock.FontSize="13">
+                            <TextBlock DockPanel.Dock="Right" Text="大小"/>
+                            <TextBlock Text="包内相对路径"/>
+                        </DockPanel>
+                    </Border>
+                    <ListBox x:Name="Files" Grid.Row="3" AutomationProperties.Name="包内文件" TabIndex="3"
+                             Style="{StaticResource ResourceList}"/>
+                    <StackPanel x:Name="Empty" Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
+                        <Canvas Width="100" Height="73" HorizontalAlignment="Center">
+                            <Ellipse Fill="#EBF5F6" Width="98" Height="59" Canvas.Top="6"/>
+                            <Path Fill="#D1E3E9" Stroke="#7397AD" StrokeThickness="1.6" StrokeLineJoin="Round"
+                                  Data="M18,26 V16 H42 L48,22 H79 V58 H18 Z"/>
+                            <Path Fill="White" Stroke="#7397AD" StrokeThickness="1.6" StrokeLineJoin="Round"
+                                  Data="M34,39 L39,4 72,9 67,44 Z"/>
+                            <Path Fill="#7EC7BA" Data="M41,30 L51,17 57,26 62,23 66,33 Z"/>
+                            <Ellipse Fill="#E6AA4E" Canvas.Left="59" Canvas.Top="13" Width="6" Height="6"/>
+                            <Path Fill="#D4F0E9" Stroke="#438C89" StrokeThickness="1.7" StrokeLineJoin="Round"
+                                  Data="M18,58 L26,30 H87 L79,58 Z"/>
+                            <Path Stroke="#438C89" StrokeThickness="2" Data="M44,40 H61"/>
+                        </Canvas>
+                        <TextBlock Foreground="#334D5F" FontSize="15" FontWeight="SemiBold" TextAlignment="Center" Text="等待导入素材"/>
+                        <TextBlock Foreground="{StaticResource Muted}" Margin="0,5,0,0" FontSize="13" Text="支持图片、字体、地图和音频"/>
+                    </StackPanel>
+                    <StackPanel Grid.Row="4">
+                        <DockPanel Margin="0,10,0,8">
+                            <TextBlock x:Name="Total" DockPanel.Dock="Right" Foreground="{StaticResource Muted}" Text="0 B / 64 MiB"/>
+                            <TextBlock x:Name="Count" FontWeight="SemiBold" Text="0 个文件"/>
+                        </DockPanel>
+                        <ProgressBar x:Name="Capacity" Maximum="67108864" Value="0" Height="5" Background="#E1E9EF"
+                                     BorderThickness="0" Foreground="#0B8F84" AutomationProperties.Name="资源容量使用情况"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource Pane}">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Height="32">
+                        <TextBlock Style="{StaticResource Step}"><Run Foreground="{StaticResource Accent}">02</Run>  打包设置</TextBlock>
+                    </Grid>
+                    <Button DockPanel.Dock="Bottom" x:Name="CreateButton" Height="46" IsEnabled="False" TabIndex="7"
+                            Background="{StaticResource Accent}" BorderBrush="{StaticResource Accent}" Foreground="White"
+                            FontSize="16" Click="CreatePack" AutomationProperties.Name="创建并验证资源包">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Stroke="White" StrokeThickness="1.6" StrokeLineJoin="Round" VerticalAlignment="Center"
+                                  Data="M1,5 L10,0 19,5 V15 L10,20 1,15 Z M1,5 L10,10 19,5 M10,10 V20"/>
+                            <TextBlock Text="创建并验证资源包" Margin="12,0,0,0"/>
+                        </StackPanel>
+                    </Button>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Margin="0,14,0,10" Focusable="False">
+                        <StackPanel>
+                            <Label Target="{Binding ElementName=SaveAs}" Content="保存位置"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" x:Name="SaveAs" TabIndex="4" Click="SelectOutput" Content="另存为"
+                                        IsEnabled="False" Padding="13,7" AutomationProperties.Name="选择保存位置"/>
+                                <Border BorderBrush="#BFCFDA" BorderThickness="1" CornerRadius="5" Margin="0,0,8,0" Padding="10,0">
+                                    <TextBlock x:Name="OutputPath" Text="选择 .cypak 文件名" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
+                                </Border>
+                            </DockPanel>
+                            <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,7,0,0" Text="保存在 Assets 外，不覆盖已有文件。"/>
+                            <Label Target="{Binding ElementName=Phrase}" Margin="0,13,0,0" Content="打包口令"/>
+                            <PasswordBox PasswordChanged="EditPhrase" IsEnabled="{Binding ElementName=CreateButton, Path=IsEnabled}"
+                                         x:Name="Phrase" TabIndex="5" AutomationProperties.Name="打包口令"/>
+                            <Label Target="{Binding ElementName=Repeat}" Margin="0,10,0,0" Content="再次输入口令"/>
+                            <PasswordBox PasswordChanged="EditPhrase" IsEnabled="{Binding ElementName=CreateButton, Path=IsEnabled}"
+                                         x:Name="Repeat" TabIndex="6" AutomationProperties.Name="再次输入口令"/>
+                            <Border Background="#F2F6F9" CornerRadius="6" Margin="0,12,0,0" Padding="12,8">
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" LineHeight="21"
+                                           Text="工具不会保存口令。请单独保管口令，供打开资源包时使用。"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+        <DockPanel x:Name="PackingStatus" Grid.Row="2" Margin="27,4">
+            <Button x:Name="ShowFolder" Content="打开输出文件夹" Click="OpenOutput" TabIndex="8" DockPanel.Dock="Right"
+                    Visibility="Collapsed" VerticalAlignment="Center"/>
+            <ProgressBar x:Name="Busy" Width="120" Height="6" IsIndeterminate="True" DockPanel.Dock="Right"
+                         Visibility="Collapsed" VerticalAlignment="Center" AutomationProperties.Name="处理中"/>
+            <Ellipse x:Name="StatusLight" Fill="#5F839C" Width="8" Height="8" Margin="0,0,11,0"/>
+            <TextBlock x:Name="Status" Text="请先选择或拖入一个 Assets 文件夹。" AutomationProperties.LiveSetting="Polite"
+                       VerticalAlignment="Center" Foreground="#344F65" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                       MaxHeight="45" LineHeight="21" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </DockPanel>
+        <Grid x:Name="Viewer" Grid.Row="1" Grid.RowSpan="2" Margin="24,20,24,0" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.12*"/>
+                <ColumnDefinition Width="18"/>
+                <ColumnDefinition/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition/>
+                <RowDefinition Height="64"/>
+            </Grid.RowDefinitions>
+            <Border Grid.ColumnSpan="3" Style="{StaticResource Pane}" Margin="0,0,0,16">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding ElementName=NoEntries, Path=Visibility}">
+                        <Label Target="{Binding ElementName=OpenPhrase}" VerticalAlignment="Center" Content="口令" Padding="18,0,10,0"/>
+                        <PasswordBox x:Name="OpenPhrase" Width="158" TabIndex="2"
+                                     AutomationProperties.Name="资源包口令" IsEnabled="{Binding ElementName=Unlock, Path=IsEnabled}"/>
+                        <Button x:Name="Unlock" Content="打开" IsDefault="True" IsEnabled="False" Click="OpenPack"
+                                TabIndex="3" Padding="22,8" Margin="12,0,0,0"
+                                Background="{StaticResource Accent}" BorderBrush="{StaticResource Accent}" Foreground="White"/>
+                    </StackPanel>
+                    <TextBlock x:Name="PackSize" DockPanel.Dock="Right" VerticalAlignment="Center" FontWeight="SemiBold"
+                               Foreground="{StaticResource Accent}"/>
+                    <Button Content="选择资源包" TabIndex="1" Click="ChoosePack" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="PackName" Margin="14,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Text="或拖入本机的 .cypak 文件" Foreground="{StaticResource Muted}"/>
+                </DockPanel>
+            </Border>
+            <Border Grid.Row="1" Style="{StaticResource Pane}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+                        <TextBlock x:Name="EntryTotal" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                        <TextBlock x:Name="EntryCount" Style="{StaticResource Step}" Text="包内清单"/>
+                    </DockPanel>
+                    <DockPanel x:Name="EntrySearchBar" DockPanel.Dock="Top" Margin="0,0,0,12" Visibility="Collapsed">
+                        <Button x:Name="ClearSearch" DockPanel.Dock="Right" TabIndex="5" Content="清空"
+                                Padding="11,5" Margin="8,0,0,0" Click="ResetEntrySearch" IsEnabled="False"
+                                AutomationProperties.Name="清空搜索" ToolTip="清空搜索（Esc）"/>
+                        <Grid>
+                            <TextBox x:Name="EntrySearch" TabIndex="4" Height="34" Padding="8,0"
+                                     BorderBrush="#BFCFDA" VerticalContentAlignment="Center" MaxLength="256"
+                                     TextChanged="FilterEntries" AutomationProperties.Name="搜索文件名或路径"/>
+                            <TextBlock Text="搜索文件名或路径  Ctrl+F" FontSize="13" Margin="10,0,0,0"
+                                       Foreground="{StaticResource Muted}" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ElementName=EntrySearch, Path=Text}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </DockPanel>
+                    <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="6,0,8,8">
+                        <DockPanel TextBlock.Foreground="{StaticResource Muted}" TextBlock.FontSize="13">
+                            <TextBlock DockPanel.Dock="Right" Text="大小"/>
+                            <TextBlock Text="包内相对路径"/>
+                        </DockPanel>
+                    </Border>
+                    <Grid>
+                        <ListBox x:Name="Entries" AutomationProperties.Name="包内清单" TabIndex="6" SelectionChanged="PreviewEntry"
+                                 Style="{StaticResource ResourceList}"/>
+                        <TextBlock x:Name="NoMatch" Visibility="Collapsed" IsHitTestVisible="False" Foreground="{StaticResource Muted}"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center" Text="没有匹配的文件，试试文件夹名或扩展名。"/>
+                        <TextBlock x:Name="NoEntries" Text="打开资源包后，这里会列出所有文件。" Foreground="{StaticResource Muted}"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource Pane}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+                        <TextBlock x:Name="Dimensions" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                        <TextBlock Style="{StaticResource Step}" Text="图片预览"/>
+                    </DockPanel>
+                    <TextBlock x:Name="PictureName" DockPanel.Dock="Bottom" Margin="0,12,0,0" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{StaticResource Muted}"/>
+                    <Border Background="#EFF5F6" CornerRadius="8" Padding="10">
+                        <Grid>
+                            <Image x:Name="Picture" Stretch="Uniform" StretchDirection="DownOnly"
+                                   AutomationProperties.Name="{Binding ElementName=PictureName, Path=Text}"/>
+                            <TextBlock x:Name="PreviewHint" TextAlignment="Center" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" LineHeight="23" Foreground="{StaticResource Muted}"/>
+                        </Grid>
+                    </Border>
+                </DockPanel>
+            </Border>
+            <TextBlock x:Name="ViewStatus" Grid.Row="2" Grid.ColumnSpan="3" VerticalAlignment="Center" Margin="3,0"
+                       AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+        </Grid>
+    </Grid>
+</Window>

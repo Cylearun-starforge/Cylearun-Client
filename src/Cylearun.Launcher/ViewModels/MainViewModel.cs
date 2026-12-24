@@ -41,17 +41,6 @@ public sealed class NewsSlideItem : ObservableObject
     public string Body { get; init; } = string.Empty;
 }
 
-public sealed class CollectionItemViewModel
-{
-    public string Category { get; init; } = string.Empty;
-    public string TabGroup { get; init; } = string.Empty;
-    public string Title { get; init; } = string.Empty;
-    public string Description { get; init; } = string.Empty;
-    public int Points { get; init; }
-    public bool Unlocked { get; init; }
-    public string IconAsset { get; init; } = "User/level.png";
-}
-
 public sealed class WatchlistItem
 {
     public string Name { get; init; } = string.Empty;
@@ -62,7 +51,7 @@ public sealed class WatchlistItem
 [System.Reflection.Obfuscation(Exclude = true, ApplyToMembers = true)]
 public sealed partial class MainViewModel : ObservableObject
 {
-    private readonly SettingsService _settingsService = new();
+    private readonly SettingsService _settingsService;
     private readonly MapCatalogService _mapService = new();
     private readonly SaveGameService _saveService = new();
     private readonly YrGameLauncherService _launcherService = new();
@@ -89,10 +78,29 @@ public sealed partial class MainViewModel : ObservableObject
 
     // Global Overlays
     private bool _isUserProfileOpen;
-    public bool IsUserProfileOpen { get => _isUserProfileOpen; set => SetProperty(ref _isUserProfileOpen, value); }
+    public bool IsUserProfileOpen
+    {
+        get => _isUserProfileOpen;
+        set
+        {
+            if (SetProperty(ref _isUserProfileOpen, value) && value)
+                Profile = new LocalProfile(MatchRecords);
+        }
+    }
 
     private bool _isCollectionOpen;
-    public bool IsCollectionOpen { get => _isCollectionOpen; set => SetProperty(ref _isCollectionOpen, value); }
+    public bool IsCollectionOpen
+    {
+        get => _isCollectionOpen;
+        set
+        {
+            if (SetProperty(ref _isCollectionOpen, value) && value)
+            {
+                Profile = new LocalProfile(MatchRecords);
+                ApplyCollectionFilter();
+            }
+        }
+    }
 
     private bool _isSettingsOpen;
     public bool IsSettingsOpen
@@ -235,22 +243,6 @@ public sealed partial class MainViewModel : ObservableObject
     }
     public NewsSlideItem? CurrentNewsSlide => NewsSlides.Count > 0 ? NewsSlides[_currentNewsIndex] : null;
 
-    // Collection Overlay
-    public ObservableCollection<CollectionItemViewModel> AllCollectionItems { get; } = new();
-    public ObservableCollection<CollectionItemViewModel> FilteredCollectionItems { get; } = new();
-    private string _collectionTab = "成就";
-    public string CollectionTab
-    {
-        get => _collectionTab;
-        set { if (SetProperty(ref _collectionTab, value)) ApplyCollectionFilter(); }
-    }
-    private bool _hideLockedCollection;
-    public bool HideLockedCollection
-    {
-        get => _hideLockedCollection;
-        set { if (SetProperty(ref _hideLockedCollection, value)) ApplyCollectionFilter(); }
-    }
-
     // Skirmish State
     public ObservableCollection<PlayerSlotViewModel> SkirmishSlots { get; } = new();
     public ObservableCollection<GameMapInfo> AllMaps { get; } = new();
@@ -266,6 +258,20 @@ public sealed partial class MainViewModel : ObservableObject
             if (SetProperty(ref _selectedMap, value))
             {
                 int maxSpawns = value?.MaxPlayers ?? 8;
+                if (!IsInMultiplayerRoom)
+                {
+                    // An empty row can be turned into a computer, even when the add button is hidden.
+                    for (int i = SkirmishSlots.Count - 1; i >= 0 && SkirmishSlots.Count > maxSpawns; i--)
+                        if (SkirmishSlots[i].IsEmpty) SkirmishSlots.RemoveAt(i);
+                    if (CurrentScreen == AppScreen.Skirmish && value != null && SkirmishCapacityWarning(value) is { } warning)
+                        StatusMessage = warning;
+                }
+                else
+                {
+                    foreach (var s in RoomSlots) s.MaxSpawnLocations = maxSpawns;
+                    OnPropertyChanged(nameof(RoomCapacity));
+                    OnPropertyChanged(nameof(CanAddRoomAi));
+                }
                 foreach (var s in SkirmishSlots) s.MaxSpawnLocations = maxSpawns;
                 BroadcastOptions(mapChanged: true);
                 OnPropertyChanged(nameof(CanAddSkirmishSlot));
@@ -292,13 +298,24 @@ public sealed partial class MainViewModel : ObservableObject
     public int OptUnitCount { get => MatchOptions.UnitCount; set { MatchOptions.UnitCount = value; OnPropertyChanged(); } }
     public int OptFps { get => MatchOptions.Fps; set { MatchOptions.Fps = value; OnPropertyChanged(); } }
     public string OptBattleTime { get => MatchOptions.BattleTime; set { MatchOptions.BattleTime = value; OnPropertyChanged(); } }
-    public string OptGameMode { get => MatchOptions.GameMode; set { MatchOptions.GameMode = value; OnPropertyChanged(); BroadcastOptions(); } }
+    public string OptGameMode
+    {
+        get => MatchOptions.GameMode;
+        set
+        {
+            if (IsLightCone && value != GameMatchOptions.TraditionalMode) return;
+            MatchOptions.GameMode = value;
+            OnPropertyChanged();
+            BroadcastOptions();
+        }
+    }
 
     public IReadOnlyList<int> CreditOptions => GameMatchOptions.CreditCandidates;
     public IReadOnlyList<int> UnitOptions => GameMatchOptions.UnitCountCandidates;
     public IReadOnlyList<ChoiceOption<int>> FpsOptions => GameMatchOptions.FpsCandidates;
     public IReadOnlyList<ChoiceOption<string>> BattleTimeOptions => GameMatchOptions.BattleTimeCandidates;
-    public IReadOnlyList<string> GameModeOptions => GameMatchOptions.GameModeCandidates;
+    private static readonly string[] LightConeModes = { GameMatchOptions.TraditionalMode };
+    public IReadOnlyList<string> GameModeOptions => IsLightCone ? LightConeModes : GameMatchOptions.GameModeCandidates;
 
     // Skirmish Overlays
     private bool _isSideSelectOpen;
@@ -311,22 +328,33 @@ public sealed partial class MainViewModel : ObservableObject
         set
         {
             if (SetProperty(ref _editingSlot, value))
+            {
                 OnPropertyChanged(nameof(IsEditingBot));
+                CommandManager.InvalidateRequerySuggested();
+            }
         }
     }
     public bool IsEditingBot => EditingSlot?.IsBot == true;
 
-    public IReadOnlyList<FactionDefinition> BygoneFactions => FactionCatalog.BygoneFactions;
-    public IReadOnlyList<FactionDefinition> FutureFactions => FactionCatalog.FutureFactions;
+    public bool IsLightCone { get; private set; }
+    public IReadOnlyList<FactionDefinition> BygoneFactions => IsLightCone ? LightConeOptions.Factions : FactionCatalog.BygoneFactions;
+    public IReadOnlyList<FactionDefinition> FutureFactions => IsLightCone ? Array.Empty<FactionDefinition>() : FactionCatalog.FutureFactions;
+    private string DefaultFactionId => IsLightCone ? "allied" : "fue";
 
-    private FactionDefinition _previewFaction = FactionCatalog.GetById("fue");
+    private FactionDefinition _previewFaction = FactionCatalog.Random;
     public FactionDefinition PreviewFaction { get => _previewFaction; set => SetProperty(ref _previewFaction, value); }
 
     private bool _isMapSelectOpen;
     public bool IsMapSelectOpen
     {
         get => _isMapSelectOpen;
-        set { if (SetProperty(ref _isMapSelectOpen, value) && value) ApplyMapFilter(); }
+        set
+        {
+            if (!SetProperty(ref _isMapSelectOpen, value) || !value) return;
+            ShowUnofficialMaps = !IsInMultiplayerRoom && SelectedMap?.IsOfficial == false;
+            MapBrowserSelected = SelectedMap;
+            ApplyMapFilter();
+        }
     }
 
     private string _mapSearchText = string.Empty;
@@ -344,28 +372,55 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     private GameMapInfo? _mapBrowserSelected;
-    public GameMapInfo? MapBrowserSelected { get => _mapBrowserSelected; set => SetProperty(ref _mapBrowserSelected, value); }
+    public GameMapInfo? MapBrowserSelected
+    {
+        get => _mapBrowserSelected;
+        set
+        {
+            if (!SetProperty(ref _mapBrowserSelected, value)) return;
+            OnPropertyChanged(nameof(FavoriteAction));
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
 
     private bool _isSatelliteOpen;
     public bool IsSatelliteOpen { get => _isSatelliteOpen; set => SetProperty(ref _isSatelliteOpen, value); }
+    public bool CanAssignSpawn => !IsInMultiplayerRoom || IsRoomHost;
+    public PlayerSlotViewModel? LocalSpawnSlot => IsInMultiplayerRoom
+        ? RoomSlots.FirstOrDefault(s => s.IsHuman && s.Model.IsLocalPlayer)
+        : SkirmishSlots.FirstOrDefault(s => s.IsHost);
 
     private int _satelliteTabIndex;
     public int SatelliteTabIndex { get => _satelliteTabIndex; set => SetProperty(ref _satelliteTabIndex, value); }
 
     // Campaign State
     private CampaignSubPage _campaignSubPage = CampaignSubPage.Hub;
-    public CampaignSubPage CampaignSubPage { get => _campaignSubPage; set => SetProperty(ref _campaignSubPage, value); }
+    public CampaignSubPage CampaignSubPage
+    {
+        get => _campaignSubPage;
+        set
+        {
+            if (!SetProperty(ref _campaignSubPage, value)) return;
+            if (value == CampaignSubPage.FanMissions) RefreshFanMissionAvailability();
+            else if (value != CampaignSubPage.Hub) RefreshInstalledCampaigns();
+        }
+    }
 
     public CampaignDefinition MainStoryCampaign => CampaignCatalog.MainStory;
     public IReadOnlyList<CampaignDefinition> ExpansionDlcs => CampaignCatalog.ExpansionDlcs;
-    public IReadOnlyList<CampaignDefinition> ArchiveMissions => CampaignCatalog.ArchiveMissions;
     public IReadOnlyList<CampaignDefinition> FanMissions => CampaignCatalog.FanMissions;
 
     private CampaignDefinition _selectedDlc = CampaignCatalog.ExpansionDlcs[0];
-    public CampaignDefinition SelectedDlc { get => _selectedDlc; set => SetProperty(ref _selectedDlc, value); }
-
-    private CampaignDefinition _selectedArchive = CampaignCatalog.ArchiveMissions[0];
-    public CampaignDefinition SelectedArchive { get => _selectedArchive; set => SetProperty(ref _selectedArchive, value); }
+    public CampaignDefinition SelectedDlc
+    {
+        get => _selectedDlc;
+        set
+        {
+            if (!ExpansionDlcs.Contains(value) || !SetProperty(ref _selectedDlc, value)) return;
+            OnPropertyChanged(nameof(DlcMissionStatus));
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
 
     private CampaignDifficulty _selectedCampaignDifficulty = CampaignDifficulty.Normal;
     public CampaignDifficulty SelectedCampaignDifficulty
@@ -377,7 +432,15 @@ public sealed partial class MainViewModel : ObservableObject
     // Savegames
     public ObservableCollection<SaveGameInfo> SaveGames { get; } = new();
     private SaveGameInfo? _selectedSaveGame;
-    public SaveGameInfo? SelectedSaveGame { get => _selectedSaveGame; set => SetProperty(ref _selectedSaveGame, value); }
+    public SaveGameInfo? SelectedSaveGame
+    {
+        get => _selectedSaveGame;
+        set
+        {
+            if (SetProperty(ref _selectedSaveGame, value))
+                _saveService.TrackSelection(IsLoadSaveOpen ? value : null);
+        }
+    }
 
     // Raid / Difficult Activity State
     public IReadOnlyList<RaidMissionDefinition> RaidMissions => RaidMissionCatalog.All;
@@ -385,7 +448,12 @@ public sealed partial class MainViewModel : ObservableObject
     public RaidMissionDefinition? ActiveRaid
     {
         get => _activeRaid;
-        set { if (SetProperty(ref _activeRaid, value)) OnPropertyChanged(nameof(IsRaidRoomOpen)); }
+        set
+        {
+            if (!SetProperty(ref _activeRaid, value)) return;
+            OnPropertyChanged(nameof(IsRaidRoomOpen));
+            RefreshRaid();
+        }
     }
     public bool IsRaidRoomOpen => _activeRaid != null;
 
@@ -397,9 +465,8 @@ public sealed partial class MainViewModel : ObservableObject
     private string _raidChatInput = string.Empty;
     public string RaidChatInput { get => _raidChatInput; set => SetProperty(ref _raidChatInput, value); }
 
-    public bool RaidRoomLocked { get; set; }
-    public bool RaidAutoLock { get; set; }
-    public bool RaidShowInLobby { get; set; } = true;
+    public GameMapInfo? RaidMap => RaidMapFile.Find(AllMaps, ActiveRaid);
+    public string RaidMapName => RaidMap?.DisplayName ?? $"缺少地图「{ActiveRaid?.MapId}」";
 
     // Multiplayer Lobby State
     public ObservableCollection<MultiplayerRoomInfo> AllRooms { get; } = new();
@@ -503,7 +570,7 @@ public sealed partial class MainViewModel : ObservableObject
     public CnCNetRoomSession? ActiveRoomSession { get; private set; }
     public bool IsInMultiplayerRoom => ActiveRoomSession != null;
     public bool IsRoomHost => ActiveRoomSession?.IsHost == true;
-    public bool IsRoomReady => ActiveRoomSession?.IsReady == true;
+    public bool IsRoomReady => _guestReady?.Matches(ActiveRoomSession) == true;
     public bool IsRoomLocked => ActiveRoomSession?.Room.IsLocked == true;
     public string MultiplayerRoomTitle => ActiveRoomSession?.Room.RoomName ?? "";
     public string MultiplayerRoomChannel => ActiveRoomSession?.Room.ChannelName ?? "";
@@ -511,6 +578,9 @@ public sealed partial class MainViewModel : ObservableObject
         ?? ActiveRoomSession?.Room.TunnelAddress ?? "";
     public string RoomActionText => IsRoomHost ? "开始联机游戏" : IsRoomReady ? "取消准备" : "准备就绪";
     public string RoomLockText => IsRoomLocked ? "解除锁定" : "锁定房间";
+    public int OccupiedRoomSeats => RoomSlots.Count(s => s.IsOccupied);
+    public int RoomCapacity => Math.Min(ActiveRoomSession?.Room.MaxPlayers ?? 8, SelectedMap?.MaxPlayers ?? 8);
+    public bool CanAddRoomAi => IsRoomHost && OccupiedRoomSeats < RoomCapacity;
     public string? RoomCover => AllMaps.FirstOrDefault(m => m.DisplayName == SelectedRoom?.MapName)?.CoverImagePath;
 
     public ICommand ToggleLauncherFullscreenCommand { get; }
@@ -540,13 +610,6 @@ public sealed partial class MainViewModel : ObservableObject
     private int _newRoomMaxPlayers = 8;
     public int NewRoomMaxPlayers { get => _newRoomMaxPlayers; set => SetProperty(ref _newRoomMaxPlayers, value); }
 
-    public string QuickMatchMode { get; set; } = "随机游戏模式";
-    public string QuickMatchMap { get; set; } = "地图: 冰天雪地";
-    public string QuickMatchSize { get; set; } = "房间规模: 8";
-    public IReadOnlyList<string> QuickMatchModeOptions { get; } = new[] { "随机游戏模式", "标准对战[传统]", "天梯1v1", "2v2组队" };
-    public IReadOnlyList<string> QuickMatchMapOptions { get; } = new[] { "地图: 冰天雪地", "地图: 围困之都", "地图: 标准锦标赛-A", "地图: 埃及之旅" };
-    public IReadOnlyList<string> QuickMatchSizeOptions { get; } = new[] { "房间规模: 2", "房间规模: 4", "房间规模: 6", "房间规模: 8" };
-
     public ObservableCollection<WatchlistItem> WatchlistItems { get; } = new();
     public ObservableCollection<MatchRecordEntry> MatchRecords { get; } = new();
 
@@ -570,7 +633,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ICommand SetCampaignSubPageCommand { get; }
     public ICommand SelectDlcCommand { get; }
-    public ICommand SelectArchiveCommand { get; }
     public ICommand SetCampaignDifficultyCommand { get; }
     public ICommand StartCampaignCommand { get; }
     public ICommand LaunchSelectedSaveCommand { get; }
@@ -587,10 +649,23 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ICommand OpenCollectionTabCommand { get; }
 
-    public MainViewModel()
+    internal SupportLog? LocalSupport { get; }
+
+    public MainViewModel(bool offline = false, ComponentUpdateService? updates = null, SupportLog? support = null,
+        SettingsService? settingsService = null)
     {
+        LocalSupport = support;
+        SuppressAutoConnect = offline;
         EncodingInitializer.EnsureRegistered();
+        _settingsService = settingsService ?? new SettingsService();
         Settings = _settingsService.Load();
+#if DEVELOPER
+        // A copied Debug profile can contain a custom executable for legacy save launches.
+        var defaults = new LauncherSettings();
+        Settings.LaunchMethod = defaults.LaunchMethod;
+        Settings.CustomExecutable = defaults.CustomExecutable;
+        Settings.CustomArguments = defaults.CustomArguments;
+#endif
         _toastTimer.Tick += (_, _) => StatusMessage = "";
 
         // Initialize commands
@@ -615,22 +690,41 @@ public sealed partial class MainViewModel : ObservableObject
         });
         CommitSideCommand = new RelayCommand(() => CommitSide(PreviewFaction.Id));
         CommitRandomSideCommand = new RelayCommand(() => CommitSide("random"));
-        CommitObserverSideCommand = new RelayCommand(() => CommitSide("observer"));
+        CommitObserverSideCommand = new RelayCommand(() => CommitSide("observer"), CanObserve);
         ConfirmMapSelectionCommand = new RelayCommand(() =>
         {
-            if (MapBrowserSelected != null)
-                SelectedMap = MapBrowserSelected;
+            if (!HasVisibleMap() || MapBrowserSelected is not { } map) return;
+            if (IsInMultiplayerRoom)
+            {
+                if (OccupiedRoomSeats > map.MaxPlayers)
+                {
+                    StatusMessage = $"「{map.DisplayName}」最多支持 {map.MaxPlayers} 人，房间已有 {OccupiedRoomSeats} 人。请减少人数或选择更大的地图。";
+                    return;
+                }
+            }
+            else if (SkirmishCapacityWarning(map, choosingMap: true) is { } warning)
+            {
+                StatusMessage = warning;
+                return;
+            }
+            SelectedMap = map;
+            StatusMessage = "";
             IsMapSelectOpen = false;
-        });
+        }, HasVisibleMap);
         AssignSpawnFromSatelliteCommand = new RelayCommand(p =>
         {
-            if (p is int spawnIdx && SkirmishSlots.Count > 0)
+            if (!CanAssignSpawn || LocalSpawnSlot is not { } target) return;
+            var slots = IsInMultiplayerRoom ? RoomSlots : SkirmishSlots;
+            if (p is "Random") target.SetSpawnLocation(0);
+            if (p is not int spawnIdx || SelectedMap?.SpawnPoints.Any(s => s.Index == spawnIdx) != true) return;
+            if (slots.Any(s => s != target && s.IsOccupied && s.Model.SpawnLocation == spawnIdx))
             {
-                var target = SkirmishSlots.FirstOrDefault(s => s.IsHost) ?? SkirmishSlots[0];
-                target.SetSpawnLocation(spawnIdx);
-                StatusMessage = $"已将玩家出生点设置为 {spawnIdx} 号点位";
+                StatusMessage = $"{spawnIdx} 号出生点已被占用。";
+                return;
             }
-        });
+            target.SetSpawnLocation(spawnIdx);
+            StatusMessage = $"已将玩家出生点设置为 {spawnIdx} 号点位";
+        }, _ => CanAssignSpawn);
         StartSkirmishCommand = new RelayCommand(async () => await PlaySkirmishAsync(), () => !_skirmishRunning);
 
         SetCampaignSubPageCommand = new RelayCommand(p =>
@@ -639,30 +733,25 @@ public sealed partial class MainViewModel : ObservableObject
                 CampaignSubPage = page;
         });
         SelectDlcCommand = new RelayCommand(p => { if (p is CampaignDefinition c) SelectedDlc = c; });
-        SelectArchiveCommand = new RelayCommand(p => { if (p is CampaignDefinition c) SelectedArchive = c; });
         SetCampaignDifficultyCommand = new RelayCommand(p =>
         {
             if (Enum.TryParse<CampaignDifficulty>(p?.ToString(), true, out var diff))
                 SelectedCampaignDifficulty = diff;
         });
-        StartCampaignCommand = new RelayCommand(p =>
-        {
-            var camp = p as CampaignDefinition ?? CampaignSubPage switch
-            {
-                CampaignSubPage.Expansion => SelectedDlc,
-                CampaignSubPage.Archives => SelectedArchive,
-                CampaignSubPage.FanMissions => SelectedArchive,
-                _ => MainStoryCampaign
-            };
-            var ini = SpawnIniBuilder.BuildCampaignIni(camp, SelectedCampaignDifficulty, Username);
-            HandleLaunchResult(_launcherService.Launch(ini, Settings), camp.TitleZh, "战役", "—");
-        });
+        StartCampaignCommand = new RelayCommand(StartCampaign, CanStartCampaign);
         LaunchSelectedSaveCommand = new RelayCommand(() =>
         {
             if (SelectedSaveGame == null) return;
+            if (!_saveService.IsCurrent(Settings.GameDirectory, SelectedSaveGame))
+            {
+                RefreshSaveGames();
+                SelectedSaveGame = null;
+                StatusMessage = "存档已更改或移除。列表已刷新，请重新选择。";
+                return;
+            }
             var ini = SpawnIniBuilder.BuildLoadSaveIni(SelectedSaveGame.FileName, Username);
-            HandleLaunchResult(_launcherService.Launch(ini, Settings), SelectedSaveGame.DisplayTitle, "载入存档", "—");
-        });
+            LaunchGame(ini, SelectedSaveGame.DisplayTitle, "载入存档", "—");
+        }, () => SelectedSaveGame != null);
 
         OpenRaidCommand = new RelayCommand(p =>
         {
@@ -670,11 +759,8 @@ public sealed partial class MainViewModel : ObservableObject
         });
         CloseRaidRoomCommand = new RelayCommand(() => { ActiveRaid = null; IsRaidBriefOpen = false; });
         SendRaidChatCommand = new RelayCommand(SendRaidChat);
-        StartRaidMatchCommand = new RelayCommand(() =>
-        {
-            var raidMap = AllMaps.FirstOrDefault(m => m.Id == ActiveRaid?.MapId) ?? SelectedMap;
-            ExecuteRaidLaunch(raidMap);
-        });
+        StartRaidMatchCommand = new RelayCommand(async () => await PlaySkirmishAsync(raid: true),
+            () => !_skirmishRunning && RaidMap != null && RaidSlots.Count >= 2);
 
         InitializeLobby();
         ToggleLauncherFullscreenCommand = new RelayCommand(() => (Application.Current.MainWindow as MainWindow)?.ToggleFullscreen());
@@ -708,16 +794,16 @@ public sealed partial class MainViewModel : ObservableObject
         OpenCollectionTabCommand = new RelayCommand(p =>
         {
             if (p is string tab) CollectionTab = tab;
+            IsUserProfileOpen = false;
             IsCollectionOpen = true;
         });
 
-        SeedStaticContent();
+        ReplaceSlides(NewsFeedService.CreateDefaultSlides());
         ResolutionPresets = CreateResolutions();
         RefreshWatchlist();
         RefreshRecords();
-        _ = RefreshFeedsAsync();
-        InitializeSkirmishSlots();
-        InitializeRaidSlots();
+        InitializeUpdates(updates, offline);
+        if (!offline) _ = RefreshFeedsAsync();
         RefreshMaps();
         RefreshSaveGames();
     }
@@ -742,6 +828,7 @@ public sealed partial class MainViewModel : ObservableObject
                 CurrentScreen = AppScreen.DifficultActivity;
                 break;
             case "MultiplayerLobby":
+                if (SelectedMap?.IsOfficial == false && !IsInMultiplayerRoom) SelectedMap = AllMaps.FirstOrDefault();
                 CurrentScreen = AppScreen.MultiplayerLobby;
                 ApplyRoomFilter();
                 break;
@@ -768,11 +855,13 @@ public sealed partial class MainViewModel : ObservableObject
         IsUserProfileOpen = false;
         IsCollectionOpen = false;
         IsSettingsOpen = false;
+        IsUpdateCenterOpen = false;
         IsLoadSaveOpen = false;
         IsConquerOpen = false;
         IsNewsModalOpen = false;
         IsSideSelectOpen = false;
         IsMapSelectOpen = false;
+        IsModeSelectOpen = false;
         IsSatelliteOpen = false;
         IsRaidBriefOpen = false;
         IsFriendsDrawerOpen = false;
@@ -781,23 +870,9 @@ public sealed partial class MainViewModel : ObservableObject
         CancelPassword();
     }
 
-    private void SeedStaticContent()
-    {
-        ReplaceSlides(NewsFeedService.CreateDefaultSlides());
-        AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "成就", Category = "战役", Title = "余烬初燃", Description = "完成《虚幻》剧情战役序章", Points = 20, Unlocked = true });
-        AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "成就", Category = "对战", Title = "钢铁洪流", Description = "在一场遭遇战中击败 3 名冷酷电脑", Points = 50, Unlocked = true });
-        AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "成就", Category = "多人模式", Title = "联合指挥", Description = "完成一次 4 人以上协同突袭行动", Points = 40, Unlocked = false });
-        AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "成就", Category = "其他", Title = "全阵营精通", Description = "使用全部 11 个阵营各赢得一场对局", Points = 100, Unlocked = false });
-        AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "成就勋章", Category = "基础", Title = "先锋徽记", Description = "首次启动 Cylearun 虚幻客户端", Points = 10, Unlocked = true });
-        AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "成就勋章", Category = "天梯", Title = "第一赛季精英", Description = "在天梯排位赛达到黄金段位以上", Points = 80, Unlocked = false });
-        AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "个性化", Category = "基础", Title = "经典苍穹名片", Description = "默认指挥官名片背景", Points = 0, Unlocked = true });
-        AllCollectionItems.Add(new CollectionItemViewModel { TabGroup = "皮肤", Category = "基础", Title = "虚幻全息主题", Description = "默认科幻青蓝 HUD 界面主题", Points = 0, Unlocked = true });
-        ApplyCollectionFilter();
-
-    }
-
     private void InitializeSkirmishSlots()
     {
+        PreviewFaction = FactionCatalog.GetById(DefaultFactionId);
         SkirmishSlots.Clear();
         SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
         {
@@ -805,12 +880,12 @@ public sealed partial class MainViewModel : ObservableObject
             Username = Settings.Username,
             Clan = Settings.Clan,
             Title = Settings.Title,
-            FactionId = "fue",
+            FactionId = DefaultFactionId,
             ColorIndex = 5,
             SpawnLocation = 1,
             Team = PlayerTeam.A,
             IsHost = true
-        }, 0, OpenSideSelectForSlot));
+        }, 0, OpenSideSelectForSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = SkirmishSlots });
 
         SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
         {
@@ -820,7 +895,7 @@ public sealed partial class MainViewModel : ObservableObject
             ColorIndex = 1,
             SpawnLocation = 2,
             Team = PlayerTeam.B
-        }, 1, OpenSideSelectForSlot, RemoveSkirmishSlot) { SupportsBotStyles = false });
+        }, 1, OpenSideSelectForSlot, RemoveSkirmishSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = SkirmishSlots });
 
         SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
         {
@@ -829,40 +904,58 @@ public sealed partial class MainViewModel : ObservableObject
             ColorIndex = 2,
             SpawnLocation = 0,
             Team = PlayerTeam.None
-        }, 2, OpenSideSelectForSlot, RemoveSkirmishSlot) { SupportsBotStyles = false });
+        }, 2, OpenSideSelectForSlot, RemoveSkirmishSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = SkirmishSlots });
     }
 
-    private void InitializeRaidSlots()
+    private void RefreshRaid()
     {
         RaidSlots.Clear();
+        RaidChatLines.Clear();
+        RaidChatInput = "";
+        OnPropertyChanged(nameof(RaidMap));
+        OnPropertyChanged(nameof(RaidMapName));
+        CommandManager.InvalidateRequerySuggested();
+        if (ActiveRaid == null) return;
+        var map = RaidMap;
+        if (map == null)
+        {
+            RaidChatLines.Add("未找到指定的正式地图，请检查游戏整合包。仍可查看任务简报。");
+            return;
+        }
+        int capacity = Math.Min(ActiveRaid.MaxPlayers, map.MaxPlayers);
+        int minimum = Math.Max(2, map.MinPlayers);
+        if (minimum > capacity)
+        {
+            RaidChatLines.Add($"地图至少需要 {minimum} 名参战者，超出本次演练的 {capacity} 人上限。");
+            return;
+        }
         RaidSlots.Add(new PlayerSlotViewModel(new PlayerSlot
         {
             State = SlotState.Human,
             Username = Settings.Username,
             Clan = Settings.Clan,
             Title = Settings.Title,
-            FactionId = "fue",
+            FactionId = DefaultFactionId,
             ColorIndex = 5,
             SpawnLocation = 1,
             Team = PlayerTeam.A,
-            IsHost = true,
-            PingMs = 12
-        }, 0, OpenSideSelectForSlot));
+            IsHost = true
+        }, 0, OpenSideSelectForSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = RaidSlots, MaxSpawnLocations = map.MaxPlayers });
 
-        for (int i = 1; i < 6; i++)
+        for (int i = 1; i < capacity; i++)
         {
             RaidSlots.Add(new PlayerSlotViewModel(new PlayerSlot
             {
-                State = SlotState.Empty,
+                State = i < minimum ? SlotState.Bot : SlotState.Empty,
                 FactionId = "random",
-                ColorIndex = i % YrColorPalette.Colors.Count,
-                Team = PlayerTeam.A
-            }, i, OpenSideSelectForSlot));
+                ColorIndex = i == 5 ? 0 : i,
+                Team = PlayerTeam.B
+            }, i, OpenSideSelectForSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = RaidSlots, MaxSpawnLocations = map.MaxPlayers });
         }
 
-        RaidChatLines.Add("[系统]: 已进入突袭房间，点击空位可添加协同玩家或 AI 队友。");
-        RaidChatLines.Add("[房间]: TESTID: EX1 NOT NB");
-        RaidChatLines.Add("[房间]: TESTID: EX1 NB");
+        RaidChatLines.Add($"本地战术笔记  ·  {map.DisplayName}  ·  {minimum} 至 {capacity} 人");
+        RaidChatLines.Add("点击空位添加电脑。点击电脑头像，选择「移除电脑」。切换队伍可以组成同盟，请保留至少一名敌对电脑。");
+        RaidChatLines.Add("笔记仅在当前房间可见，离开后清空。");
     }
 
     private void AddSkirmishSlot()
@@ -874,12 +967,14 @@ public sealed partial class MainViewModel : ObservableObject
             State = SlotState.Bot,
             Difficulty = BotDifficulty.Hard,
             FactionId = "random",
-            ColorIndex = idx % YrColorPalette.Colors.Count,
+            ColorIndex = PlayerSlotViewModel.AvailableColor(SkirmishSlots, idx),
             SpawnLocation = 0,
             Team = PlayerTeam.None
         }, idx, OpenSideSelectForSlot, RemoveSkirmishSlot)
         {
-            SupportsBotStyles = false,
+            IsSkirmish = true,
+            LightCone = IsLightCone,
+            LocalSlots = SkirmishSlots,
             MaxSpawnLocations = SelectedMap?.MaxPlayers ?? 8
         });
         OnPropertyChanged(nameof(CanAddSkirmishSlot));
@@ -887,7 +982,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void RemoveSkirmishSlot(PlayerSlotViewModel slot)
     {
-        if (slot.IsHost || SkirmishSlots.Count <= 2) return;
+        if (slot.IsHost || !slot.IsBot) return;
+        if (SkirmishSlots.Count <= 2)
+        {
+            slot.State = SlotState.Empty;
+            return;
+        }
         SkirmishSlots.Remove(slot);
         OnPropertyChanged(nameof(CanAddSkirmishSlot));
     }
@@ -895,20 +995,24 @@ public sealed partial class MainViewModel : ObservableObject
     private void OpenSideSelectForSlot(PlayerSlotViewModel slot)
     {
         EditingSlot = slot;
-        PreviewFaction = FactionCatalog.GetById(slot.Model.FactionId);
+        PreviewFaction = slot.Faction;
         IsSideSelectOpen = true;
     }
 
+    private bool CanObserve() => IsRoomHost && EditingSlot is { IsRoomSlot: true, IsHuman: true } slot &&
+        RoomSlots.Contains(slot);
+
     private void CommitSide(string factionId)
     {
-        EditingSlot?.SetFaction(factionId);
+        if (EditingSlot is not { } slot || !slot.CanSelectFaction(factionId) ||
+            (slot.IsRoomSlot && (!IsRoomHost || !RoomSlots.Contains(slot)))) return;
+        slot.SetFaction(factionId);
         IsSideSelectOpen = false;
     }
 
     private void OpenRaidRoom(RaidMissionDefinition raid)
     {
         ActiveRaid = raid;
-        RaidChatLines.Add($"[系统]: 当前突袭任务已切换为「{raid.TitleZh}」（{raid.ModeLabel}）。");
     }
 
     private void SendRaidChat()
@@ -927,6 +1031,21 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void RefreshMaps()
     {
+        bool lightCone = SettingsService.IsLightCone(Settings.GameDirectory);
+        if (IsLightCone != lightCone || SkirmishSlots.Count == 0)
+        {
+            IsLightCone = lightCone;
+            _cncnet.IsLightCone = lightCone;
+            if (lightCone) MatchOptions.GameMode = GameMatchOptions.TraditionalMode;
+            OnPropertyChanged(nameof(GameModeOptions));
+            OnPropertyChanged(nameof(OptGameMode));
+            IsSideSelectOpen = false;
+            EditingSlot = null;
+            InitializeSkirmishSlots();
+            OnPropertyChanged(nameof(IsLightCone));
+            OnPropertyChanged(nameof(BygoneFactions));
+            OnPropertyChanged(nameof(FutureFactions));
+        }
         IReadOnlyList<GameMapInfo> loaded;
         try
         {
@@ -939,7 +1058,8 @@ public sealed partial class MainViewModel : ObservableObject
         _previewMapsOnly = loaded.Count == 0;
         if (_previewMapsOnly)
             loaded = _mapService.LoadMaps(new[] { Path.Combine(AppContext.BaseDirectory, "Assets", "DefaultMaps") });
-        var previousId = SelectedMap?.Id;
+        var previousFile = SelectedMap?.FilePath;
+        _customMaps = _previewMapsOnly ? Array.Empty<GameMapInfo>() : _mapService.LoadCustomMaps(Settings.GameDirectory);
         _syncingRoom = true;
         try
         {
@@ -947,46 +1067,25 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var m in loaded) AllMaps.Add(m);
             SelectedMap = _cncnet.ActiveRoom is { } session
                 ? ResolveRoomMap(session.Room)
-                : AllMaps.FirstOrDefault(m => m.Id == previousId) ?? AllMaps.FirstOrDefault();
+                : AllMaps.Concat(_customMaps).FirstOrDefault(m => m.FilePath == previousFile) ?? AllMaps.FirstOrDefault();
         }
         finally { _syncingRoom = false; }
+        RefreshQuickMatchMaps();
         MapBrowserSelected = SelectedMap;
         ApplyMapFilter();
-    }
-
-    private void ApplyMapFilter()
-    {
-        FilteredMaps.Clear();
-        var kw = MapSearchText.Trim();
-        foreach (var m in AllMaps)
-        {
-            if (ShowUnofficialMaps && m.IsOfficial) continue;
-            if (!ShowUnofficialMaps && !m.IsOfficial) continue;
-            if (kw.Length > 0 && m.DisplayName.IndexOf(kw, StringComparison.OrdinalIgnoreCase) < 0)
-                continue;
-            FilteredMaps.Add(m);
-        }
-        if (MapBrowserSelected == null && FilteredMaps.Count > 0)
-            MapBrowserSelected = FilteredMaps[0];
+        if (IsRaidRoomOpen) RefreshRaid();
+        if (CampaignSubPage == CampaignSubPage.FanMissions) RefreshFanMissionAvailability();
+        else if (CampaignSubPage != CampaignSubPage.Hub) RefreshInstalledCampaigns();
     }
 
     public void RefreshSaveGames()
     {
+        var path = SelectedSaveGame?.FullPath;
         SaveGames.Clear();
         foreach (var s in _saveService.LoadSaves(Settings.GameDirectory))
             SaveGames.Add(s);
-        SelectedSaveGame = SaveGames.FirstOrDefault();
-    }
-
-    private void ApplyCollectionFilter()
-    {
-        FilteredCollectionItems.Clear();
-        foreach (var item in AllCollectionItems)
-        {
-            if (!item.TabGroup.Equals(CollectionTab, StringComparison.OrdinalIgnoreCase)) continue;
-            if (HideLockedCollection && !item.Unlocked) continue;
-            FilteredCollectionItems.Add(item);
-        }
+        SelectedSaveGame = path == null ? SaveGames.FirstOrDefault() : SaveGames.FirstOrDefault(s => s.FullPath == path);
+        CommandManager.InvalidateRequerySuggested();
     }
 
     private void UpdateStatus()
@@ -1046,19 +1145,9 @@ public sealed partial class MainViewModel : ObservableObject
             else SelectedTunnel = AvailableTunnels.FirstOrDefault(t => t.EndpointKey == endpoint)
                 ?? AvailableTunnels.FirstOrDefault(t => t.Version == 3 && t.PingMs > 0);
         });
-        _cncnet.RoomStateChanged += _ => OnUi(() => SyncRoom(_cncnet.ActiveRoom));
+        _cncnet.RoomStateChanged += OnRoomStateChanged;
         _cncnet.JoinError += error => OnUi(() => LobbyError = error);
-        _cncnet.MatchLaunchReady += (ini, config, room) => OnUi(() =>
-        {
-            if (_cncnet.ActiveRoom is not { } current || current.Room.ChannelName != room.ChannelName) return;
-            try
-            {
-                using var file = RoomMapFile.OpenForLaunch(RoomMaps, current.Room, room, ini.GetValue("Settings", "MapName"));
-                HandleLaunchResult(_launcherService.Launch(ini, Settings, sourceMapPath: file.Map.FilePath),
-                    room.MapName, room.GameMode, LocalFaction(RoomSlots));
-            }
-            catch (Exception ex) { LobbyError = ex.Message; }
-        });
+        _cncnet.MatchLaunchReady += OnMatchLaunchReady;
     }
 
     private async Task ConnectCnCNetAsync()
@@ -1075,6 +1164,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void Shutdown()
     {
+        _updateSession?.Dispose();
         _toastTimer.Stop();
         _roomTimer.Stop();
         _lifetime.Cancel();
@@ -1124,6 +1214,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     private static bool SameListing(MultiplayerRoomInfo a, MultiplayerRoomInfo b) =>
         a.RoomId == b.RoomId && a.RoomName == b.RoomName && a.HostName == b.HostName &&
+        a.ChannelName == b.ChannelName && a.GameVersion == b.GameVersion && a.IsOfficialYrChannel == b.IsOfficialYrChannel &&
+        a.IsLoadedGame == b.IsLoadedGame && a.IsLadder == b.IsLadder &&
         a.MapName == b.MapName && a.MapSha1 == b.MapSha1 && a.GameMode == b.GameMode && a.TunnelAddress == b.TunnelAddress &&
         a.TunnelName == b.TunnelName && a.PingMs == b.PingMs && a.HasPassword == b.HasPassword &&
         a.IsLocked == b.IsLocked && a.CurrentPlayers == b.CurrentPlayers && a.MaxPlayers == b.MaxPlayers &&
@@ -1184,8 +1276,19 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void SyncRoom(CnCNetRoomSession? session, IReadOnlyList<PlayerSlot>? previewSlots = null)
     {
+        _guestReady = _guestReady?.AfterRoomChange(session);
         if (MultiplayerRoomChannel != session?.Room.ChannelName)
         {
+            if (IsInMultiplayerRoom)
+            {
+                IsMapSelectOpen = false;
+                IsSatelliteOpen = false;
+                if (EditingSlot?.IsRoomSlot == true)
+                {
+                    EditingSlot = null;
+                    IsSideSelectOpen = false;
+                }
+            }
             RoomChatLines.Clear();
             RoomChatInput = "";
         }
@@ -1217,24 +1320,46 @@ public sealed partial class MainViewModel : ObservableObject
                     var vmSlot = new PlayerSlotViewModel(
                         i < slots.Count ? slots[i] : new PlayerSlot(),
                         i,
-                        openSideSelect: slot => { if (IsRoomHost) slot.CycleFactionCommand.Execute(null); },
-                        removeRequested: slot => { if (IsRoomHost && slot.IsBot) { slot.State = SlotState.Empty; BroadcastOptions(); } },
+                        openSideSelect: slot => { if (IsRoomHost && RoomSlots.Contains(slot)) OpenSideSelectForSlot(slot); },
+                        removeRequested: session.IsHost ? RemoveRoomBot : null,
                         onMutated: () => { if (IsRoomHost) BroadcastOptions(); })
                     {
+                        IsRoomSlot = true,
+                        LightCone = IsLightCone,
+                        LocalSlots = session.IsHost ? RoomSlots : null,
                         MaxSpawnLocations = SelectedMap?.MaxPlayers ?? 8
                     };
+                    if (!session.IsHost && vmSlot.Model.IsLocalPlayer) vmSlot.Model.IsReady = IsRoomReady;
                     RoomSlots.Add(vmSlot);
                 }
             }
             finally { _syncingRoom = false; }
         }
+        // A readiness update rebuilds every seat. Don't apply a pending faction to a replacement player.
+        if (IsSideSelectOpen && EditingSlot is { IsRoomSlot: true } editing)
+        {
+            EditingSlot = IsRoomHost ? RoomSlots.FirstOrDefault(s => editing.IsHuman
+                ? s.IsHuman && s.Model.Username.Equals(editing.Model.Username, StringComparison.OrdinalIgnoreCase)
+                : s.IsBot && s.SlotIndex == editing.SlotIndex) : null;
+            if (EditingSlot == null) IsSideSelectOpen = false;
+        }
         foreach (var name in new[] { nameof(ActiveRoomSession), nameof(IsInMultiplayerRoom), nameof(IsRoomHost),
             nameof(IsRoomReady), nameof(IsRoomLocked), nameof(MultiplayerRoomTitle), nameof(MultiplayerRoomChannel),
-            nameof(MultiplayerRoomTunnelSummary), nameof(RoomActionText), nameof(RoomLockText) })
+            nameof(MultiplayerRoomTunnelSummary), nameof(RoomActionText), nameof(RoomLockText),
+            nameof(OccupiedRoomSeats), nameof(RoomCapacity), nameof(CanAddRoomAi), nameof(CanAssignSpawn), nameof(LocalSpawnSlot) })
             OnPropertyChanged(name);
     }
 
     private List<PlayerSlot> OccupiedSlots() => RoomSlots.Where(s => s.IsOccupied).Select(s => s.Model).ToList();
+
+    private void RemoveRoomBot(PlayerSlotViewModel slot)
+    {
+        if (!IsRoomHost || !slot.IsBot || !RoomSlots.Contains(slot)) return;
+        slot.State = SlotState.Empty;
+        OnPropertyChanged(nameof(OccupiedRoomSeats));
+        OnPropertyChanged(nameof(CanAddRoomAi));
+        BroadcastOptions();
+    }
 
     private void BroadcastOptions(bool mapChanged = false)
     {
@@ -1245,9 +1370,9 @@ public sealed partial class MainViewModel : ObservableObject
     private Task AddRoomAiAsync()
     {
         var slots = OccupiedSlots();
-        if (!IsRoomHost || slots.Count >= Math.Min(ActiveRoomSession!.Room.MaxPlayers, SelectedMap?.MaxPlayers ?? 8))
+        if (!CanAddRoomAi)
             throw new InvalidOperationException("没有可用的玩家位置");
-        slots.Add(new PlayerSlot { State = SlotState.Bot, ColorIndex = slots.Count, IsReady = true });
+        slots.Add(new PlayerSlot { State = SlotState.Bot, ColorIndex = PlayerSlotViewModel.AvailableColor(RoomSlots, slots.Count), IsReady = true });
         return BroadcastRoomOptionsAsync(slots, mapChanged: false);
     }
 
@@ -1294,29 +1419,32 @@ public sealed partial class MainViewModel : ObservableObject
         RoomChatLines.Add("<CY_Orion> 再等一位指挥官。");
     }
 
-    private void ExecuteRaidLaunch(GameMapInfo? map)
-    {
-        try
-        {
-            var ini = SpawnIniBuilder.BuildMatchIni(
-                RaidSlots.Select(s => s.Model).ToList(),
-                MatchOptions,
-                map,
-                isSinglePlayer: true);
-            HandleLaunchResult(_launcherService.Launch(ini, Settings, sourceMapPath: map?.FilePath),
-                map?.DisplayName ?? "—", "突袭行动", LocalFaction(RaidSlots));
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"启动失败：{ex.Message}";
-        }
-    }
-
     private static string LocalFaction(IEnumerable<PlayerSlotViewModel> slots) =>
         slots.FirstOrDefault(s => s.Model.IsLocalPlayer)?.FactionNameZh ?? slots.FirstOrDefault()?.FactionNameZh ?? "—";
 
-    private void HandleLaunchResult(LaunchResult result, string map, string mode, string faction)
+    private void LaunchGame(IniDocument ini, string map, string mode, string faction) =>
+        LaunchGame(() => _launcherService.Launch(ini, Settings), map, mode, faction);
+
+    private void LaunchGame(Func<LaunchResult> launch, string map, string mode, string faction)
     {
+        if (!CanPlayCurrentVersion()) return;
+        LocalSupport?.Record(SupportEvent.GameLaunchRequested);
+        LaunchResult result;
+        try { result = launch(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+                                   or System.ComponentModel.Win32Exception or ArgumentException)
+        {
+            LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
+            if (CurrentScreen == AppScreen.Campaign && ex is InvalidOperationException &&
+                CampaignSubPage is CampaignSubPage.MainStory or CampaignSubPage.Expansion or CampaignSubPage.Archives)
+            {
+                RefreshInstalledCampaigns();
+                StatusMessage = "启动失败，战役目录或关卡已变更。列表已刷新，请重新选择。";
+            }
+            else StatusMessage = "启动失败，请检查游戏文件是否完整、可写且未被占用。";
+            return;
+        }
+        LocalSupport?.Record(result.Launched ? SupportEvent.GameStarted : SupportEvent.GameLaunchFailed);
         StatusMessage = result.IsDryRun ? "当前客户端尚未内置游戏本体资源，请安装完整整合包后启动。" : result.Message;
         if (!result.Launched) return;
         try
@@ -1330,6 +1458,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
             StatusMessage = "游戏已启动，作战记录保存失败";
         }
         if (Settings.CloseAfterLaunch) Application.Current.Shutdown();

@@ -7,6 +7,8 @@ public sealed record ChoiceOption<T>(T Key, string Value)
 
 public sealed class GameMatchOptions
 {
+    internal GameMatchOptions Copy() => (GameMatchOptions)MemberwiseClone();
+
     // 11 checkbox options matching 自定义游戏.psd
     public bool Crate { get; set; }
     public bool FastGame { get; set; } = true;
@@ -25,7 +27,8 @@ public sealed class GameMatchOptions
     public int UnitCount { get; set; } = 0;
     public int Fps { get; set; } = 60; // 60=快(0), 45=较快(1), 30=正常(2)
     public string BattleTime { get; set; } = "10:00";
-    public string GameMode { get; set; } = "标准对战[传统]";
+    public const string TraditionalMode = "标准对战[传统]";
+    public string GameMode { get; set; } = TraditionalMode;
 
     public int ToYrGameSpeed() => Fps switch
     {
@@ -58,7 +61,7 @@ public sealed class GameMatchOptions
 
     public static readonly IReadOnlyList<string> GameModeCandidates = new[]
     {
-        "标准对战[传统]",
+        TraditionalMode,
         "极速经济[高矿]",
         "钢铁洪流[无超武]",
         "生死对决[决战]",

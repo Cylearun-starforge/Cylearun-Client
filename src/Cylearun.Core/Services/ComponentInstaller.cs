@@ -1,0 +1,377 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
+using Cylearun.Core.Ini;
+
+namespace Cylearun.Core.Services;
+
+public static class ComponentInstaller
+{
+    private const long MaxFileBytes = 8L * 1024 * 1024 * 1024;
+    private const long MaxExpandedBytes = 32L * 1024 * 1024 * 1024;
+    private static readonly uint[] CrcTable = BuildCrcTable();
+
+    private static readonly HashSet<string> ProtectedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Updater", ".updates", "userdata", "Saved Games", "SaveGames", "saves", "logs", "debug",
+        "settings.toml", "settings.json", "records.toml", "RA2CY.ini", "RA2LC.ini", "ra2md.ini", "ra2.ini", "ddraw.ini",
+        "keyboard.ini", "KeyboardMD.ini", "spawn.ini", "spawnmap.ini", "except.txt", "Cylearun.Diagnostics.dll"
+    };
+
+    private static readonly string[] ProtectedSuffixes = { ".sav", ".intel.toml", ".log", ".dmp" };
+
+    private static readonly HashSet<string> GameFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "version", "INI", "Maps", "gamemd.exe", "gamemd-spawn.exe", "Syringe.exe", "ddraw.dll",
+        "BINKW32.dll", "Blowfish.dll", "Ares.dll", "Phobos.dll", "cncnet5.dll", "rename.dll", "Ladder.dll"
+    };
+
+    private static readonly HashSet<string> LauncherFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Assets", "runtimes", "zh-Hans", "en"
+    };
+
+    private static readonly HashSet<string> LauncherExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dll", ".exe", ".json", ".config", ".dat", ".txt", ".pdb", ".xml", ".cypak", ".cybin"
+    };
+
+    public static void Apply(string installRoot, UpdateComponent component, string packagePath,
+        string expectedSha256, string targetVersion) =>
+        Apply(installRoot, component, packagePath, expectedSha256, targetVersion, verifyOnly: false);
+
+    internal static void Apply(string installRoot, UpdateComponent component, string packagePath,
+        string expectedSha256, string targetVersion, bool verifyOnly,
+        Action? beforeInstall = null, Action? afterRollback = null)
+    {
+        using var package = File.OpenRead(packagePath);
+        using var sha = SHA256.Create();
+        string digest = Convert.ToHexString(sha.ComputeHash(package));
+        if (!digest.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("更新包 SHA-256 校验失败。若上次安装中断，请保留备份并使用完整安装包修复。否则请重新下载。");
+
+        installRoot = Path.GetFullPath(installRoot);
+        string root = component switch
+        {
+            UpdateComponent.Launcher => installRoot,
+            UpdateComponent.Game => Path.Combine(installRoot, "Game"),
+            _ => throw new InvalidDataException("未知的更新组件。")
+        };
+        if (!Directory.Exists(root)) throw new InvalidDataException("未找到组件安装目录。");
+        for (var dir = new DirectoryInfo(root); dir != null; dir = dir.Parent)
+            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("安装目录不能是链接或联接点。");
+
+        package.Position = 0;
+        string work = Path.Combine(installRoot, $".update-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(work);
+        bool keepBackup = false;
+        try
+        {
+            Dictionary<string, string> files;
+            try
+            {
+                using var zip = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
+                files = Stage(zip, root, work, component, verifyOnly);
+            }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException($"更新包 ZIP 校验失败。{error.Message}", error);
+            }
+            ValidateVersion(component, files, targetVersion);
+            if (verifyOnly)
+            {
+                // An interruption after the version commit may leave only the cache cleanup unfinished.
+                foreach (var file in files)
+                {
+                    string target = CheckDestination(root, file.Key, directory: false, verifyOnly: true);
+                    if (!File.Exists(target))
+                        throw new InvalidDataException("已更新的文件缺失，请使用完整安装包修复。");
+                    using var installed = File.OpenRead(target);
+                    using var staged = File.OpenRead(file.Value);
+                    if (installed.Length != staged.Length ||
+                        !sha.ComputeHash(installed).AsSpan().SequenceEqual(sha.ComputeHash(staged)))
+                        throw new InvalidDataException("已更新的文件内容有变化，已保留现有文件。请使用完整安装包修复。");
+                }
+                return;
+            }
+            beforeInstall?.Invoke();
+            try { Install(root, work, files, ref keepBackup); }
+            catch (InvalidDataException) when (!keepBackup)
+            {
+                // A failed recovery rolls back to the interrupted state, which still needs its record.
+                afterRollback?.Invoke();
+                throw;
+            }
+        }
+        finally
+        {
+            // Cleanup must not turn a committed update into a reported failure.
+            if (!keepBackup)
+                try { Directory.Delete(work, true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void Install(string root, string work, Dictionary<string, string> files, ref bool keepBackup)
+    {
+        var changes = new Stack<(string Path, string? Backup)>(files.Count);
+        var created = new Stack<string>();
+        string backupRoot = Path.Combine(work, "backup");
+        string path = "";
+        try
+        {
+            // Publish the version marker last. Backups stay on the same volume as the installation.
+            foreach (var file in files.OrderBy(f => f.Key.Equals("version", StringComparison.OrdinalIgnoreCase) ||
+                f.Key.Equals("Cylearun.Launcher.dll", StringComparison.OrdinalIgnoreCase)))
+            {
+                path = file.Key;
+                string target = CheckDestination(root, path, directory: false);
+                for (int i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
+                {
+                    string folder = Path.Combine(root, path[..i]);
+                    if (Directory.Exists(folder)) continue;
+                    Directory.CreateDirectory(folder);
+                    created.Push(folder);
+                }
+                if (File.Exists(target))
+                {
+                    string backup = Path.Combine(backupRoot, path);
+                    Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+                    // Keep a valid target (especially the version marker) until the same-volume rename.
+                    File.Copy(target, backup);
+                    File.Move(file.Value, target, overwrite: true);
+                    changes.Push((path, backup));
+                }
+                else
+                {
+                    File.Move(file.Value, target);
+                    changes.Push((path, null));
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            keepBackup = true;
+            bool restored = true;
+            foreach (var change in changes)
+            {
+                try
+                {
+                    string target = CheckDestination(root, change.Path, directory: false);
+                    if (change.Backup == null) File.Delete(target);
+                    else File.Move(change.Backup, target, overwrite: true);
+                }
+                catch (Exception) { restored = false; }
+            }
+            foreach (string folder in created)
+                try { Directory.Delete(folder); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            if (!restored)
+                throw new InvalidDataException($"更新 {path} 失败，部分文件未能还原。请保留备份目录：{work}", error);
+            keepBackup = false;
+            throw new InvalidDataException($"更新 {path} 失败，已撤销本次更改。请检查文件占用和写入权限。", error);
+        }
+    }
+
+    private static string CheckDestination(string root, string path, bool directory, bool verifyOnly = false)
+    {
+        string current = root;
+        string[] parts = path.Split('/');
+        for (int i = 0; i < parts.Length; i++)
+        {
+            current = Path.Combine(current, parts[i]);
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(current); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { break; }
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException($"更新目标包含链接或联接点：{path}");
+            bool expectFolder = directory || i < parts.Length - 1;
+            if (expectFolder != ((attributes & FileAttributes.Directory) != 0) ||
+                (!verifyOnly && !expectFolder && (attributes & FileAttributes.ReadOnly) != 0))
+                throw new InvalidDataException($"更新目标与现有文件或目录冲突：{path}");
+        }
+        return Path.Combine(root, path);
+    }
+
+    private static void ValidateVersion(UpdateComponent component, Dictionary<string, string> files, string target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) throw new InvalidDataException("缺少目标版本。");
+        if (component == UpdateComponent.Launcher)
+        {
+            if (!files.TryGetValue("Cylearun.Launcher.exe", out string? exe) ||
+                !files.TryGetValue("Cylearun.Launcher.dll", out string? dll) ||
+                !files.TryGetValue("Cylearun.Core.dll", out string? core))
+                throw new InvalidDataException("客户端更新包缺少主程序或核心程序集。");
+            ValidateLauncher(exe, dll, core);
+            var version = ProductVersion(FileVersionInfo.GetVersionInfo(dll).ProductVersion);
+            if (version.Length == 0 || version != ProductVersion(target) ||
+                version != ProductVersion(FileVersionInfo.GetVersionInfo(core).ProductVersion))
+                throw new InvalidDataException("客户端更新包中的程序集版本与目标版本不符。");
+            return;
+        }
+        if (!files.TryGetValue("version", out string? marker) ||
+            IniDocument.LoadFile(marker).GetValue("DTA", "Version") != target)
+            throw new InvalidDataException("游戏更新包缺少 version 文件或其 [DTA] Version 与目标版本不符。");
+    }
+
+    private static string ProductVersion(string? version) =>
+        (version ?? "").Split('+')[0].TrimStart('v', 'V');
+
+    // Read metadata only. Never load executable code from a staged package.
+    private static void ValidateLauncher(string exe, string dll, string core)
+    {
+        try
+        {
+            var platform = Environment.Is64BitProcess ? Machine.Amd64 : Machine.I386;
+            using var host = new PEReader(File.OpenRead(exe));
+            if (host.PEHeaders.CoffHeader.Machine != platform || host.HasMetadata ||
+                host.PEHeaders.CoffHeader.Characteristics.HasFlag(Characteristics.Dll) ||
+                host.PEHeaders.PEHeader?.Subsystem != Subsystem.WindowsGui ||
+                new FileInfo(exe).Length > 16 * 1024 * 1024 ||
+                File.ReadAllBytes(exe).AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes("Cylearun.Launcher.dll\0")) < 0)
+                throw new InvalidDataException("启动器主程序的类型或位数不匹配。");
+
+            static MetadataReader Metadata(PEReader image, string name)
+            {
+                if (!image.HasMetadata) throw new BadImageFormatException();
+                var metadata = image.GetMetadataReader();
+                if (!metadata.IsAssembly || metadata.GetString(metadata.GetAssemblyDefinition().Name) != name)
+                    throw new BadImageFormatException();
+                return metadata;
+            }
+            using var launcher = new PEReader(File.OpenRead(dll));
+            if (launcher.PEHeaders.CoffHeader.Machine != platform)
+                throw new InvalidDataException("启动器程序集位数不匹配。");
+            var app = Metadata(launcher, "Cylearun.Launcher");
+            using var image = new PEReader(File.OpenRead(core));
+            var reader = Metadata(image, "Cylearun.Core");
+            var reference = app.AssemblyReferences.Select(h => app.GetAssemblyReference(h))
+                .Single(r => app.GetString(r.Name) == "Cylearun.Core");
+            if (reference.Version != reader.GetAssemblyDefinition().Version)
+                throw new InvalidDataException("启动器与核心程序集的版本不匹配。");
+            const string channel = "Cylearun.UpdateChannel";
+            using var expected = typeof(ComponentInstaller).Assembly.GetManifestResourceStream(channel);
+            if (expected == null) throw new InvalidDataException("更新程序未配置发布源。");
+            var handle = reader.ManifestResources.SingleOrDefault(h => reader.GetString(reader.GetManifestResource(h).Name) == channel);
+            if (handle.IsNil) throw new InvalidDataException("启动器缺少签名更新源。");
+            var resource = reader.GetManifestResource(handle);
+            if (!resource.Implementation.IsNil || resource.Offset > int.MaxValue)
+                throw new BadImageFormatException();
+            var resources = image.PEHeaders.CorHeader!.ResourcesDirectory;
+            var block = image.GetSectionData(resources.RelativeVirtualAddress);
+            var data = block.GetReader((int)resource.Offset, checked(4 + (int)expected.Length));
+            using var pin = new MemoryStream();
+            expected.CopyTo(pin);
+            if (data.ReadInt32() != pin.Length || !data.ReadBytes((int)pin.Length).AsSpan().SequenceEqual(pin.ToArray()))
+                throw new InvalidDataException("启动器更新源已更换，请使用完整安装包。");
+        }
+        catch (Exception error) when (error is BadImageFormatException or InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            throw new InvalidDataException("客户端更新包中的主程序或程序集格式错误。", error);
+        }
+    }
+
+    // Validate the Windows spelling even when a release is built or tested on another OS.
+    private static bool InvalidName(string part)
+    {
+        if (part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
+            part.Any(c => c < ' ' || "<>:\"|?*~".Contains(c))) return true;
+
+        string stem = part.Split('.')[0].TrimEnd().ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" or "CLOCK$" ||
+            (stem.Length == 4 && stem[..3] is "LPT" or "COM" && "0123456789¹²³".Contains(stem[3]));
+    }
+
+    private static void CheckComponent(string[] parts, bool directory, UpdateComponent component)
+    {
+        const StringComparison ignoreCase = StringComparison.OrdinalIgnoreCase;
+        string root = parts[0];
+#if DEVELOPER
+        if (component == UpdateComponent.Launcher && !directory && parts.Length == 1 &&
+            root.Equals("Cylearun.Diagnostics.dll", ignoreCase)) return;
+#endif
+        if (root.Equals("Game", ignoreCase) ||
+            (root.Equals("Maps", ignoreCase) && parts.Length > 1 && parts[1].Equals("Custom", ignoreCase)) ||
+            parts.Any(part => ProtectedNames.Contains(part) ||
+                              ProtectedSuffixes.Any(suffix => part.EndsWith(suffix, ignoreCase))) ||
+            (component == UpdateComponent.Launcher && (GameFiles.Contains(root) ||
+                (directory || parts.Length > 1 ? !LauncherFolders.Contains(root) :
+                    !LauncherExtensions.Contains(Path.GetExtension(root))))) ||
+            (component == UpdateComponent.Game && (root.StartsWith("Cylearun.Launcher.", ignoreCase) ||
+                                                   root.StartsWith("Cylearun.Core.", ignoreCase))))
+            throw new InvalidDataException($"更新包包含受保护的路径：{string.Join('/', parts)}");
+    }
+
+    // .NET 6 may stop inflating at the declared length without checking the ZIP checksum.
+    private static uint[] BuildCrcTable()
+    {
+        var table = new uint[256];
+        for (uint i = 0; i < table.Length; i++)
+        {
+            uint value = i;
+            for (int bit = 0; bit < 8; bit++)
+                value = (value >> 1) ^ ((value & 1) == 0 ? 0 : 0xedb88320u);
+            table[i] = value;
+        }
+        return table;
+    }
+
+    private static Dictionary<string, string> Stage(ZipArchive zip, string root, string work,
+        UpdateComponent component, bool verifyOnly)
+    {
+        if (zip.Entries.Count > 100_000) throw new InvalidDataException("更新包内的文件过多。");
+        long available = MaxExpandedBytes;
+        var buffer = new byte[128 * 1024];
+        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in zip.Entries)
+        {
+            string path = entry.FullName.Replace('\\', '/');
+            bool directory = path.EndsWith('/');
+            var attributes = (FileAttributes)entry.ExternalAttributes;
+            int unixType = (entry.ExternalAttributes >> 16) & 0xf000;
+            if ((attributes & FileAttributes.ReparsePoint) != 0 ||
+                (!directory && (attributes & FileAttributes.Directory) != 0) ||
+                (directory && entry.Length != 0) ||
+                (unixType != 0 && unixType != (directory ? 0x4000 : 0x8000)))
+                throw new InvalidDataException($"更新包包含链接或特殊文件：{path}");
+            if (directory) path = path[..^1];
+            string[] parts = path.Split('/');
+            if (path.Length > 240 || parts.Length > 32 || parts.Any(InvalidName))
+                throw new InvalidDataException($"更新包路径无效：{path}");
+            CheckComponent(parts, directory, component);
+            CheckDestination(root, path, directory, verifyOnly);
+            if (!paths.Add(path)) throw new InvalidDataException($"更新包路径重复：{path}");
+            if (directory) continue;
+            if (entry.Length < 0 || entry.Length > MaxFileBytes || entry.Length > available ||
+                (path.Equals("version", StringComparison.OrdinalIgnoreCase) && entry.Length > 1024 * 1024))
+                throw new InvalidDataException($"更新包解压大小超限：{path}");
+            available -= entry.Length;
+            string staged = Path.Combine(work, files.Count.ToString());
+            files.Add(path, staged);
+            using var input = entry.Open();
+            using var output = File.Open(staged, FileMode.CreateNew, FileAccess.Write);
+            long left = entry.Length;
+            uint crc = uint.MaxValue;
+            int count;
+            while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                left -= count;
+                if (left < 0) throw new InvalidDataException($"更新包中的文件大小与声明不符：{path}");
+                for (int i = 0; i < count; i++)
+                    crc = (crc >> 8) ^ CrcTable[(crc ^ buffer[i]) & 0xff];
+                output.Write(buffer, 0, count);
+            }
+            if (left != 0 || ~crc != entry.Crc32)
+                throw new InvalidDataException($"更新包中的文件不完整：{path}");
+        }
+        foreach (string path in paths)
+            for (int i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
+                if (files.ContainsKey(path[..i]))
+                    throw new InvalidDataException($"更新包中的文件和目录重名：{path}");
+        return files;
+    }
+}

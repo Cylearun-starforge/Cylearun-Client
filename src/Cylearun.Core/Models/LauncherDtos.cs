@@ -71,6 +71,7 @@ public sealed class LauncherSettings
     public string Clan { get; set; } = "<无战队>";
     public string Title { get; set; } = "<先锋>";
     public List<string> Watchlist { get; set; } = new();
+    public List<string> FavoriteMaps { get; set; } = new();
 
     public List<string> NewsFeedUrls { get; set; } = new()
     {
@@ -106,6 +107,8 @@ public sealed class LauncherSettings
 
 public sealed class NetworkMatchSessionConfig
 {
+    // Local-only identity of the Ready click captured with the launch snapshot.
+    public Services.RoomLaunchReadiness? GuestReady { get; internal init; }
     public string LocalPlayerName { get; init; } = string.Empty;
     public string TunnelIp { get; init; } = string.Empty;
     public int TunnelPort { get; init; }

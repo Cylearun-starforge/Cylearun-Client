@@ -3,6 +3,145 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
              Width="1920" Height="1080">
+    <UserControl.Resources>
+        <!-- The catalog's original custom thumbnail only contains a narrow fragment. -->
+        <Style x:Key="CampaignCover" TargetType="Image">
+            <Setter Property="Stretch" Value="UniformToFill"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Source" Value="{Binding CoverAsset, Converter={StaticResource AssetImg}}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CoverAsset}" Value="Extracted/Campaign/custom_campaign_bg.png">
+                    <Setter Property="Source" Value="{Binding Source='Home/info/A1.png', Converter={StaticResource AssetImg}}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="FanMissionCard" TargetType="ListBoxItem">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Width" Value="247.5"/>
+            <Setter Property="Height" Value="272"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding TitleZh, FallbackValue=空位}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Grid Width="220" Height="254" HorizontalAlignment="Left" Margin="9,0,0,0"
+                              Clip="M 0,39 L 48,0 220,0 220,215 172,254 0,254 Z" Background="#CA071E2E">
+                            <Image Style="{StaticResource CampaignCover}"/>
+                            <Rectangle>
+                                <Rectangle.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Color="#2105182A" Offset=".33"/>
+                                        <GradientStop Color="#FA020D16" Offset=".95"/>
+                                    </LinearGradientBrush>
+                                </Rectangle.Fill>
+                            </Rectangle>
+                            <StackPanel Margin="16,0,16,32" VerticalAlignment="Bottom">
+                                <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
+                                    <TextBlock Text="{Binding TitleEn, FallbackValue=NONE}" FontFamily="{DynamicResource FontEnMarske}" FontSize="17" Foreground="#BBEBFF"/>
+                                </Viewbox>
+                                <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0">
+                                    <TextBlock Text="{Binding TitleZh, FallbackValue=空位}" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White"/>
+                                </Viewbox>
+                            </StackPanel>
+                            <Path x:Name="Frame" Data="M 0,39 L 48,0 220,0 220,215 172,254 0,254 Z" Stroke="#B12EAFE3" StrokeThickness="4"/>
+                            <Path x:Name="Tick" Data="M 167,0 H 220 V 48 Z" Fill="#7FEAFF" Visibility="Collapsed"/>
+                            <Path x:Name="Check" Data="M 193,14 L 199,20 210,9" Stroke="#061621" StrokeThickness="3" Visibility="Collapsed"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Frame" Property="Stroke" Value="White"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsSelected" Value="True"/>
+                                    <Condition Property="IsEnabled" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Frame" Property="Stroke" Value="#7FEAFF"/>
+                                <Setter TargetName="Frame" Property="StrokeThickness" Value="7"/>
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value=".5"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding}" Value="{x:Null}">
+                    <Setter Property="IsEnabled" Value="False"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DifficultyChoice" TargetType="RadioButton">
+            <Setter Property="Command" Value="{Binding SetCampaignDifficultyCommand}"/>
+            <Setter Property="Height" Value="80"/>
+            <Setter Property="Width" Value="284"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="Clip" Value="M 0,26 L 34,0 H 284 V 54 L 250,80 H 0 Z"/>
+            <Setter Property="Background" Value="#B5081C2F"/>
+            <Setter Property="Foreground" Value="#BEE9FB"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid Background="{TemplateBinding Background}">
+                            <Rectangle x:Name="Tint" Fill="#96061A2D"/>
+                            <StackPanel VerticalAlignment="Center" Margin="24,0,26,0">
+                                <ContentPresenter/>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{TemplateBinding Tag}" FontFamily="{DynamicResource FontTitleZh}" FontSize="30"
+                                               Foreground="{TemplateBinding Foreground}"/>
+                                    <TextBlock Text="{TemplateBinding CommandParameter}" FontFamily="{DynamicResource FontEnMarske}"
+                                               VerticalAlignment="Bottom" FontSize="21" Margin="10,0,0,3" Foreground="#C4F3FF"/>
+                                </StackPanel>
+                            </StackPanel>
+                            <Path x:Name="Frame" Data="{TemplateBinding Clip}" Stroke="#AC39BEF1" StrokeThickness="3"/>
+                            <Path x:Name="Tick" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,15,17,0"
+                                  Data="M 0,8 L 6,14 19,0" Stroke="#BFFBFF" StrokeThickness="4" Visibility="Collapsed"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Tint" Property="Fill" Value="#7D016293"/>
+                                <Setter TargetName="Frame" Property="Stroke" Value="#7FEAFF"/>
+                                <Setter TargetName="Frame" Property="StrokeThickness" Value="6"/>
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Frame" Property="Stroke" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Frame" Property="Stroke" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="StoryDifficulty" TargetType="RadioButton" BasedOn="{StaticResource DifficultyChoice}">
+            <Setter Property="Width" Value="422"/>
+            <Setter Property="Height" Value="230"/>
+            <Setter Property="Margin" Value="0,0,0,22"/>
+            <Setter Property="Clip" Value="M 0,42 L 54,0 H 422 V 188 L 368,230 H 0 Z"/>
+            <Setter Property="Background">
+                <Setter.Value>
+                    <ImageBrush ImageSource="{Binding Source='Extracted/Campaign/diff_card_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill"/>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="CompactDifficultyPicker">
+            <StackPanel>
+                <RadioButton Style="{StaticResource DifficultyChoice}" CommandParameter="Easy" Tag="新手" AutomationProperties.Name="新手"
+                             IsChecked="{Binding SelectedCampaignDifficulty, Converter={StaticResource EqToBool}, ConverterParameter=Easy, Mode=OneWay}"/>
+                <RadioButton Style="{StaticResource DifficultyChoice}" CommandParameter="Normal" Tag="正常" AutomationProperties.Name="正常"
+                             IsChecked="{Binding SelectedCampaignDifficulty, Converter={StaticResource EqToBool}, ConverterParameter=Normal, Mode=OneWay}"/>
+                <RadioButton Style="{StaticResource DifficultyChoice}" CommandParameter="Hard" Tag="老兵" AutomationProperties.Name="老兵"
+                             IsChecked="{Binding SelectedCampaignDifficulty, Converter={StaticResource EqToBool}, ConverterParameter=Hard, Mode=OneWay}"/>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
     <Grid>
         <!-- ==================== SUB-PAGE 1: 战役主大厅 (matching preview_3.png) ==================== -->
         <Canvas Width="1920" Height="1080"
@@ -129,6 +268,7 @@
                                    Foreground="#E8F9FF" TextWrapping="Wrap" LineHeight="44"/>
                         <TextBlock Text="{Binding MainStoryCampaign.Description}" FontFamily="{DynamicResource FontBodyZh}" FontSize="19"
                                    Foreground="#A5D8E8" TextWrapping="Wrap" Margin="0,36,0,0" LineHeight="32"/>
+                        <TextBlock Text="{Binding StoryMissionStatus}" FontSize="22" Margin="0,28,0,0" Foreground="#90E6FF" TextWrapping="Wrap"/>
                     </StackPanel>
                     <StackPanel VerticalAlignment="Bottom" Margin="54,0,0,42" Orientation="Horizontal">
                         <TextBlock Text="新游戏" FontFamily="{DynamicResource FontTitleZh}" FontSize="44" Foreground="White"/>
@@ -136,67 +276,25 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Difficulty Selector Cards -->
-                <StackPanel Canvas.Left="1008" Canvas.Top="132" Width="460">
-                    <Button Command="{Binding SetCampaignDifficultyCommand}" CommandParameter="Easy"
-                            Height="210" Margin="0,0,0,24" Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0">
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border Background="#CC071A2B" BorderBrush="#8839BEF1" BorderThickness="2">
-                                    <Grid>
-                                        <Image Source="{Binding Source='Extracted/Campaign/diff_card_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Opacity="0.55"/>
-                                        <StackPanel Margin="28,24" VerticalAlignment="Center">
-                                            <TextBlock Text="适合刚接触 RTS 游戏的玩家，轻松体验剧情脉络。" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#D4EEF5" TextWrapping="Wrap"/>
-                                            <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
-                                                <TextBlock Text="新手" FontFamily="{DynamicResource FontTitleZh}" FontSize="36" Foreground="#5CE882"/>
-                                                <TextBlock Text="EASY" FontFamily="{DynamicResource FontEnMarske}" FontSize="22" Foreground="#B4F5C6" Margin="14,10,0,0"/>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
-
-                    <Button Command="{Binding SetCampaignDifficultyCommand}" CommandParameter="Normal"
-                            Height="210" Margin="0,0,0,24" Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0">
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border Background="#CC071A2B" BorderBrush="#FF39BEF1" BorderThickness="2">
-                                    <Grid>
-                                        <Image Source="{Binding Source='Extracted/Campaign/diff_card_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Opacity="0.65"/>
-                                        <StackPanel Margin="28,24" VerticalAlignment="Center">
-                                            <TextBlock Text="本游戏的标准挑战难度，兼具剧情沉浸与战术对抗。" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#D4EEF5" TextWrapping="Wrap"/>
-                                            <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
-                                                <TextBlock Text="正常" FontFamily="{DynamicResource FontTitleZh}" FontSize="36" Foreground="#39BEF1"/>
-                                                <TextBlock Text="NORMAL" FontFamily="{DynamicResource FontEnMarske}" FontSize="22" Foreground="#A5E4F5" Margin="14,10,0,0"/>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
-
-                    <Button Command="{Binding SetCampaignDifficultyCommand}" CommandParameter="Hard"
-                            Height="210" Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0">
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border Background="#CC071A2B" BorderBrush="#88FF5A4E" BorderThickness="2">
-                                    <Grid>
-                                        <Image Source="{Binding Source='Extracted/Campaign/diff_card_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Opacity="0.55"/>
-                                        <StackPanel Margin="28,24" VerticalAlignment="Center">
-                                            <TextBlock Text="适合熟练指挥官，敌方会针对你的行为作出精准反制！" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#D4EEF5" TextWrapping="Wrap"/>
-                                            <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
-                                                <TextBlock Text="老兵" FontFamily="{DynamicResource FontTitleZh}" FontSize="36" Foreground="#FF7A5E"/>
-                                                <TextBlock Text="HARD" FontFamily="{DynamicResource FontEnMarske}" FontSize="22" Foreground="#FFC8BA" Margin="14,10,0,0"/>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
+                <StackPanel Canvas.Left="1011" Canvas.Top="148">
+                    <RadioButton Style="{StaticResource StoryDifficulty}" CommandParameter="Easy" Tag="新手" Foreground="#74F29A"
+                                 AutomationProperties.Name="新手"
+                                 IsChecked="{Binding SelectedCampaignDifficulty, Converter={StaticResource EqToBool}, ConverterParameter=Easy, Mode=OneWay}">
+                        <TextBlock Text="适合刚接触 RTS 游戏的玩家，轻松体验剧情脉络。" FontFamily="{DynamicResource FontBodyZh}"
+                                   FontSize="21" LineHeight="33" Foreground="White" TextWrapping="Wrap" Margin="0,0,18,34"/>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource StoryDifficulty}" CommandParameter="Normal" Tag="正常" Foreground="#86E2FF"
+                                 AutomationProperties.Name="正常"
+                                 IsChecked="{Binding SelectedCampaignDifficulty, Converter={StaticResource EqToBool}, ConverterParameter=Normal, Mode=OneWay}">
+                        <TextBlock Text="本游戏的标准挑战难度，兼具剧情沉浸与战术对抗。" FontFamily="{DynamicResource FontBodyZh}"
+                                   FontSize="21" LineHeight="33" Foreground="White" TextWrapping="Wrap" Margin="0,0,18,34"/>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource StoryDifficulty}" CommandParameter="Hard" Tag="老兵" Foreground="#FF9685"
+                                 AutomationProperties.Name="老兵"
+                                 IsChecked="{Binding SelectedCampaignDifficulty, Converter={StaticResource EqToBool}, ConverterParameter=Hard, Mode=OneWay}">
+                        <TextBlock Text="适合熟练指挥官，敌方会针对你的行为作出精准反制！" FontFamily="{DynamicResource FontBodyZh}"
+                                   FontSize="21" LineHeight="33" Foreground="White" TextWrapping="Wrap" Margin="0,0,18,34"/>
+                    </RadioButton>
                 </StackPanel>
 
                 <!-- Start New Campaign -->
@@ -285,17 +383,13 @@
                         <TextBlock Text="战役简介" FontFamily="{DynamicResource FontTitleZh}" FontSize="24" Foreground="#7FE3FF" Margin="0,0,0,18"/>
                         <TextBlock Text="{Binding SelectedDlc.Description}" FontFamily="{DynamicResource FontBodyZh}" FontSize="22"
                                    Foreground="#E2F4FA" TextWrapping="Wrap" LineHeight="38"/>
+                        <TextBlock Text="{Binding DlcMissionStatus}" Margin="0,30,0,0" FontSize="22" Foreground="#90E6FF" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
 
                 <!-- Right Difficulty & Start -->
                 <StackPanel Canvas.Left="1496" Canvas.Top="272" Width="304">
-                    <Button Content="新手  EASY" Style="{StaticResource HudPillButtonStyle}" Height="74" FontSize="22" Margin="0,0,0,14"
-                            Command="{Binding SetCampaignDifficultyCommand}" CommandParameter="Easy"/>
-                    <Button Content="正常  NORMAL" Style="{StaticResource HudPillButtonStyle}" Height="74" FontSize="22" Margin="0,0,0,14"
-                            Command="{Binding SetCampaignDifficultyCommand}" CommandParameter="Normal"/>
-                    <Button Content="老兵  HARD" Style="{StaticResource HudPillButtonStyle}" Height="74" FontSize="22" Margin="0,0,0,34"
-                            Command="{Binding SetCampaignDifficultyCommand}" CommandParameter="Hard"/>
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CompactDifficultyPicker}" Margin="0,0,0,50"/>
 
                     <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="96"
                             Command="{Binding StartCampaignCommand}" CommandParameter="{Binding SelectedDlc}">
@@ -316,7 +410,7 @@
             </Canvas>
         </Grid>
 
-        <!-- ==================== SUB-PAGE 4: 选关档案库 / 非官方战役 ==================== -->
+        <!-- ==================== SUB-PAGE 4: 选关档案库 ==================== -->
         <Grid Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=Archives}">
             <Rectangle Fill="#DC040E18" Margin="-1200,-600,-1200,-600"/>
             <Grid Margin="140,86,140,86">
@@ -329,32 +423,63 @@
                     <TextBlock Text="选关档案库" FontFamily="{DynamicResource FontTitleZh}" FontSize="40" Foreground="White"/>
                     <TextBlock Text="ARCHIVES" FontFamily="{DynamicResource FontEnMarske}" FontSize="24" Foreground="#9CE2F5" Margin="14,10,0,0"/>
                 </StackPanel>
-                <ItemsControl Grid.Row="1" ItemsSource="{Binding ArchiveMissions}" Margin="0,16">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><UniformGrid Columns="2" Rows="2"/></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Background="#CC071828" BorderBrush="#8839BEF1" BorderThickness="1" Margin="10" Padding="24">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="260"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Image Source="{Binding CoverAsset, Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="0,0,22,0"/>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding TitleEn}" FontFamily="{DynamicResource FontEnMarske}" FontSize="15" Foreground="#7FE3FF"/>
-                                        <TextBlock Text="{Binding TitleZh}" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" Margin="0,4,0,10"/>
-                                        <TextBlock Text="{Binding Description}" FontFamily="{DynamicResource FontBodyZh}" FontSize="17" Foreground="#CBEAF5" TextWrapping="Wrap"/>
-                                        <Button Content="启动该关卡" Style="{StaticResource HudPillButtonStyle}" HorizontalAlignment="Left" Margin="0,16,0,0"
-                                                Command="{Binding DataContext.StartCampaignCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}"/>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <TextBlock Text="{Binding ArchiveSummary}" Foreground="#ABDFF6" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="22"/>
+                <Grid Grid.Row="1" Margin="0,16,0,24">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="616"/><ColumnDefinition/><ColumnDefinition Width="304"/></Grid.ColumnDefinitions>
+                    <ListBox x:Name="MissionList" ItemsSource="{Binding ArchiveMissions}" SelectedItem="{Binding SelectedArchive}"
+                             Background="#E0081929" BorderBrush="#8839BEF1" BorderThickness="1" Padding="10"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="战役关卡">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Row" Background="#BB0C2236" BorderBrush="Transparent" BorderThickness="4,0,0,0" Padding="19,11" Margin="0,0,0,5">
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Problem}" Foreground="#FFD481" FontSize="16" VerticalAlignment="Center"/>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Chapter}" FontSize="16" Foreground="#91C5E1" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Title}" FontFamily="{DynamicResource FontTitleZh}" FontSize="23"
+                                                                   Foreground="White" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Row" Property="Background" Value="#D2113A53"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Row" Property="Background" Value="#EA11506C"/>
+                                                    <Setter TargetName="Row" Property="BorderBrush" Value="#73ECFF"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                    </ListBox>
+                    <Grid Grid.Column="1" Margin="22,0,32,0">
+                        <Image Source="{Binding Source='Extracted/Campaign/briefing_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill"/>
+                        <Border Background="#CD061421" BorderBrush="#8839BEF1" BorderThickness="1" Padding="40">
+                            <DockPanel DataContext="{Binding SelectedArchive}">
+                                <TextBlock DockPanel.Dock="Top" Text="{Binding Chapter}" FontSize="23" Foreground="#86E5FF" TextWrapping="Wrap"/>
+                                <TextBlock DockPanel.Dock="Top" Text="{Binding Title}" FontFamily="{DynamicResource FontTitleZh}" FontSize="38"
+                                           Foreground="White" Margin="0,12,0,30" TextWrapping="Wrap"/>
+                                <TextBlock DockPanel.Dock="Bottom" Text="{Binding Problem}" Foreground="#FFD481" FontSize="20"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <TextBlock Text="{Binding Briefing}" FontFamily="{DynamicResource FontBodyZh}" FontSize="23"
+                                               LineHeight="40" Foreground="#D3EBF5" TextWrapping="Wrap"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CompactDifficultyPicker}"/>
+                        <Button Content="启动该关卡" Style="{StaticResource HudPillButtonStyle}" Height="70" FontSize="26"
+                                Margin="0,32,0,0" Command="{Binding StartCampaignCommand}" CommandParameter="{Binding SelectedArchive}"/>
+                    </StackPanel>
+                </Grid>
                 <controls:AlphaImageButton Grid.Row="2" HorizontalAlignment="Right" Style="{StaticResource TacticalBackButtonStyle}"
                         Command="{Binding SetCampaignSubPageCommand}" CommandParameter="Hub">
                     <StackPanel>
@@ -365,45 +490,110 @@
             </Grid>
         </Grid>
 
+        <!-- 自定义战役界面, relative to the PSD's 1920×1080 safe frame. -->
         <Grid Visibility="{Binding CampaignSubPage, Converter={StaticResource EqToVis}, ConverterParameter=FanMissions}">
-            <Rectangle Fill="#DC040E18" Margin="-1200,-600,-1200,-600"/>
-            <Grid Margin="140,86,140,86">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="70"/>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="110"/>
-                </Grid.RowDefinitions>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="非官方战役" FontFamily="{DynamicResource FontTitleZh}" FontSize="40" Foreground="White"/>
-                    <TextBlock Text="FAN MISSIONS" FontFamily="{DynamicResource FontEnMarske}" FontSize="24" Foreground="#9CE2F5" Margin="14,10,0,0"/>
+            <Rectangle Fill="#CC040E18" Margin="-1200,-600,-1200,-600"/>
+            <Canvas Width="1920" Height="1080">
+                <ListBox Canvas.Left="198" Canvas.Top="77" Width="743" Height="272"
+                         ItemsSource="{Binding FanMissionSlots}" SelectedItem="{Binding SelectedFanMission, Mode=TwoWay}"
+                         ItemContainerStyle="{StaticResource FanMissionCard}" Background="Transparent"
+                         BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="非官方战役">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+
+                <Grid Canvas.Left="1348" Canvas.Top="184" Width="509" Height="69">
+                    <Path Data="M 0,26 L 28,0 H 509 V 69 H 0 Z">
+                        <Path.Fill>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#AD0C71AA" Offset="0"/>
+                                <GradientStop Color="#00125288" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Path.Fill>
+                    </Path>
+                    <StackPanel Orientation="Horizontal" Margin="25,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="非官方战役" FontFamily="{DynamicResource FontTitleZh}" FontSize="46" Foreground="White"/>
+                        <TextBlock Text="CUSTOM" FontFamily="{DynamicResource FontEnMarske}" FontSize="33" Margin="12,12,0,0" Foreground="#B0ECFF"/>
+                    </StackPanel>
+                </Grid>
+
+                <Grid Canvas.Left="171" Canvas.Top="371" Width="760" Height="661" Background="#D6041423"
+                      Clip="M 0,42 L 54,0 H 760 V 619 L 706,661 H 0 Z">
+                    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Text="暂无非官方战役"
+                               FontFamily="{DynamicResource FontTitleZh}" Foreground="#8AC2D8" FontSize="32">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedFanMission}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Image DataContext="{Binding SelectedFanMission}" Style="{StaticResource CampaignCover}"/>
+                    <Rectangle>
+                        <Rectangle.Fill>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#08051725" Offset=".48"/>
+                                <GradientStop Color="#F905111D" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Rectangle.Fill>
+                    </Rectangle>
+                    <StackPanel VerticalAlignment="Bottom" Margin="58,0,58,68" Visibility="{Binding SelectedFanMission, Converter={StaticResource NotEmptyToVis}}">
+                        <TextBlock Text="{Binding SelectedFanMission.TitleEn}" FontFamily="{DynamicResource FontEnMarske}" FontSize="28" Foreground="#BAEBFA"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,10,0,0">
+                            <TextBlock Text="{Binding SelectedFanMission.TitleZh}" FontFamily="{DynamicResource FontTitleZh}" FontSize="60" Foreground="White"/>
+                        </Viewbox>
+                    </StackPanel>
+                    <Path Data="M 0,42 L 54,0 H 760 V 619 L 706,661 H 0 Z" Stroke="#42BDE5" StrokeThickness="4"/>
+                </Grid>
+                <Grid Canvas.Left="978" Canvas.Top="371" Width="484" Height="661" Background="#D6071827"
+                      Visibility="{Binding SelectedFanMission, Converter={StaticResource NotEmptyToVis}}"
+                      Clip="M 0,42 L 54,0 H 484 V 619 L 430,661 H 0 Z">
+                    <Path Data="M 0,42 L 54,0 H 484 V 619 L 430,661 H 0 Z" Stroke="#42BDE5" StrokeThickness="4"/>
+                    <StackPanel Margin="34,58,34,0">
+                        <TextBlock Text="战役简介" FontFamily="{DynamicResource FontTitleZh}" FontSize="29" Foreground="#91EAFF"/>
+                        <TextBlock Text="{Binding SelectedFanMission.Description}" FontFamily="{DynamicResource FontBodyZh}" FontSize="25"
+                                   TextWrapping="Wrap" LineHeight="42" Margin="0,19,0,38" Foreground="#F2FBFF"/>
+                        <Rectangle Fill="#5044BFEC" Height="1" Margin="0,0,0,23"/>
+                        <DockPanel>
+                            <TextBlock Text="作者" Foreground="#8AC2D8" FontSize="21" FontFamily="{DynamicResource FontBodyZh}" Width="90"/>
+                            <TextBlock Text="{Binding SelectedFanMission.Author}" FontFamily="{DynamicResource FontEnAgency}" FontSize="23" Foreground="#E0F4FA"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,12,0,0">
+                            <TextBlock Text="版本" Foreground="#8AC2D8" FontSize="21" FontFamily="{DynamicResource FontBodyZh}" Width="90"/>
+                            <TextBlock Text="{Binding SelectedFanMission.VersionTag}" FontFamily="{DynamicResource FontEnAgency}" FontSize="23" Foreground="#E0F4FA"/>
+                        </DockPanel>
+                    </StackPanel>
+                    <TextBlock Text="未找到关卡文件，暂时无法启动。" Visibility="{Binding CanStartFanMission, Converter={StaticResource InvBoolToVis}}"
+                               VerticalAlignment="Bottom" Margin="34,0,34,60" TextWrapping="Wrap"
+                               FontFamily="{DynamicResource FontBodyZh}" Foreground="#FFD481" LineHeight="34" FontSize="22"/>
+                </Grid>
+
+                <StackPanel Canvas.Left="1496" Canvas.Top="272" Width="284" Visibility="{Binding SelectedFanMission, Converter={StaticResource NotEmptyToVis}}">
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CompactDifficultyPicker}" Margin="0,0,0,50"/>
+                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="96"
+                                               IsEnabled="{Binding CanStartFanMission}"
+                                               Command="{Binding StartCampaignCommand}" CommandParameter="{Binding SelectedFanMission}">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="开始游戏" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White" HorizontalAlignment="Center"/>
+                            <TextBlock Text="-S-T-A-R-T-" FontFamily="{DynamicResource FontEnMarske}" FontSize="19" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </controls:AlphaImageButton>
                 </StackPanel>
-                <ItemsControl Grid.Row="1" ItemsSource="{Binding FanMissions}" Margin="0,16">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Background="#CC071828" BorderBrush="#8839BEF1" BorderThickness="1" Margin="0,0,0,18" Padding="24">
-                                <DockPanel>
-                                    <Image DockPanel.Dock="Left" Source="{Binding CoverAsset, Converter={StaticResource AssetImg}}" Width="320" Height="170" Stretch="UniformToFill" Margin="0,0,26,0"/>
-                                    <Button DockPanel.Dock="Right" Content="启动任务" Style="{StaticResource HudPillButtonStyle}" Height="56" Width="150" VerticalAlignment="Center"
-                                            Command="{Binding DataContext.StartCampaignCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding}"/>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding TitleEn}" FontFamily="{DynamicResource FontEnMarske}" FontSize="15" Foreground="#7FE3FF"/>
-                                        <TextBlock Text="{Binding TitleZh}" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White" Margin="0,4,0,8"/>
-                                        <TextBlock Text="{Binding Description}" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#CBEAF5" TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                </DockPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <controls:AlphaImageButton Grid.Row="2" HorizontalAlignment="Right" Style="{StaticResource TacticalBackButtonStyle}"
-                        Command="{Binding SetCampaignSubPageCommand}" CommandParameter="Hub">
+
+                <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+                                           Command="{Binding SetCampaignSubPageCommand}" CommandParameter="Hub">
                     <StackPanel>
                         <TextBlock Text="返回战役列表" FontFamily="{DynamicResource FontTitleZh}" FontSize="26" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                     </StackPanel>
                 </controls:AlphaImageButton>
-            </Grid>
+            </Canvas>
         </Grid>
     </Grid>
 </UserControl>

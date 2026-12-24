@@ -17,7 +17,7 @@ namespace Cylearun.Launcher.Controls;
 /// </summary>
 public class AlphaImageButton : Button
 {
-#if DEBUG
+#if DEBUG || DEVELOPER
     public static bool ShowDebugWireframe { get; private set; }
     public static event EventHandler? DebugWireframeChanged;
 
@@ -138,13 +138,13 @@ public class AlphaImageButton : Button
         PreviewMouseLeftButtonDown += (_, _) => AnimatePress(true);
         PreviewMouseLeftButtonUp += (_, _) => AnimatePress(false);
 
-#if DEBUG
+#if DEBUG || DEVELOPER
         Loaded += (_, _) => DebugWireframeChanged += OnDebugWireframeChanged;
         Unloaded += (_, _) => DebugWireframeChanged -= OnDebugWireframeChanged;
 #endif
     }
 
-#if DEBUG
+#if DEBUG || DEVELOPER
     private void OnDebugWireframeChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(new Action(InvalidateVisual));
 #endif
@@ -228,14 +228,14 @@ public class AlphaImageButton : Button
         if (ActualWidth > 0 && ActualHeight > 0)
         {
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
-#if DEBUG
+#if DEBUG || DEVELOPER
             if (ShowDebugWireframe)
                 DrawDebugOutline(dc);
 #endif
         }
     }
 
-#if DEBUG
+#if DEBUG || DEVELOPER
     private void DrawDebugOutline(DrawingContext dc)
     {
         var rectPen = new Pen(new SolidColorBrush(Color.FromArgb(90, 255, 80, 80)), 1.0);

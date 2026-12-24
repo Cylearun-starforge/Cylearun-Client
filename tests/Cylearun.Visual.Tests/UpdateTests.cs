@@ -1,0 +1,75 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using static Cylearun.Visual.Tests.VisualTestRun;
+
+namespace Cylearun.Visual.Tests;
+
+[TestClass]
+public class UpdateTests
+{
+#if DEVELOPER
+    [TestMethod]
+    public void DeveloperCenterIdentifiesTheLauncherOnlyChannelAndExplainsCancellation()
+    {
+        var text = File.ReadAllText(Path.Combine(Output, "DeveloperPolicy.txt"));
+        StringAssert.Contains(text, "GitHub Releases");
+        StringAssert.Contains(text, "仅更新启动器");
+        StringAssert.Contains(text, "取消");
+    }
+
+    [TestMethod]
+    public void OnlyAnIdleHomeStartsTheFiveSecondCountdownAndClosingThePanelCancelsIt()
+    {
+        CollectionAssert.AreEqual(new[]
+        {
+            "True,False,False,True", "False,True,False,False", "False,True,False,False", "False,True,False,False"
+        }, File.ReadAllLines(Path.Combine(Output, "DeveloperRestart.txt")));
+    }
+
+    [DataTestMethod]
+    [DataRow("DeveloperBusy.txt")]
+    [DataRow("DeveloperStale.txt")]
+    public void BusySessionsAndInvalidNewSignaturesNeverStartAnAutomaticDownload(string result)
+    {
+        foreach (string row in File.ReadAllLines(Path.Combine(Output, result)))
+            Assert.AreEqual("0,False,99.0.0", row);
+    }
+
+    [TestMethod]
+    public void DeveloperStartupShowsACancellableDownloadAndCancellationDiscardsThePackage()
+    {
+        Assert.AreEqual("1,True,False,False", File.ReadAllText(Path.Combine(Output, "DeveloperCancel.txt")));
+    }
+#endif
+    [TestMethod]
+    public void UpdateDiagnosticsRecordOfflineFailureAndInterruptedInstallWithoutNetworkDetails()
+    {
+        var rows = File.ReadAllLines(Path.Combine(Output, "UpdateSupport.txt"));
+        CollectionAssert.AreEqual(new[] { "UpdateCheckFailed", "UpdateInterrupted", "UpdateInterrupted" },
+            rows.Select(row => row.Split(' ')[2]).ToArray());
+        Assert.IsFalse(rows.Any(row => row.Contains("example.invalid") || row.Contains("private")));
+    }
+
+    [DataTestMethod]
+    [DataRow("RecoveryAvailable", "可继续 True", "有修复指引 False")]
+    [DataRow("RecoveryBlocked", "可继续 False", "有修复指引 True")]
+    public void InterruptedOptionalInstallBlocksPlayAndProtectsTheCache(string state, string resume, string guidance)
+    {
+        CollectionAssert.AreEqual(new[]
+        {
+            "启动提示 True", "禁止开局 True", "检查更新 False", resume, "提供下载 False", guidance
+        }, File.ReadAllLines(Path.Combine(Output, state + ".txt")));
+    }
+
+    [TestMethod]
+    public void ExistingClientChecksNewerVerifiedPolicyBeforeLaunching()
+    {
+        Assert.AreEqual("拦截 True v0.4.2.05.D", File.ReadAllText(Path.Combine(Output, "SecondWindow.txt")));
+    }
+
+    [TestMethod]
+    public void CachedRequiredGameUpdateInterceptsPlayWhenOffline()
+    {
+        CollectionAssert.AreEqual(new[] { "战役打开更新 True", "遭遇战打开更新 True", "目标版本 v0.4.2.05.D", "预警 True" },
+            File.ReadAllLines(Path.Combine(Output, "RequiredUpdate.txt")));
+    }
+}

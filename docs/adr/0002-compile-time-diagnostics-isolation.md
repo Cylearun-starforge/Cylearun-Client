@@ -1,6 +1,6 @@
 # Compile-Time Isolation of the Diagnostics Module
 
-Developer diagnostics (game path/protocol overrides, `spawn.ini` inspection and export, external `.SAV` loading, raw IRC traffic console, `#cncnet-yr` channel switching, offline demo rooms, and polygon hit-test wireframes) live in a separate `Cylearun.Diagnostics` assembly referenced by `Cylearun.Launcher` strictly when `'$(Configuration)' == 'Debug'`. Standard WPF XAML files do not support `#if DEBUG`, and runtime visibility flags still ship developer code, BAML resources, and Windows Forms dialog dependencies inside public releases.
+The launcher references the separate `Cylearun.Diagnostics` assembly only in `Debug` and `Developer`. The assembly compiles one WPF window for the selected build. This keeps programmer controls, BAML resources, and Windows Forms dependencies out of the MOD developer build.
 
 ## Considered Options
 - **Runtime `IsDebugMode` flag with `Ctrl+Shift+F12` toggle (previous approach)**: Dropped because it shipped developer UI, `UseWindowsForms`, and override logic inside `Release` binaries and risked exposing technical clutter to players.
@@ -8,5 +8,6 @@ Developer diagnostics (game path/protocol overrides, `spawn.ini` inspection and 
 
 ## Consequences
 - `dotnet publish -c Release` ships zero diagnostic code, zero diagnostic BAML, and zero `System.Windows.Forms` dependency in `Cylearun.Launcher`.
-- CI builds and publishes `-c Release` only; developers verify `-c Debug` locally.
-- Debug integration relies on a minimal `partial void AttachDiagnostics(MainWindow window)` hook kept in `*.Diagnostics.cs` files excluded outside `Debug`.
+- `dotnet build -c Developer` enables optimizations and omits PDB files. It works without an update channel. F12 opens a read-only `spawn.ini` preview that can be copied or exported to a new text file. An optional overlay shows polygon hit-test outlines. The launcher ignores custom launch commands saved by a Debug build.
+- Only `Debug` offers game path and launch protocol overrides, external save loading, raw IRC traffic, official YR channel switching and offline demo rooms.
+- The launcher excludes `*.Diagnostics.cs` from the player build. Its partial `AttachDiagnostics` hook compiles away in that configuration.

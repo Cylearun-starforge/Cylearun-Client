@@ -37,12 +37,16 @@ jobs:
       RELEASE_TAG: ${{ inputs.version }}
       IS_DRAFT: ${{ inputs.draft }}
       IS_PRERELEASE: ${{ inputs.prerelease }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Validate version and ensure release does not already exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+          if ($env:IS_PRERELEASE -ne "true" -and !$env:RELEASE_TAG.Contains('-') -and $env:GITHUB_REF -cne "refs/heads/main") {
+              throw "含开发者签名的正式发行请从主分支 main 构建。"
+          }
+          if ($env:RELEASE_TAG -cnotmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$') {
               throw "无效的版本号 '$env:RELEASE_TAG'。请使用类似 v0.1.0 或 v0.2.0-beta.1 的语义化版本 Tag。"
           }
           $viewOut = & gh release view "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" 2>&1
@@ -60,6 +64,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET 6.0 SDK
         uses: actions/setup-dotnet@v4
@@ -72,10 +77,6 @@ jobs:
 
       - name: Build Win7-11 release packages
         shell: pwsh
-        # 未来若启用签名私钥或 .cypak 内容密钥，可在 release Environment Secrets 中添加并通过 env: 注入，例如：
-        # env:
-        #   CYLEARUN_SIGNING_PRIVATE_KEY: ${{ secrets.CYLEARUN_SIGNING_PRIVATE_KEY }}
-        #   CYLEARUN_CYPAK_KEY: ${{ secrets.CYLEARUN_CYPAK_KEY }}
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Version "$env:RELEASE_TAG"
           $requiredFiles = @(
@@ -95,7 +96,30 @@ jobs:
               Write-Host "Verified $file ($($info.Length) bytes)"
           }
 
+      - name: Test and build the MOD developer channel
+        if: ${{ !inputs.prerelease && !contains(inputs.version, '-') }}
+        shell: pwsh
+        run: |
+          dotnet test CylearunClient.sln -c Developer --nologo
+          if ($LASTEXITCODE) { throw 'Developer tests failed' }
+          ./scripts/build_developer.ps1 -Version 0.3.0-dev.1 -Destination dist/Developer-Baseline
+          ./scripts/build_developer.ps1 -Version $env:RELEASE_TAG.Substring(1) -Destination dist/Developer
+
+      - name: Sign the Developer launcher catalog
+        if: ${{ !inputs.prerelease && !contains(inputs.version, '-') }}
+        shell: pwsh
+        env:
+          DEVELOPER_RELEASE_PKCS8: ${{ secrets.DEVELOPER_RELEASE_PKCS8 }}
+        run: ./scripts/sign_developer.ps1 -Tag $env:RELEASE_TAG -Directory dist/Developer
+
+      - name: Rehearse a local upgrade before uploading
+        if: ${{ !inputs.prerelease && !contains(inputs.version, '-') }}
+        shell: pwsh
+        run: ./scripts/test_developer_update.ps1 -Baseline dist/Developer-Baseline -Release dist/Developer
+
       - name: Create GitHub Release and upload packages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
           $shaContent = (Get-Content "dist/SHA256SUMS.txt" -Raw).Trim()
@@ -127,10 +151,15 @@ jobs:
               "--generate-notes",
               "--notes", $notesHeader
           )
+          if ($env:IS_PRERELEASE -ne "true" -and !$env:RELEASE_TAG.Contains('-')) {
+              $argsList += @("dist/Developer/Developer-win-x64.zip", "dist/Developer/Developer-win-x64.signed")
+              $notesHeader += "`n`nDeveloper-win-x64.zip 和 .signed 仅用于已安装的 MOD 开发者版自动更新。首次安装请使用制作组提供的完整开发者包。"
+              $argsList[$argsList.IndexOf("--notes") + 1] = $notesHeader
+          }
           if ($env:IS_DRAFT -eq "true") {
               $argsList += "--draft"
           }
-          if ($env:IS_PRERELEASE -eq "true") {
+          if ($env:IS_PRERELEASE -eq "true" -or $env:RELEASE_TAG.Contains('-')) {
               $argsList += "--prerelease"
           }
 

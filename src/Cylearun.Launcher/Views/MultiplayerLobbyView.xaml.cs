@@ -12,6 +12,18 @@ public partial class MultiplayerLobbyView : UserControl
         InitializeComponent();
     }
 
+    private void OnRoomMapClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel { IsRoomHost: true } vm) return;
+        vm.ResetMapFilter();
+        vm.IsMapSelectOpen = true;
+    }
+
+    private void OnRoomIntelligenceClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel { SelectedMap: not null } vm) vm.IsSatelliteOpen = true;
+    }
+
     private void OnToggleFriendsClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel vm)

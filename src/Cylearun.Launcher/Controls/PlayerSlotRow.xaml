@@ -72,6 +72,9 @@
     <!-- 自定义游戏.psd / 玩家信息. Origin (136,142), including the frame glows.
          Nameplate and faction overlap by 8px. The rank sits on their seam. -->
     <Viewbox Stretch="Uniform">
+        <Viewbox.Resources>
+            <ResourceDictionary Source="SlotSelectors.xaml"/>
+        </Viewbox.Resources>
         <Canvas Width="683" Height="121">
             <Grid AutomationProperties.AutomationId="NameCard" Canvas.Left="101" Canvas.Top="6" Width="295" Height="110">
                 <Image Source="{Binding CardAsset, Converter={StaticResource AssetImg}}"
@@ -79,12 +82,41 @@
                        Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
                 <Image Source="{Binding Source='User/info_card_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
                 <Canvas Visibility="{Binding IsHuman, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Canvas.Left="22" Canvas.Top="16" Width="180" Style="{StaticResource SlotName}"
-                               Text="{Binding DisplayName}" ToolTip="{Binding DisplayName}"/>
-                    <TextBlock Canvas.Left="24" Canvas.Top="52" Width="212" Text="{Binding Clan}"
-                               FontFamily="{DynamicResource FontBodyZh}" FontSize="20" Foreground="#E0F4FC" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock Canvas.Left="24" Canvas.Top="77" Width="212" Text="{Binding Title}"
-                               FontFamily="{DynamicResource FontBodyZh}" FontSize="20" Foreground="#C9EBF5" TextTrimming="CharacterEllipsis"/>
+                    <Viewbox Canvas.Left="22" Canvas.Top="16" MaxWidth="180" Height="36" StretchDirection="DownOnly"
+                             Visibility="{Binding IsRoomSlot, Converter={StaticResource BoolToVis}}"
+                             ToolTip="{Binding DisplayName}" ToolTipService.ShowOnDisabled="True">
+                        <TextBlock MaxWidth="305" Style="{StaticResource SlotName}" Text="{Binding DisplayName}"/>
+                    </Viewbox>
+                    <Canvas Visibility="{Binding IsRoomSlot, Converter={StaticResource InvBoolToVis}}">
+                        <TextBlock Canvas.Left="22" Canvas.Top="16" Width="180" Style="{StaticResource SlotName}"
+                                   Text="{Binding DisplayName}" ToolTip="{Binding DisplayName}"/>
+                        <TextBlock Canvas.Left="24" Canvas.Top="52" Width="212" Text="{Binding Clan}"
+                                   FontFamily="{DynamicResource FontBodyZh}" FontSize="20" Foreground="#E0F4FC" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Canvas.Left="24" Canvas.Top="77" Width="212" Text="{Binding Title}"
+                                   FontFamily="{DynamicResource FontBodyZh}" FontSize="20" Foreground="#C9EBF5" TextTrimming="CharacterEllipsis"/>
+                    </Canvas>
+                    <StackPanel Canvas.Left="24" Canvas.Top="63" Orientation="Horizontal" TextElement.FontSize="19"
+                                Visibility="{Binding IsRoomSlot, Converter={StaticResource BoolToVis}}">
+                        <TextBlock>
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="未准备"/>
+                                    <Setter Property="Foreground" Value="#FFCC78"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Model.IsReady}" Value="True">
+                                            <Setter Property="Text" Value="已准备"/>
+                                            <Setter Property="Foreground" Value="#73F3BB"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsHost}" Value="True">
+                                            <Setter Property="Text" Value="房主"/>
+                                            <Setter Property="Foreground" Value="#83E8FF"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding PingText}" Margin="22,0,0,0" Foreground="#DEF3FF"/>
+                    </StackPanel>
                 </Canvas>
                 <Canvas Visibility="{Binding IsBot, Converter={StaticResource BoolToVis}}">
                     <Button Canvas.Left="22" Canvas.Top="16" Style="{StaticResource SlotButton}"
@@ -122,27 +154,26 @@
                 </Grid>
             </Button>
 
-            <!-- Rank stays framed for a computer or an empty slot. -->
-            <Grid AutomationProperties.AutomationId="Rank" Canvas.Left="347" Canvas.Top="18" Width="89" Height="88" IsHitTestVisible="False">
+            <!-- This display area straddles both cards. Its full bounds shield their hit targets. -->
+            <Grid AutomationProperties.AutomationId="Rank" Canvas.Left="347" Canvas.Top="18" Width="89" Height="88"
+                  Background="Transparent" MouseLeftButtonDown="OnBadgePressed">
                 <Border Background="#BF04101A" Margin="9"/>
                 <Image AutomationProperties.AutomationId="RankIcon" Source="{Binding Source='User/level.png', Converter={StaticResource AssetImg}}"
                        Width="69" Height="69" Visibility="{Binding IsHuman, Converter={StaticResource BoolToVis}}"/>
                 <Image Source="{Binding Source='Extracted/Skirmish/rank_frame.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
             </Grid>
 
-            <Button AutomationProperties.AutomationId="Team" Canvas.Left="307" Canvas.Top="8" Width="34" Height="55" ToolTip="队伍"
-                    Style="{StaticResource SlotButton}" Command="{Binding CycleTeamCommand}"
-                    Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}">
-                <Grid>
-                    <Image Source="{Binding TeamAsset, Converter={StaticResource AssetImg}}" Stretch="Fill"
-                           Visibility="{Binding HasTeam, Converter={StaticResource BoolToVis}}"/>
-                    <Border Background="#99081B2B" BorderBrush="#6639BEF1" BorderThickness="1"
-                            Width="26" Height="26" VerticalAlignment="Top" Margin="0,6,0,0"
-                            Visibility="{Binding HasTeam, Converter={StaticResource InvBoolToVis}}">
-                        <TextBlock Text="-" Foreground="#88C8DC" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                </Grid>
-            </Button>
+            <Grid Canvas.Left="307" Canvas.Top="8" Width="34" Height="55"
+                  Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}">
+                <Image Source="{Binding TeamAsset, Converter={StaticResource AssetImg}}" Stretch="Fill"
+                       Visibility="{Binding HasTeam, Converter={StaticResource BoolToVis}}"/>
+                <Border Background="#99081B2B" BorderBrush="#6639BEF1" BorderThickness="1"
+                        Width="26" Height="26" VerticalAlignment="Top" Margin="0,6,0,0"
+                        Visibility="{Binding HasTeam, Converter={StaticResource InvBoolToVis}}">
+                    <TextBlock Text="-" Foreground="#88C8DC" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <ComboBox Style="{StaticResource SlotTeamPicker}"/>
+            </Grid>
 
             <Canvas Canvas.Left="621" Canvas.Top="15">
                 <Button AutomationProperties.AutomationId="Spawn" Width="52" Height="50" Style="{StaticResource SlotButton}" Command="{Binding CycleSpawnCommand}"
@@ -155,19 +186,67 @@
                                    Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
                     </Grid>
                 </Button>
-                <Button AutomationProperties.AutomationId="Color" Canvas.Top="43" Width="52" Height="50" Style="{StaticResource SlotButton}"
-                        Command="{Binding CycleColorCommand}" IsEnabled="{Binding IsOccupied}" ToolTip="颜色">
-                    <Grid>
-                        <Border Margin="9" Background="#BF04101A"/>
-                        <Rectangle Width="33" Height="32" Fill="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
-                                   Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
-                        <Image Source="{Binding Source='Game/right_selector_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
-                    </Grid>
-                </Button>
+                <Grid Canvas.Top="43" Width="52" Height="50">
+                    <Border Margin="9" Background="#BF04101A"/>
+                    <Rectangle Width="33" Height="32" Fill="{Binding ColorHex, Converter={StaticResource HexToBrush}}"
+                               Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
+                    <Image Source="{Binding Source='Game/right_selector_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                    <ComboBox Style="{StaticResource SlotColorPicker}" IsEnabled="{Binding IsOccupied}"/>
+                </Grid>
             </Canvas>
 
-            <Button AutomationProperties.AutomationId="Avatar" Width="123" Height="121" Style="{StaticResource SlotButton}" Command="{Binding CycleStateCommand}"
-                    ToolTip="席位类型">
+            <Button AutomationProperties.AutomationId="Avatar" Width="123" Height="121" Click="OnAvatarClick">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource SlotButton}">
+                        <Setter Property="Command" Value="{Binding CycleStateCommand}"/>
+                        <Setter Property="ToolTip" Value="点击添加电脑"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsHost}" Value="True">
+                                <Setter Property="IsEnabled" Value="False"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsRoomSlot}" Value="True">
+                                <Setter Property="IsEnabled" Value="False"/>
+                                <Setter Property="Command" Value="{x:Null}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding CanRemoveBot}" Value="True">
+                                <Setter Property="IsEnabled" Value="True"/>
+                                <Setter Property="Command" Value="{x:Null}"/>
+                                <Setter Property="AutomationProperties.Name" Value="电脑席位菜单"/>
+                                <Setter Property="ToolTip" Value="点击或右键点击头像，可移除电脑"/>
+                                <Setter Property="ToolTipService.InitialShowDelay" Value="200"/>
+                                <Setter Property="ContextMenu">
+                                    <Setter.Value>
+                                        <ContextMenu Placement="Right" Background="#F5061624" BorderBrush="#39BEF1"
+                                                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                            <ContextMenu.Template>
+                                                <ControlTemplate TargetType="ContextMenu">
+                                                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="3">
+                                                        <ItemsPresenter/>
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </ContextMenu.Template>
+                                            <MenuItem Header="移除电脑" Command="{Binding RemoveCommand}" Padding="14,9"
+                                                      Foreground="#FFD7BF" FontFamily="{DynamicResource FontBodyZh}" FontSize="18">
+                                                <MenuItem.Template>
+                                                    <ControlTemplate TargetType="MenuItem">
+                                                        <Border x:Name="Item" Padding="{TemplateBinding Padding}" Background="Transparent">
+                                                            <ContentPresenter ContentSource="Header"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsHighlighted" Value="True">
+                                                                <Setter TargetName="Item" Property="Background" Value="#75312B"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </MenuItem.Template>
+                                            </MenuItem>
+                                        </ContextMenu>
+                                    </Setter.Value>
+                                </Setter>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
                 <Grid>
                     <Border Margin="12" Background="#3804101A"/>
                     <Image Source="{Binding AvatarAsset, Converter={StaticResource AssetImg}}"

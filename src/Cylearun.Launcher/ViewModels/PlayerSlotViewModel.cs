@@ -14,6 +14,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
 
     public PlayerSlot Model { get; }
     public int SlotIndex { get; }
+    public IReadOnlyList<PlayerSlotViewModel>? LocalSlots { get; init; }
 
     public int MaxSpawnLocations
     {
@@ -35,6 +36,11 @@ public sealed class PlayerSlotViewModel : ObservableObject
         set
         {
             if (Model.State == value) return;
+            if (IsEmpty && value == SlotState.Bot && LocalSlots != null)
+            {
+                Model.ColorIndex = AvailableColor(LocalSlots, Model.ColorIndex);
+                if (IsSpawnOccupied(Model.SpawnLocation)) Model.SpawnLocation = 0;
+            }
             Model.State = value;
             NotifyAll();
         }
@@ -45,7 +51,9 @@ public sealed class PlayerSlotViewModel : ObservableObject
     public bool IsEmpty => Model.State == SlotState.Empty;
     public bool IsOccupied => Model.State != SlotState.Empty;
     public bool IsHost => Model.IsHost;
-    public bool ShowRemoveButton => !Model.IsHost;
+    public bool IsRoomSlot { get; init; }
+    public bool LightCone { get; init; }
+    public bool CanRemoveBot => IsBot && !IsHost && (IsSkirmish || _removeRequested != null);
 
     public string DisplayName => Model.DisplayName;
     public string Clan => Model.Clan;
@@ -53,12 +61,45 @@ public sealed class PlayerSlotViewModel : ObservableObject
     public string AvatarAsset => IsHuman ? "User/avatar.png" : (IsBot ? "User/avatar_ai.png" : string.Empty);
     public string CardAsset => IsHuman ? "User/info_card.png" : (IsBot ? "User/info_card_ai.png" : string.Empty);
 
-    public FactionDefinition Faction => FactionCatalog.GetById(Model.FactionId);
+    public FactionDefinition Faction => LightCone
+        ? LightConeOptions.GetById(Model.FactionId) : FactionCatalog.GetById(Model.FactionId);
     public string FactionNameZh => Faction.NameZh;
     public string FactionNameEn => Faction.NameEn;
     public string FactionCardAsset => Faction.CardAsset;
 
-    public string ColorHex => Model.ColorHex;
+    public string ColorHex => ColorOptions[ColorIndex >= 0 && ColorIndex < ColorOptions.Count ? ColorIndex : 0].Hex;
+    public string ColorHint => LocalSlots == null ? "选择颜色" : "选择颜色，选中已用颜色时双方会交换颜色";
+    public IReadOnlyList<YrColorPalette.ColorOption> ColorOptions => LightCone ? LightConeOptions.Colors : YrColorPalette.Colors;
+
+    public static int AvailableColor(IReadOnlyList<PlayerSlotViewModel> slots, int preferred)
+    {
+        var used = slots.Where(s => s.IsOccupied).Select(s => s.ColorIndex).ToHashSet();
+        return used.Contains(preferred)
+            ? YrColorPalette.Colors.First(color => !used.Contains(color.Index)).Index
+            : preferred;
+    }
+
+    public int ColorIndex
+    {
+        get => Model.ColorIndex;
+        set
+        {
+            if (!IsOccupied || value == Model.ColorIndex || value < 0 || value >= ColorOptions.Count) return;
+            var other = LocalSlots?.FirstOrDefault(slot => slot.IsOccupied && slot.ColorIndex == value);
+            int previous = Model.ColorIndex;
+            ApplyColor(value);
+            other?.ApplyColor(previous);
+            _onMutated?.Invoke();
+        }
+    }
+
+    private void ApplyColor(int index)
+    {
+        Model.ColorIndex = index;
+        OnPropertyChanged(nameof(ColorIndex));
+        OnPropertyChanged(nameof(ColorHex));
+    }
+
     public string SpawnText => Model.SpawnLocation <= 0 ? "R" : Model.SpawnLocation.ToString();
     public string TeamAsset => Model.Team switch
     {
@@ -70,6 +111,29 @@ public sealed class PlayerSlotViewModel : ObservableObject
     };
     public bool HasTeam => Model.Team != PlayerTeam.None;
     public string TeamLabel => Model.Team == PlayerTeam.None ? "-" : Model.TeamLetter;
+    public static IReadOnlyList<ChoiceOption<PlayerTeam>> TeamOptions { get; } = new ChoiceOption<PlayerTeam>[]
+    {
+        new(PlayerTeam.None, "无队伍"),
+        new(PlayerTeam.A, "A 队"),
+        new(PlayerTeam.B, "B 队"),
+        new(PlayerTeam.C, "C 队"),
+        new(PlayerTeam.D, "D 队")
+    };
+
+    public PlayerTeam Team
+    {
+        get => Model.Team;
+        set
+        {
+            if (!IsOccupied || Model.Team == value) return;
+            Model.Team = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TeamAsset));
+            OnPropertyChanged(nameof(HasTeam));
+            OnPropertyChanged(nameof(TeamLabel));
+            _onMutated?.Invoke();
+        }
+    }
 
     public string BotStyle
     {
@@ -79,6 +143,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
             if (Model.BotStyle == value) return;
             Model.BotStyle = value;
             OnPropertyChanged();
+            _onMutated?.Invoke();
         }
     }
 
@@ -92,6 +157,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
             OnPropertyChanged();
             OnPropertyChanged(nameof(DisplayName));
             OnPropertyChanged(nameof(DifficultyLabel));
+            _onMutated?.Invoke();
         }
     }
 
@@ -105,7 +171,8 @@ public sealed class PlayerSlotViewModel : ObservableObject
     public string PingText => $"{Model.PingMs}ms";
 
     public IReadOnlyList<string> BotStyles => BotCombatStyles.All;
-    public bool SupportsBotStyles { get; init; } = true;
+    public bool IsSkirmish { get; init; }
+    public bool SupportsBotStyles => !IsSkirmish;
     public static IReadOnlyList<ChoiceOption<BotDifficulty>> DifficultyOptions { get; } = new ChoiceOption<BotDifficulty>[]
     {
         new(BotDifficulty.Easy, "难度 · 简单"),
@@ -116,9 +183,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
     public ICommand CycleStateCommand { get; }
     public ICommand OpenSideSelectCommand { get; }
     public ICommand CycleFactionCommand { get; }
-    public ICommand CycleColorCommand { get; }
     public ICommand CycleSpawnCommand { get; }
-    public ICommand CycleTeamCommand { get; }
     public ICommand CycleDifficultyCommand { get; }
     public ICommand RemoveCommand { get; }
 
@@ -140,22 +205,32 @@ public sealed class PlayerSlotViewModel : ObservableObject
         {
             if (Model.State == SlotState.Empty)
             {
-                Model.State = SlotState.Bot;
-                Model.Difficulty = BotDifficulty.Hard;
-                NotifyAll();
+                Difficulty = BotDifficulty.Hard;
+                State = SlotState.Bot;
             }
             _openSideSelect(this);
         });
         CycleFactionCommand = new RelayCommand(CycleFaction);
-        CycleColorCommand = new RelayCommand(CycleColor);
         CycleSpawnCommand = new RelayCommand(CycleSpawn);
-        CycleTeamCommand = new RelayCommand(CycleTeam);
         CycleDifficultyCommand = new RelayCommand(CycleDifficulty);
-        RemoveCommand = new RelayCommand(() => _removeRequested?.Invoke(this));
+        RemoveCommand = new RelayCommand(() =>
+        {
+            if (!CanRemoveBot) return;
+            if (_removeRequested != null) _removeRequested(this);
+            else CycleState();
+        }, () => CanRemoveBot);
+    }
+
+    internal bool CanSelectFaction(string id)
+    {
+        if (id.Equals("observer", StringComparison.OrdinalIgnoreCase)) return IsRoomSlot && IsHuman;
+        return !LightCone || id.Equals("random", StringComparison.OrdinalIgnoreCase) ||
+            LightConeOptions.Factions.Any(f => f.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
     }
 
     public void SetFaction(string factionId)
     {
+        if (!CanSelectFaction(factionId)) return;
         Model.FactionId = factionId;
         OnPropertyChanged(nameof(Faction));
         OnPropertyChanged(nameof(FactionNameZh));
@@ -167,8 +242,9 @@ public sealed class PlayerSlotViewModel : ObservableObject
     private void CycleFaction()
     {
         var ids = new List<string> { "random" };
-        ids.AddRange(FactionCatalog.AllPlayable.Select(f => f.Id));
-        ids.Add("observer");
+        var playable = LightCone ? LightConeOptions.Factions : FactionCatalog.AllPlayable;
+        ids.AddRange(playable.Select(f => f.Id));
+        if (CanSelectFaction("observer")) ids.Add("observer");
         int current = ids.FindIndex(id => id.Equals(Model.FactionId, StringComparison.OrdinalIgnoreCase));
         int next = (current + 1) % ids.Count;
         SetFaction(ids[next]);
@@ -195,40 +271,28 @@ public sealed class PlayerSlotViewModel : ObservableObject
     private void CycleState()
     {
         if (Model.IsHost) return;
-        Model.State = Model.State switch
+        var next = Model.State switch
         {
             SlotState.Empty => SlotState.Bot,
-            SlotState.Bot => SlotState.Human,
+            SlotState.Bot when !IsSkirmish => SlotState.Human,
             _ => SlotState.Empty
         };
-        if (Model.State == SlotState.Human && (string.IsNullOrWhiteSpace(Model.Username) || Model.Username == "空位"))
+        if (next == SlotState.Human && (string.IsNullOrWhiteSpace(Model.Username) || Model.Username == "空位"))
             Model.Username = $"玩家{SlotIndex + 1}";
-        NotifyAll();
-        _onMutated?.Invoke();
-    }
-
-    private void CycleColor()
-    {
-        Model.ColorIndex = (Model.ColorIndex + 1) % YrColorPalette.Colors.Count;
-        OnPropertyChanged(nameof(ColorHex));
+        State = next;
         _onMutated?.Invoke();
     }
 
     private void CycleSpawn()
     {
-        Model.SpawnLocation = (Model.SpawnLocation + 1) % (MaxSpawnLocations + 1);
-        OnPropertyChanged(nameof(SpawnText));
-        _onMutated?.Invoke();
+        var next = Model.SpawnLocation;
+        do next = (next + 1) % (MaxSpawnLocations + 1);
+        while (IsSpawnOccupied(next));
+        SetSpawnLocation(next);
     }
 
-    private void CycleTeam()
-    {
-        Model.Team = (PlayerTeam)(((int)Model.Team + 1) % 5);
-        OnPropertyChanged(nameof(TeamAsset));
-        OnPropertyChanged(nameof(HasTeam));
-        OnPropertyChanged(nameof(TeamLabel));
-        _onMutated?.Invoke();
-    }
+    private bool IsSpawnOccupied(int spawn) => spawn > 0 &&
+        LocalSlots?.Any(slot => slot != this && slot.IsOccupied && slot.Model.SpawnLocation == spawn) == true;
 
     private void CycleDifficulty()
     {
@@ -239,7 +303,6 @@ public sealed class PlayerSlotViewModel : ObservableObject
             BotDifficulty.Medium => BotDifficulty.Easy,
             _ => BotDifficulty.Hard
         };
-        _onMutated?.Invoke();
     }
 
     public void NotifyAll()
@@ -247,6 +310,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
         OnPropertyChanged(nameof(State));
         OnPropertyChanged(nameof(IsHuman));
         OnPropertyChanged(nameof(IsBot));
+        OnPropertyChanged(nameof(CanRemoveBot));
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(IsOccupied));
         OnPropertyChanged(nameof(DisplayName));
@@ -258,8 +322,10 @@ public sealed class PlayerSlotViewModel : ObservableObject
         OnPropertyChanged(nameof(FactionNameZh));
         OnPropertyChanged(nameof(FactionNameEn));
         OnPropertyChanged(nameof(FactionCardAsset));
+        OnPropertyChanged(nameof(ColorIndex));
         OnPropertyChanged(nameof(ColorHex));
         OnPropertyChanged(nameof(SpawnText));
+        OnPropertyChanged(nameof(Team));
         OnPropertyChanged(nameof(TeamAsset));
         OnPropertyChanged(nameof(HasTeam));
         OnPropertyChanged(nameof(TeamLabel));

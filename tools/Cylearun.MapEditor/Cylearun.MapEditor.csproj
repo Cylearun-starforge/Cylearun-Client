@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <LangVersion>10.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>..\..\src\Cylearun.Launcher\Assets\Basic\Cylearun.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+    <Product>Cylearun 战场情报编辑器</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Cylearun.Core\Cylearun.Core.csproj" />
+    <EmbeddedResource Include="LightCone\Scripts\【虚幻】战场情报.lua" LogicalName="Cylearun.MapEditor.LightCone.lua"/>
+  </ItemGroup>
+</Project>

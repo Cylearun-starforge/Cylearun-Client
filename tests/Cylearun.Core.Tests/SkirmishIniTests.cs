@@ -124,7 +124,8 @@ public sealed class SkirmishIniTests
         Assert.AreEqual("1", settings.Get("PlayerCount"));
         Assert.AreEqual("1", settings.Get("AIPlayers"));
         Assert.AreEqual("584258406", settings.Get("Seed"));
-        Assert.AreEqual("指挥官", settings.Get("Name"));
+        // Night build, default Chinese nickname: Player Count 0, crash 006847A2.
+        Assert.AreEqual("Commander", settings.Get("Name"));
         Assert.AreEqual("False", settings.Get("IsSpectator"));
         Assert.AreEqual("7", settings.Get("Side"));
         Assert.AreEqual("5", settings.Get("Color"));
@@ -138,5 +139,19 @@ public sealed class SkirmishIniTests
         Assert.IsFalse(settings.ContainsKey("AllyInGame"));
         Assert.IsFalse(ini.ContainsSection("AIStyles"));
         Assert.IsFalse(ini.ContainsSection("Multi1_Alliances"));
+    }
+
+    [DataTestMethod]
+    [DataRow("指挥官", "Commander")]
+    [DataRow("LC中文", "Commander")]
+    [DataRow("LCAlpha", "LCAlpha")]
+    public void EngineNameKeepsThePlayerInTheMatchWithoutRenamingTheProfile(string display, string engineName)
+    {
+        var players = Players();
+        players[0].Username = display;
+        var ini = SpawnIniBuilder.BuildSkirmishIni(players, new(), Map, randomSeed: 1365612473);
+        Assert.AreEqual(engineName, ini.GetValue("Settings", "Name"));
+        Assert.AreEqual(display, players[0].Username);
+        Assert.AreEqual("围困之都", ini.GetValue("Settings", "UIMapName"));
     }
 }

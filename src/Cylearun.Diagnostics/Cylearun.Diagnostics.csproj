@@ -2,12 +2,18 @@
   <PropertyGroup>
     <TargetFramework>net6.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
+    <UseWindowsForms Condition="'$(Configuration)' != 'Developer'">true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>10.0</LangVersion>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Developer'">
+    <Page Remove="DiagnosticsWindow.xaml" />
+    <Compile Remove="DiagnosticsWindow.xaml.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' != 'Developer'">
+    <Page Remove="DeveloperWindow.xaml" />
+    <Compile Remove="DeveloperWindow.xaml.cs" />
     <ProjectReference Include="..\Cylearun.Core\Cylearun.Core.csproj" />
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />

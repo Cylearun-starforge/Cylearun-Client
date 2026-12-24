@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>10.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+    <ApplicationIcon>..\Cylearun.Launcher\Assets\Basic\Cylearun.ico</ApplicationIcon>
+    <Product>虚幻故障日志</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Cylearun.Core\Cylearun.Core.csproj"/>
+  </ItemGroup>
+</Project>

@@ -9,6 +9,123 @@ namespace Cylearun.Visual.Tests;
 public class PlayerSlotRowTests : VerifyBase
 {
     [DataTestMethod]
+    [DataRow("Bot")]
+    [DataRow("Human")]
+    [DataRow("Empty")]
+    public void BadgeNeverInvokesASeatActionOrTheFactionSelector(string state)
+    {
+        CollectionAssert.AreEqual(new[] { "徽章", "徽章", "徽章", "徽章" },
+            File.ReadAllLines(Path.Combine(Output, $"PlayerSlotRow.{state}.badge.txt")));
+        Assert.AreEqual(state == "Human", Read(state).Parts.ContainsKey("RankIcon"));
+    }
+
+#if DEBUG || DEVELOPER
+    [TestMethod]
+    public void RoomPreviewUsesTheBundledLauncherAndTwoHumanSeats()
+    {
+        var preview = File.ReadAllText(Path.Combine(Output, "RoomDryRun.txt"));
+        StringAssert.Contains(preview, "Syringe.exe");
+        StringAssert.Contains(preview, "-SPAWN -CD -SPEEDCONTROL -LOG");
+        StringAssert.Contains(preview, "PlayerCount=2");
+        StringAssert.Contains(preview, "[Tunnel]");
+    }
+#endif
+
+    [TestMethod]
+    public void RoomHostCanRemoveTheComputerWithoutRemovingAnotherPlayer()
+    {
+        Assert.AreEqual("False,Empty,Nova", File.ReadAllText(Path.Combine(Output, "RoomRemoveBot.txt")));
+    }
+
+    [TestMethod]
+    public void RestoringAComputerPreservesColorsAndStartsClaimedWhileItWasAbsent()
+    {
+        CollectionAssert.AreEqual(new[] { "Human,2,2", "Bot,0,R" },
+            File.ReadAllLines(Path.Combine(Output, "ReactivatedBot.txt")));
+    }
+
+    [DataTestMethod]
+    [DataRow("Skirmish", "1,5")]
+    [DataRow("Raid", "1,5")]
+    [DataRow("Room", "2,0")]
+    public void SelectingAnOccupiedColorExchangesItWithTheOtherSeat(string mode, string expected)
+    {
+        Assert.AreEqual(expected, File.ReadAllText(Path.Combine(Output, mode + "ColorConflict.txt")));
+    }
+
+    [TestMethod]
+    public void NewlyAddedComputerUsesAnUnclaimedColor()
+    {
+        var colors = File.ReadAllLines(Path.Combine(Output, "SkirmishAddedColors.txt"));
+        Assert.AreEqual("3", colors[0]);
+        Assert.AreEqual("6", colors[1]);
+        Assert.AreEqual(3, colors.Distinct().Count());
+    }
+
+    [TestMethod]
+    public void OnlyTheRoomHostCanSelectTeamsAndColorsForOccupiedSeats()
+    {
+        var teams = File.ReadAllLines(Path.Combine(Output, "RoomTeams.txt"));
+        var colors = File.ReadAllLines(Path.Combine(Output, "RoomColors.txt"));
+        Assert.AreEqual("3", teams[0]);
+        Assert.AreEqual("D,None", teams[^1]);
+        Assert.AreEqual("3", colors[0]);
+        Assert.AreEqual("13,#783C00,6,#00FFFF", colors[^1]);
+        Assert.AreEqual(0, File.ReadAllLines(Path.Combine(Output, "RoomGuest.txt")).Length);
+    }
+
+    [TestMethod]
+    public void SkirmishColorListAllowsDirectSelectionFromTheFullPalette()
+    {
+        var colors = File.ReadAllLines(Path.Combine(Output, "SkirmishColors.txt"));
+        CollectionAssert.AreEqual(new[]
+        {
+            "2", "白色,深红,红色,橘色,黄色,蓝色,天蓝,深蓝,绿色,深绿,紫色,深紫,粉色,褐色", "13,#783C00,6,#00FFFF"
+        }, colors);
+    }
+
+    [TestMethod]
+    public void SkirmishPlayerAndComputerCanPickAnyTeamOrPlayUnallied()
+    {
+        var teams = File.ReadAllLines(Path.Combine(Output, "SkirmishTeams.txt"));
+        CollectionAssert.AreEqual(new[] { "2", "无队伍,A 队,B 队,C 队,D 队", "D,None" }, teams);
+    }
+
+    [TestMethod]
+    public void RemovingTheLastComputerLeavesAReusableEmptySeat()
+    {
+        var seats = File.ReadAllLines(Path.Combine(Output, "SkirmishLastSeat.txt"));
+        Assert.AreEqual(2, seats.Length);
+        Assert.AreEqual("空位", seats[1]);
+    }
+
+    [TestMethod]
+    public void OnlyComputerAvatarMenusExposeRemovalAndDeletingTheAddedComputerFreesCapacity()
+    {
+        var states = File.ReadAllLines(Path.Combine(Output, "SkirmishRemove.txt"));
+        Assert.AreEqual("移除电脑,移除电脑", states[0]);
+        StringAssert.EndsWith(states[1], ",冷酷的电脑,空位");
+        Assert.AreEqual("Visible", states[2]);
+    }
+
+    [DataTestMethod]
+    [DataRow("Bot", "冷酷的电脑", "冷酷的电脑")]
+    [DataRow("Empty", "冷酷的电脑", "冷酷的电脑")]
+    [DataRow("Human", "用户名test", "用户名test")]
+    public void AvatarAddsToAnEmptySlotButNeverRemovesWithoutAMenuChoice(string initial, string first, string second)
+    {
+        var names = File.ReadAllLines(Path.Combine(Output, $"PlayerSlotRow.{initial}.avatar.txt"));
+        CollectionAssert.AreEqual(new[] { first, second }, names);
+    }
+
+    [TestMethod]
+    public void OutsideSkirmishAvatarStillCyclesFromComputerToHumanThenEmpty()
+    {
+        var names = File.ReadAllLines(Path.Combine(Output, "PlayerSlotRow.Bot.style.avatar.txt"));
+        CollectionAssert.AreEqual(new[] { "玩家2", "空位" }, names);
+    }
+
+    [DataTestMethod]
     [DataRow("Human")]
     [DataRow("Bot")]
     [DataRow("Empty")]

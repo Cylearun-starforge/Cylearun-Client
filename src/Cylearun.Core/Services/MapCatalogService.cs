@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Cylearun.Core.Ini;
 using Cylearun.Core.Models;
 
@@ -6,7 +7,7 @@ namespace Cylearun.Core.Services;
 public sealed class MapCatalogService
 {
     private const string TraditionalMode = "标准对决-传统";
-    private static readonly string[] MapSections = { "Header", "Basic" };
+    private static readonly string[] MapSections = { "Header", "Basic", "Map", "Waypoints", "Structures", "Preview", "PreviewPack", LightConeIntelligence.Section };
 
     private static readonly Dictionary<string, string> KnownDescriptions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -26,11 +27,13 @@ public sealed class MapCatalogService
     {
         if (!Directory.Exists(gameDirectory)) return Array.Empty<GameMapInfo>();
 
+        bool lightCone = SettingsService.IsLightCone(gameDirectory);
         IniDocument catalog;
         string[] files;
         try
         {
-            catalog = IniDocument.LoadFile(Path.Combine(gameDirectory, "INI", "CylearunMaps.ini"));
+            string index = lightCone ? "LightConeMaps.ini" : "CylearunMaps.ini";
+            catalog = IniDocument.LoadFile(Path.Combine(gameDirectory, "INI", index));
             files = Directory.GetFiles(Path.Combine(gameDirectory, "Maps", "Battle"), "*.map",
                 new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint });
         }
@@ -52,10 +55,29 @@ public sealed class MapCatalogService
             var modes = catalog.GetValue(key, "GameModes").Split(',', StringSplitOptions.TrimEntries);
             if (!modes.Contains(TraditionalMode)) continue;
 
-            var map = TryParseMapFile(file, false, catalog.GetSection(key));
+            var map = TryParseMapFile(file, false, catalog.GetSection(key), lightCone: lightCone);
             if (map != null) maps.Add(map);
         }
         return OrderForDisplay(maps);
+    }
+
+    public IReadOnlyList<GameMapInfo> LoadCustomMaps(string gameDirectory)
+    {
+        if (!Directory.Exists(gameDirectory)) return Array.Empty<GameMapInfo>();
+        var root = new DirectoryInfo(Path.Combine(gameDirectory, "Maps", "Custom"));
+        try
+        {
+            if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                root.Parent!.Attributes.HasFlag(FileAttributes.ReparsePoint)) return Array.Empty<GameMapInfo>();
+            var files = root.EnumerateFiles("*.map", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint });
+            bool lightCone = SettingsService.IsLightCone(gameDirectory);
+            return OrderForDisplay(files
+                .Select(file => TryParseMapFile(file.FullName, false, null, custom: true, lightCone: lightCone)).OfType<GameMapInfo>());
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Array.Empty<GameMapInfo>();
+        }
     }
 
     public IReadOnlyList<GameMapInfo> LoadMaps(IEnumerable<string> searchDirectories)
@@ -108,10 +130,14 @@ public sealed class MapCatalogService
     public GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault = false) =>
         TryParseMapFile(mapFilePath, isBundledDefault, null);
 
-    private static GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault, IniSection? skirmish)
+    private static GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault, IniSection? skirmish,
+        bool custom = false, bool lightCone = false)
     {
         try
         {
+            // Keep the file read-locked on Windows while the INI reader and digest see the same map.
+            using var source = File.OpenRead(mapFilePath);
+            if (source.Length == 0 || (custom && source.Length > 16 * 1024 * 1024)) return null;
             var ini = IniDocument.LoadFile(mapFilePath, MapSections);
             var id = Path.GetFileNameWithoutExtension(mapFilePath);
             var rawName = ini.GetValue("Basic", "Name", id);
@@ -119,29 +145,35 @@ public sealed class MapCatalogService
 
             int numStarts = ini.GetInt("Header", "NumberStartingPoints", 0);
             int maxPlayers = ini.GetInt("Basic", "MaxPlayer", numStarts > 0 ? numStarts : 4);
-            int minPlayers = ini.GetInt("Basic", "MinPlayer", Math.Min(2, maxPlayers));
+            int declaredMinPlayers = ini.GetInt("Basic", "MinPlayer", Math.Min(2, maxPlayers));
             if (maxPlayers <= 0) maxPlayers = Math.Max(2, numStarts);
             if (maxPlayers > 8) maxPlayers = 8;
-            if (minPlayers <= 0 || minPlayers > maxPlayers) minPlayers = Math.Min(2, maxPlayers);
+            int minPlayers = declaredMinPlayers <= 0 || declaredMinPlayers > maxPlayers
+                ? Math.Min(2, maxPlayers) : declaredMinPlayers;
 
-            bool official = isBundledDefault || ini.GetBool("Basic", "Official", true);
-            string rawModes = ini.GetValue("Basic", "GameMode", string.Empty);
-            var modes = skirmish == null ? ParseModes(rawModes) : new[] { TraditionalMode };
+            bool official = !custom && (isBundledDefault || skirmish != null || ini.GetBool("Basic", "Official", true));
+            // Legacy multiplayer maps such as 围困之都 omit the standard mode key.
+            string rawModes = ini.GetValue("Basic", "GameMode", "standard");
+            var modes = skirmish == null && !custom ? ParseModes(rawModes) : new[] { TraditionalMode };
 
-            int startX = ini.GetInt("Header", "StartX", 0);
-            int startY = ini.GetInt("Header", "StartY", 0);
-            int width = Math.Max(1, ini.GetInt("Header", "Width", 100));
-            int height = Math.Max(1, ini.GetInt("Header", "Height", 100));
-
-            var markers = ParseWaypoints(ini, numStarts > 0 ? numStarts : maxPlayers, startX, startY, width, height);
-            if (skirmish != null)
+            if (int.TryParse(skirmish?.Get("MaxPlayers"), out int limit))
+                maxPlayers = Math.Min(maxPlayers, limit);
+            var markers = ParseWaypoints(ini, numStarts > 0 ? numStarts : maxPlayers,
+                allowMapCells: lightCone && skirmish != null);
+            // Slot numbers are passed to the engine. A missing start leaves a gap.
+            var starts = markers.Take(maxPlayers);
+            if (skirmish == null) starts = starts.DistinctBy(point => (point.CellX, point.CellY));
+            var usable = starts.TakeWhile((point, i) => point.Index == i + 1).ToArray();
+            // Custom-map preflight must honor the author's minimum even when the header contradicts it.
+            int requiredStarts = Math.Max(2, skirmish == null ? declaredMinPlayers : minPlayers);
+            string customWarning = skirmish == null
+                ? CustomSkirmishWarning(ini, rawModes, usable.Length, requiredStarts)
+                : string.Empty;
+            if (skirmish != null || custom)
             {
-                if (int.TryParse(skirmish.Get("MaxPlayers"), out int limit))
-                    maxPlayers = Math.Min(maxPlayers, limit);
-                // Slot numbers are passed to the engine. A missing start leaves a gap.
-                markers = markers.Take(maxPlayers).TakeWhile((point, i) => point.Index == i + 1).ToArray();
-                maxPlayers = markers.Count;
-                if (maxPlayers < Math.Max(2, minPlayers)) return null;
+                if (customWarning.Length > 0 || usable.Length < requiredStarts) return null;
+                markers = usable;
+                maxPlayers = usable.Length;
             }
 
             var pngPath = Path.ChangeExtension(mapFilePath, ".png");
@@ -157,30 +189,93 @@ public sealed class MapCatalogService
             else
                 tags.Add("平衡");
 
-            var desc = KnownDescriptions.TryGetValue(id, out var known)
+            MapIntelligence intel;
+            try { intel = MapIntelligenceFile.Load(mapFilePath, ini); }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                intel = new MapIntelligence();
+            }
+            var desc = !custom && KnownDescriptions.TryGetValue(id, out var known)
                 ? known
-                : $"标准 YR 对战战区（{minPlayers}-{maxPlayers} 人）。地图尺寸 {width}x{height}，支持 {markers.Count} 个初始部署点。";
+                : $"可供 {GameMapInfo.FormatPlayerCount(minPlayers, maxPlayers)}参战，设有 {markers.Count} 个出生点。";
 
+            using var sha = SHA256.Create();
             return new GameMapInfo
             {
                 Id = id,
                 DisplayName = displayName,
                 FilePath = mapFilePath,
+                IsIndexedBattleMap = skirmish != null,
+                IsLightCone = lightCone,
+                SourceLength = source.Length,
+                SourceSha256 = sha.ComputeHash(source),
                 CoverImagePath = cover,
+                Preview = MapPreviewReader.Read(ini),
+                Author = ini.GetValue("Basic", "Author", ini.GetValue("Header", "Author")),
+                Theater = ini.GetValue("Map", "Theater").ToUpperInvariant() switch
+                {
+                    "URBAN" => "城市", "NEWURBAN" => "新城市", "SNOW" => "雪地",
+                    "TEMPERATE" => "温带", "DESERT" => "沙漠", "LUNAR" => "月球",
+                    _ => "未标注"
+                },
+                SizeLabel = FormatSize(ini.GetValue("Map", "Size")),
+                PlayableSizeLabel = FormatSize(ini.GetValue("Map", "LocalSize")),
+                Facilities = CountFacilities(ini.GetSection("Structures")),
                 MinPlayers = minPlayers,
                 MaxPlayers = maxPlayers,
                 IsOfficial = official,
+                CustomSkirmishWarning = customWarning,
                 SourceTag = official ? "官方战区" : "非官方/自定义",
                 Modes = modes,
+                CatalogModes = skirmish?.Get("GameModes").Split(',',
+                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? new[] { TraditionalMode },
                 Tags = tags,
                 Description = desc,
                 SpawnPoints = markers
-            };
+            }.WithIntelligence(intel);
         }
         catch
         {
             return null;
         }
+    }
+
+    private static string CustomSkirmishWarning(IniDocument ini, string modes, int usable, int required)
+    {
+        if (!ini.GetBool("Basic", "MultiplayerOnly"))
+            return "地图未设为多人对战地图。";
+        if (!modes.Split(',', StringSplitOptions.TrimEntries).Contains("standard", StringComparer.OrdinalIgnoreCase))
+            return "地图未启用标准对战模式。";
+        if (usable < required)
+            return $"需要至少 {required} 个不同的出生点，从 1 号开始连续编号。";
+        return string.Empty;
+    }
+
+    private static string FormatSize(string value)
+    {
+        var parts = value.Split(',');
+        return parts.Length == 4 && int.TryParse(parts[2], out int w) && w > 0 &&
+            int.TryParse(parts[3], out int h) && h > 0 ? $"{w} × {h}" : "未标注";
+    }
+
+    private static IReadOnlyDictionary<string, int> CountFacilities(IniSection? structures)
+    {
+        var counts = new Dictionary<string, int>();
+        if (structures == null) return counts;
+        foreach (var entry in structures.Entries)
+        {
+            var fields = entry.Value.Split(',', 3, StringSplitOptions.TrimEntries);
+            if (fields.Length < 3 || !fields[0].Equals("Neutral", StringComparison.OrdinalIgnoreCase)) continue;
+            var label = fields[1].ToUpperInvariant() switch
+            {
+                "CAOILD" => "科技钻油井", "CAHOSP" or "CATHOSP" => "科技医院",
+                "CAAIRP" => "科技机场", "CAOUTP" => "科技前哨站",
+                "CAMACH" => "科技机器商店", "CASLAB" => "秘密实验室",
+                _ => null
+            };
+            if (label != null) counts[label] = counts.GetValueOrDefault(label) + 1;
+        }
+        return counts;
     }
 
     private static string CleanDisplayName(string rawName, string fallbackId)
@@ -211,14 +306,12 @@ public sealed class MapCatalogService
         return list;
     }
 
-    private static IReadOnlyList<MapWaypointMarker> ParseWaypoints(
-        IniDocument ini,
-        int count,
-        int startX,
-        int startY,
-        int width,
-        int height)
+    private static IReadOnlyList<MapWaypointMarker> ParseWaypoints(IniDocument ini, int count, bool allowMapCells)
     {
+        int startX = ini.GetInt("Header", "StartX");
+        int startY = ini.GetInt("Header", "StartY");
+        int width = Math.Max(1, ini.GetInt("Header", "Width", 100));
+        int height = Math.Max(1, ini.GetInt("Header", "Height", 100));
         var raw = new List<(int Index, int X, int Y)>();
         int limit = Math.Clamp(count, 0, 8);
         for (int i = 1; i <= limit; i++)
@@ -232,38 +325,48 @@ public sealed class MapCatalogService
             raw.Add((i, wx, wy));
         }
 
+        // Some FA2 exports (剑拔弩张) omit the projected header. Only indexed LC maps
+        // may fall back to consecutive in-map starts, never the catalog's preview values.
+        if (raw.Count == 0 && allowMapCells && ini.GetBool("Basic", "MultiplayerOnly"))
+        {
+            var size = ini.GetValue("Map", "Size").Split(',');
+            var crop = ini.GetValue("Map", "LocalSize").Split(',');
+            if (size.Length != 4 || crop.Length != 4 ||
+                !int.TryParse(size[2], out int mapWidth) || mapWidth is < 1 or > 512 ||
+                !int.TryParse(crop[0], out int left) || left is < 0 or > 512 ||
+                !int.TryParse(crop[1], out int top) || top is < 0 or > 512 ||
+                !int.TryParse(crop[2], out width) || width is < 2 or > 512 ||
+                !int.TryParse(crop[3], out height) || height is < 1 or > 512)
+                return Array.Empty<MapWaypointMarker>();
+            startX = 256 - mapWidth / 2 + left;
+            startY = mapWidth / 2 + top + 1;
+            width--;
+            limit = Math.Min(limit, ini.GetInt("Basic", "MaxPlayer"));
+            for (int i = 0; i < limit; i++)
+            {
+                int cell = ini.GetInt("Waypoints", i.ToString());
+                int x = cell % 1000, y = cell / 1000;
+                if (x is < 1 or > 512 || y is < 1 or > 512) break;
+                int wx = 256 + (int)Math.Floor((x - y) / 2.0);
+                int wy = (x + y + 1) / 2;
+                if (wx < startX || wx > startX + width || wy < startY || wy > startY + height ||
+                    raw.Any(p => p.X == wx && p.Y == wy)) break;
+                raw.Add((i + 1, wx, wy));
+            }
+        }
         if (raw.Count == 0) return Array.Empty<MapWaypointMarker>();
 
-        // Normalize waypoint coordinates smoothly onto preview image space [0.12..0.88]
-        int minX = raw.Min(p => p.X);
-        int maxX = raw.Max(p => p.X);
-        int minY = raw.Min(p => p.Y);
-        int maxY = raw.Max(p => p.Y);
-
-        double spanX = Math.Max(1.0, Math.Max(width, maxX - minX + 12));
-        double spanY = Math.Max(1.0, Math.Max(height, maxY - minY + 12));
-
+        // Header waypoints use the projected preview grid, not isometric cell numbers.
         var list = new List<MapWaypointMarker>(raw.Count);
         foreach (var (idx, wx, wy) in raw)
         {
-            double nx = raw.Count > 1
-                ? 0.14 + 0.72 * ((wx - minX) / Math.Max(1.0, maxX - minX))
-                : Math.Clamp((wx - startX) / spanX, 0.15, 0.85);
-            double ny = raw.Count > 1
-                ? 0.14 + 0.72 * ((wy - minY) / Math.Max(1.0, maxY - minY))
-                : Math.Clamp((wy - startY) / spanY, 0.15, 0.85);
-
-            // Guard against degenerate single-axis distributions
-            if (double.IsNaN(nx)) nx = 0.5;
-            if (double.IsNaN(ny)) ny = 0.5;
-
             list.Add(new MapWaypointMarker
             {
                 Index = idx,
                 CellX = wx,
                 CellY = wy,
-                NormX = Math.Clamp(nx, 0.10, 0.90),
-                NormY = Math.Clamp(ny, 0.10, 0.90)
+                NormX = Math.Clamp((wx - (double)startX) / width, 0, 1),
+                NormY = Math.Clamp((wy - (double)startY) / height, 0, 1)
             });
         }
 

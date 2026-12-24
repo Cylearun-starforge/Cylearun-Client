@@ -15,12 +15,77 @@ public sealed class SkirmishLaunchTests
     private LauncherSettings Settings => new() { GameDirectory = _root };
     private string InGame(string name) => Path.Combine(_root, name);
     private const string MapName = "围困之都.map";
+    private GameMapInfo? ReadMap() => new MapCatalogService().TryParseMapFile(InGame(MapName));
 
     [TestInitialize]
     public void CreateRoot() => Directory.CreateDirectory(_root);
 
     [TestCleanup]
     public void Cleanup() => Directory.Delete(_root, recursive: true);
+
+    [TestMethod]
+    public void DetectsLightConeInstalledBesideTheClient()
+    {
+        File.WriteAllText(InGame("ruleslc.ini"), "[#include]");
+        Assert.AreEqual(_root, SettingsService.AutoDetectGameDirectory(_root));
+    }
+
+    [TestMethod]
+    public void LightConeUsesTestedWindowOnFirstLaunchAndKeepsExplicitSettings()
+    {
+        File.WriteAllText(InGame("ruleslc.ini"), "[#include]");
+        var service = new SettingsService(InGame("test.toml"), _root);
+        var first = service.Load();
+        Assert.IsTrue(first.WindowedMode);
+        Assert.IsFalse(first.BorderlessWindowed);
+        Assert.AreEqual(1280, first.ScreenWidth);
+        Assert.AreEqual(720, first.ScreenHeight);
+        first.WindowedMode = false;
+        first.ScreenWidth = 1600;
+        service.Save(first);
+        Assert.IsFalse(service.Load().WindowedMode);
+        Assert.AreEqual(1600, service.Load().ScreenWidth);
+    }
+
+    [TestMethod]
+    public void LightConePreviewUsesTheDevelopSpawnerArguments()
+    {
+        File.WriteAllText(InGame("ruleslc.ini"), "[#include]");
+        var preview = _launcher.LaunchSkirmish(_spawn, Settings, null, dryRunOnly: true);
+
+        // LightCone v0.9.01.06.Develop Resources/ClientDefinitions.ini
+        Assert.AreEqual(InGame("Syringe.exe"), preview.Command.ExecutablePath);
+        Assert.AreEqual("\"gamemd.exe\" -SPAWN -LOG -CD -icon Resources/clienticon.ico -b=48 -Speedcontrol",
+            preview.Command.Arguments);
+    }
+
+    [TestMethod]
+    public void LightConeLoadSaveDoesNotInheritRdLaunchOverridesOutsideDebug()
+    {
+        InstallBundle(lightCone: true);
+        var settings = Settings;
+        settings.LaunchMethod = GameLaunchMethod.DirectGamemd;
+        var preview = _launcher.Launch(SpawnIniBuilder.BuildLoadSaveIni("BATTLE.SAV", "Commander"), settings, dryRunOnly: true);
+#if DEBUG
+        Assert.AreEqual(InGame("gamemd.exe"), preview.Command.ExecutablePath);
+#else
+        Assert.AreEqual(InGame("Syringe.exe"), preview.Command.ExecutablePath);
+        StringAssert.Contains(preview.Command.Arguments, "-icon Resources/clienticon.ico -b=48 -Speedcontrol");
+#endif
+    }
+
+    [TestMethod]
+    public void LoadingALightConeSaveRequiresTheDevelopSpawnerEvenIfGamemdExists()
+    {
+        InstallBundle(lightCone: true);
+        var spawn = SpawnIniBuilder.BuildLoadSaveIni("BATTLE.SAV", "Commander");
+        var preview = _launcher.Launch(spawn, Settings, dryRunOnly: true);
+        StringAssert.Contains(preview.Command.Arguments, "-icon Resources/clienticon.ico -b=48 -Speedcontrol");
+        File.Delete(InGame("Syringe.exe"));
+        var error = Assert.ThrowsException<FileNotFoundException>(() => _launcher.Launch(spawn, Settings));
+        StringAssert.Contains(error.Message, "Syringe.exe");
+        Assert.IsFalse(File.Exists(InGame("spawn.ini")));
+    }
 
     [TestMethod]
     public void Preview_ShowsCylearunCommandAndSettingsWithoutTouchingAnIncompleteBundle()
@@ -58,18 +123,85 @@ public sealed class SkirmishLaunchTests
 #endif
     }
 
-    private void InstallBundle()
+    private void InstallBundle(bool lightCone = false)
     {
         Directory.CreateDirectory(InGame("Bin"));
-        foreach (string name in new[]
-                 {
-                     "Syringe.exe", "gamemd.exe", "Ares.dll", "Phobos.dll", "cncnet5.dll", "rename.dll",
-                     "Ladder.dll", "rulescy.ini", "artcy.ini", "ra2.mix", "ra2md.mix", "Bin/CyData100.mix",
-                     "BINKW32.dll", "Blowfish.dll", "language.mix", "langmd.mix"
-                 })
+        var shared = new[]
+        {
+            "Syringe.exe", "gamemd.exe", "Ares.dll", "Phobos.dll", "cncnet5.dll", "rename.dll",
+            "ra2.mix", "ra2md.mix", "BINKW32.dll", "Blowfish.dll", "language.mix", "langmd.mix"
+        };
+        var mod = lightCone
+            ? new[]
+            {
+                "ruleslc.ini", "artlc.ini", "ailc.ini", "Bin/LcData01.mix", "PatcherLoader.dll", "DynamicPatcher.dll",
+                "DynamicPatcher/Projects/Projects.sln", "DynamicPatcher/compiler.config.json", "Resources/clienticon.ico"
+            }
+            : new[] { "Ladder.dll", "rulescy.ini", "artcy.ini", "Bin/CyData100.mix" };
+        foreach (string name in shared.Concat(mod))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(InGame(name))!);
             File.WriteAllText(InGame(name), "fixture");
+        }
         File.WriteAllText(InGame(MapName), "[Map]\r\nSize=0,0,100,100\r\n");
         File.WriteAllText(InGame("version"), "2027 experimental");
+    }
+
+    [TestMethod]
+    public void LightConePreflightAcceptsDevelopFilesWithoutTheLegacyLadder()
+    {
+        InstallBundle(lightCone: true);
+        _launcher.ValidateMatch(Settings, ReadMap()!);
+    }
+
+    [TestMethod]
+    public void RejectsAStaleBattleMapAfterReplacingCyWithLightCone()
+    {
+        InstallBundle(lightCone: false);
+        Directory.CreateDirectory(InGame("Maps/Battle"));
+        Directory.CreateDirectory(InGame("INI"));
+        File.WriteAllText(InGame("Maps/Battle/世仇.map"),
+            "[Header]\nNumberStartingPoints=2\nWaypoint1=12,40\nWaypoint2=36,28\n[Map]\nSize=0,0,100,100\n");
+        File.WriteAllText(InGame("INI/CylearunMaps.ini"),
+            "[MultiMaps]\n1=Maps\\Battle\\世仇\n[Maps\\Battle\\世仇]\nGameModes=标准对决-传统\nMaxPlayers=2\n");
+        var map = new MapCatalogService().LoadSkirmishMaps(_root).Single();
+        InstallBundle(lightCone: true);
+        var error = Assert.ThrowsException<InvalidOperationException>(() => _launcher.ValidateMatch(Settings, map));
+        StringAssert.Contains(error.Message, "刷新地图");
+        Assert.IsFalse(File.Exists(InGame("spawn.ini")));
+    }
+
+    [TestMethod]
+    public void LightConeDoesNotTreatOtherArchivesAsTheBaseDataFile()
+    {
+        InstallBundle(lightCone: true);
+        File.Move(InGame("Bin/LcData01.mix"), InGame("Bin/LcData03.mix"));
+        var error = Assert.ThrowsException<FileNotFoundException>(() =>
+            _launcher.ValidateMatch(Settings, ReadMap()!));
+        StringAssert.Contains(error.Message, "LcData01.mix");
+    }
+
+    [DataTestMethod]
+    [DataRow("ruleslc.ini")]
+    [DataRow("artlc.ini")]
+    [DataRow("ailc.ini")]
+    [DataRow("Bin/LcData01.mix")]
+    [DataRow("PatcherLoader.dll")]
+    [DataRow("DynamicPatcher.dll")]
+    [DataRow("DynamicPatcher/Projects/Projects.sln")]
+    [DataRow("DynamicPatcher/compiler.config.json")]
+    public void LightConeRejectsAnIncompleteDevelopBundleBeforeWriting(string missing)
+    {
+        InstallBundle(lightCone: true);
+        File.Delete(InGame(missing));
+        File.WriteAllText(InGame("spawn.ini"), "original");
+        var error = Assert.ThrowsException<FileNotFoundException>(() =>
+            _launcher.LaunchSkirmish(_spawn, Settings, ReadMap()));
+
+        StringAssert.Contains(error.Message, missing.StartsWith("Bin/") ? "LcData" : Path.GetFileName(missing));
+        Assert.AreEqual("original", File.ReadAllText(InGame("spawn.ini")));
+        Assert.IsFalse(File.Exists(InGame("spawnmap.ini")));
+        Assert.IsFalse(File.Exists(InGame("RA2LC.ini")));
     }
 
     [DataTestMethod]
@@ -93,12 +225,13 @@ public sealed class SkirmishLaunchTests
     public void MissingSelectedMapOrBundleFile_RejectsLaunchBeforeAnyWrites(string missing)
     {
         InstallBundle();
+        var selected = ReadMap();
         File.Delete(InGame(missing));
         foreach (var file in new[] { "spawnmap.ini", "spawn.ini", "RA2CY.ini", "ddraw.ini" })
             File.WriteAllText(InGame(file), "original");
 
         var error = Assert.ThrowsException<FileNotFoundException>(
-            () => _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName)));
+            () => _launcher.LaunchSkirmish(_spawn, Settings, selected));
 
         Assert.IsFalse(error.Message.Contains(_root));
         StringAssert.Contains(error.Message, missing == MapName ? "地图" :
@@ -106,6 +239,43 @@ public sealed class SkirmishLaunchTests
         foreach (var file in new[] { "spawnmap.ini", "spawn.ini", "RA2CY.ini", "ddraw.ini" })
             Assert.AreEqual("original", File.ReadAllText(InGame(file)));
         Assert.IsFalse(File.Exists(InGame("ra2md.ini")));
+    }
+
+    [TestMethod]
+    public void BeforeSignallingReadyCheckTheBundleAndCatalogWithoutWritingAnyFiles()
+    {
+        InstallBundle();
+        var selected = ReadMap()!;
+        _launcher.ValidateMatch(Settings, selected);
+        File.Delete(InGame("Ares.dll"));
+        Assert.ThrowsException<FileNotFoundException>(() => _launcher.ValidateMatch(Settings, selected));
+        File.WriteAllText(InGame("Ares.dll"), "fixture");
+        File.WriteAllText(InGame(MapName), "[Map]\r\nSize=0,0,105,100\r\n");
+        Assert.ThrowsException<InvalidOperationException>(() => _launcher.ValidateMatch(Settings, selected));
+        foreach (var name in new[] { "spawn.ini", "spawnmap.ini", "RA2CY.ini" })
+            Assert.IsFalse(File.Exists(InGame(name)));
+    }
+
+    [TestMethod]
+    public void ReplacingTheSelectedCustomMapBeforeLaunchLeavesAllGameFilesAlone()
+    {
+        InstallBundle();
+        Directory.CreateDirectory(InGame("Maps/Custom"));
+        string path = InGame("Maps/Custom/港口.map");
+        const string map = "[Basic]\nMultiplayerOnly=1\n[Header]\nWaypoint1=15,25\nWaypoint2=35,45\n";
+        File.WriteAllText(path, map + "[Triggers]\n1=A");
+        var selected = new MapCatalogService().LoadCustomMaps(_root).Single();
+        var timestamp = File.GetLastWriteTimeUtc(path);
+        File.WriteAllText(path, map + "[Triggers]\n1=B");
+        File.SetLastWriteTimeUtc(path, timestamp);
+        string[] files = { "spawnmap.ini", "spawn.ini", "RA2CY.ini", "ddraw.ini" };
+        foreach (string file in files) File.WriteAllText(InGame(file), "original");
+
+        var error = Assert.ThrowsException<InvalidOperationException>(
+            () => _launcher.LaunchSkirmish(_spawn, Settings, selected));
+
+        foreach (string file in files) Assert.AreEqual("original", File.ReadAllText(InGame(file)), file);
+        StringAssert.Contains(error.Message, "地图");
     }
 
     // Exercise the process boundary without a game installation. Build once with
@@ -151,9 +321,9 @@ class Fixture {
         if (Directory.Exists(FixtureRoot)) Directory.Delete(FixtureRoot, recursive: true);
     }
 
-    private void InstallTestProcess()
+    private void InstallTestProcess(bool lightCone = false)
     {
-        InstallBundle();
+        InstallBundle(lightCone);
         Directory.CreateDirectory(InGame("debug"));
         foreach (string file in Directory.GetFiles(FixtureOutput.Value))
         {
@@ -163,11 +333,30 @@ class Fixture {
     }
 
     [TestMethod]
+    public async Task LightConeWritesPlayerSettingsOnlyToItsOwnProfile()
+    {
+        InstallTestProcess(lightCone: true);
+        File.WriteAllText(InGame("RA2LC.ini"), "[Channels]\nLC=True\n[Video]\nScreenWidth=1920");
+        File.WriteAllText(InGame("RA2CY.ini"), "old client");
+        File.WriteAllText(InGame("RA2MD.ini"), "vanilla");
+        var settings = Settings;
+        settings.ScreenWidth = 1280;
+        var launch = _launcher.LaunchSkirmish(_spawn, settings, ReadMap());
+        await launch.Completion!;
+
+        var profile = IniDocument.LoadFile(InGame("RA2LC.ini"));
+        Assert.AreEqual("1280", profile.GetValue("Video", "ScreenWidth"));
+        Assert.AreEqual("True", profile.GetValue("Channels", "LC"));
+        Assert.AreEqual("old client", File.ReadAllText(InGame("RA2CY.ini")));
+        Assert.AreEqual("vanilla", File.ReadAllText(InGame("RA2MD.ini")));
+    }
+
+    [TestMethod]
     public async Task UnknownVersion_LaunchesInGameDirectoryWithFreshSpawnFiles_WithoutAssumingSuccess()
     {
         InstallTestProcess();
         File.WriteAllText(InGame("spawnmap.ini"), "old map");
-        var result = _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName));
+        var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
         Assert.IsTrue(result.Launched);
         Assert.IsNotNull(result.ProcessId);
         Assert.IsNotNull(result.Completion);
@@ -185,7 +374,7 @@ class Fixture {
         File.WriteAllText(InGame("ddraw.ini"), "[ddraw]\nwindowed=false\nrenderer=gdi");
         var settings = Settings;
         settings.WindowedMode = true;
-        var result = _launcher.LaunchSkirmish(_spawn, settings, InGame(MapName));
+        var result = _launcher.LaunchSkirmish(_spawn, settings, ReadMap());
         await result.Completion!;
         Assert.AreEqual("no", IniDocument.LoadFile(InGame("RA2CY.ini")).GetValue("Video", "Video.Windowed"));
         var wrapper = IniDocument.LoadFile(InGame("ddraw.ini"));
@@ -206,7 +395,7 @@ class Fixture {
         settings.WindowedMode = true;
         settings.MusicVolumePercent = 30;
         _spawn.SetValue("Settings", "AlliesAllowed", "False");
-        var result = _launcher.LaunchSkirmish(_spawn, settings, InGame(MapName));
+        var result = _launcher.LaunchSkirmish(_spawn, settings, ReadMap());
         await result.Completion!;
 
         var cy = IniDocument.LoadFile(InGame("RA2CY.ini"));
@@ -232,7 +421,7 @@ class Fixture {
         InstallTestProcess();
         byte[] map = System.Text.Encoding.Latin1.GetBytes("[Basic]\r\nName=\xD6\xD0\xB9\xFA\r\n[Triggers]\r\n+=a\r\n+=b\r\n");
         File.WriteAllBytes(InGame(MapName), map);
-        var result = _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName));
+        var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
         await result.Completion!;
 
         byte[] output = File.ReadAllBytes(InGame("spawnmap.ini"));
@@ -248,7 +437,7 @@ class Fixture {
         File.WriteAllText(InGame("syringe.log"), "SyringeDebugger::Run: Done with exit code C0000005 (3221225477).");
         File.WriteAllText(InGame("debug/debug.log"), "Game loop finished. Average FPS = 53\r\nException handler fired!\r\n");
         File.WriteAllText(InGame("debug/debug.log.next"), newLog);
-        var result = _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName));
+        var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
         Assert.AreEqual(expected, await result.Completion!);
     }
@@ -264,7 +453,7 @@ class Fixture {
         Directory.CreateDirectory(InGame("debug/snapshot-20230321-000642"));
         File.WriteAllText(InGame("debug/debug.log.next"), "Game loop finished. Average FPS = 53\r\n");
         File.AppendAllText(InGame(log + ".next"), text);
-        var result = _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName));
+        var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
         Assert.AreEqual(SkirmishOutcome.Crashed, await result.Completion!);
     }
@@ -277,6 +466,10 @@ class Fixture {
 
     [DataTestMethod]
     [DataRow(ClosedEngineLog, ChildAccessViolation, SkirmishOutcome.CrashedDuringShutdown)]
+    [DataRow("Sending game results.  SawCompletion=1\r\nProcessing EXIT event on frame 448\r\nDisconnect_Gracefully\r\nGame loop finished. Average FPS = 50\r\nMessageListClass::Init(Width: 632)\r\n", ChildAccessViolation, SkirmishOutcome.CrashedDuringShutdown)]
+    [DataRow("Sending game results.  SawCompletion=0\r\nProcessing EXIT event on frame 448\r\nDisconnect_Gracefully\r\nGame loop finished.\r\nMessageListClass::Init(Width: 632)\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
+    [DataRow("Processing EXIT event on frame 448\r\nMessageListClass::Init(Width: 632)\r\nGame loop finished.\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
+    [DataRow("Game loop finished.\r\nMessageListClass::Init(Width: 632)\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
     [DataRow(ClosedEngineLog + "Exception handler fired!\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
     [DataRow("Closing log file on request 111\r\nGame loop finished.\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
     [DataRow(ClosedEngineLog, "SyringeDebugger::Run: Done with exit code C0000005 (3221225477).", SkirmishOutcome.Crashed)]
@@ -291,7 +484,7 @@ class Fixture {
         File.WriteAllText(InGame("debug/debug.log.next"), engineLog);
         File.WriteAllText(InGame("syringe.log.next"), syringeLog);
 
-        var result = _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName));
+        var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
         Assert.AreEqual(expected, await result.Completion!);
     }
@@ -305,7 +498,7 @@ class Fixture {
         File.WriteAllText(InGame("debug/debug.log.next"), ClosedEngineLog);
         File.WriteAllText(InGame("syringe.log.next"), ChildAccessViolation);
 
-        var result = _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName));
+        var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
         Assert.AreEqual(SkirmishOutcome.Crashed, await result.Completion!);
     }
@@ -315,7 +508,7 @@ class Fixture {
     {
         InstallTestProcess();
         File.WriteAllText(InGame("early-exit"), "");
-        var result = _launcher.LaunchSkirmish(_spawn, Settings, InGame(MapName));
+        var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
         Assert.AreEqual(SkirmishOutcome.Crashed, await result.Completion!);
     }

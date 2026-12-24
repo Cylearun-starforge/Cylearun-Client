@@ -23,7 +23,10 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('payload.zip')">
-    <EmbeddedResource Include="payload.zip" LogicalName="Cylearun.Installer.payload.zip" />
+  <PropertyGroup>
+    <InstallerPayload Condition="'$(InstallerPayload)' == ''">payload.zip</InstallerPayload>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(InstallerPayload)')">
+    <EmbeddedResource Include="$(InstallerPayload)" LogicalName="Cylearun.Installer.payload.zip" />
   </ItemGroup>
 </Project>

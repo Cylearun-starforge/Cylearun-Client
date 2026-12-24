@@ -36,9 +36,9 @@ public sealed class SettingsService
         {
             var portableDir = Path.Combine(AppContext.BaseDirectory, "userdata");
             Directory.CreateDirectory(portableDir);
-            var probe = Path.Combine(portableDir, ".write_test");
-            File.WriteAllText(probe, "ok");
-            File.Delete(probe);
+            var probe = Path.Combine(portableDir, Path.GetRandomFileName());
+            using (var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
+                file.WriteByte(1);
             return Path.Combine(portableDir, fileName);
         }
         catch
@@ -88,12 +88,20 @@ public sealed class SettingsService
 
         var defaults = new LauncherSettings();
         Normalize(defaults);
+        if (IsLightCone(defaults.GameDirectory))
+        {
+            defaults.WindowedMode = true;
+            defaults.BorderlessWindowed = false;
+            defaults.ScreenWidth = 1280;
+            defaults.ScreenHeight = 720;
+        }
         return defaults;
     }
 
     private void Normalize(LauncherSettings settings)
     {
         settings.Watchlist ??= new List<string>();
+        settings.FavoriteMaps ??= new List<string>();
         if (settings.NewsFeedUrls == null || settings.NewsFeedUrls.Count == 0)
             settings.NewsFeedUrls = new LauncherSettings().NewsFeedUrls;
         if (settings.UpdateFeedUrls == null || settings.UpdateFeedUrls.Count == 0)
@@ -120,11 +128,21 @@ public sealed class SettingsService
         var root = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
         string bundled = Path.Combine(root, "Game");
         if (Directory.Exists(bundled)) return bundled;
-        if (File.Exists(Path.Combine(root, "rulescy.ini"))) return root;
+        if (IsLightCone(root) || File.Exists(Path.Combine(root, "rulescy.ini"))) return root;
 #if DEBUG
         string? developerCopy = Environment.GetEnvironmentVariable("CYLEARUN_GAME_DIR");
         if (Directory.Exists(developerCopy)) return developerCopy;
 #endif
         return null;
+    }
+
+    public static bool IsLightCone(string gameDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(gameDirectory)) return false;
+        if (File.Exists(Path.Combine(gameDirectory, "ruleslc.ini"))) return true;
+        if (File.Exists(Path.Combine(gameDirectory, "rulescy.ini"))) return false;
+        // Still identify a partial install so preflight can name the missing LC rules.
+        return File.Exists(Path.Combine(gameDirectory, "artlc.ini")) ||
+               File.Exists(Path.Combine(gameDirectory, "INI", "LightConeMaps.ini"));
     }
 }

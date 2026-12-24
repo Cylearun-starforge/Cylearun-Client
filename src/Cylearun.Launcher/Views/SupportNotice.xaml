@@ -1,0 +1,25 @@
+<UserControl x:Class="Cylearun.Launcher.Views.SupportNotice"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             HorizontalAlignment="Left" VerticalAlignment="Top"
+             Width="992" Margin="70,28,0,0"
+             FontFamily="{DynamicResource FontBodyZh}" FontSize="{DynamicResource FontSizeBody}"
+             Foreground="{StaticResource CyTextMain}">
+    <Border Background="#FA061624" BorderBrush="{StaticResource CyBorder}" BorderThickness="1">
+        <Border BorderBrush="{StaticResource CyAccentAmber}" BorderThickness="5,0,0,0" Padding="30,22">
+            <StackPanel>
+                <TextBlock Text="上次启动器异常退出" Foreground="{StaticResource CyAccentAmber}"
+                           FontFamily="{DynamicResource FontTitleZh}" FontSize="{DynamicResource FontSizeSection}"/>
+                <TextBlock Margin="0,12,0,6" TextWrapping="Wrap"
+                           Text="如需排查，请先查看日志，再把文件、故障时间和操作步骤发给程序员。"/>
+                <TextBlock Foreground="{StaticResource CyTextSub}" TextWrapping="Wrap"
+                           Text="日志只保存在本机，不会自动上传。稍后也可以在「游戏设置」中导出。"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+                    <Button Content="稍后再说" Style="{StaticResource HudPillButtonStyle}" Click="OnDismiss" Margin="0,0,16,0"/>
+                    <Button Content="导出故障日志" Style="{StaticResource HudPillButtonStyle}" Click="OnExport"
+                            Background="#FF0F4156" BorderBrush="{StaticResource CyCyan}"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Border>
+</UserControl>

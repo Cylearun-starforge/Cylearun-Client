@@ -10,6 +10,8 @@ public static class CnCNetProtocol
     public const string ProtocolRevision = "B";
     public const string DefaultGameId = "yr";
     public const string DefaultGameVersion = "8.37";
+    // Identical maps can target different faction indices, palettes and random pools.
+    internal static string RoomVersion(bool lightCone) => lightCone ? "LC-0.9.01.06" : DefaultGameVersion;
     public const string MasterTunnelListUrl = "https://cncnet.org/master-list";
     public const string YrChatChannel = "#cncnet-yr";
     public const string YrChatChannelKey = "ra1-derp";

@@ -1,0 +1,484 @@
+using System.Security.Cryptography;
+using System.IO.Compression;
+using System.Text;
+using Cylearun.Core.Services;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Cylearun.Core.Tests;
+
+[TestClass]
+public class ComponentUpdateTests
+{
+    private static readonly string Feed = (Environment.Is64BitProcess ? "Platform = 'win-x64'\n" : "Platform = 'win-x86'\n") + @"Revision = 7
+[Game]
+Version = 'v0.4.2.05.D'
+From = ['v0.4.2.01.Develop']
+Required = true
+Url = 'https://assets.example.test/game.zip'
+Bytes = 3
+Sha256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+[Launcher]
+Version = '0.3.1'
+From = ['0.3.0']
+Required = false
+Url = 'https://assets.example.test/launcher.zip'
+Bytes = 4
+Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
+
+    [DataTestMethod]
+    [DataRow("https:", "http:")]
+    [DataRow("Bytes = 3", "Bytes = 0")]
+    [DataRow("ba7816", "broken")]
+    [DataRow("From = ['0.3.0']", "From = ['0.3.2']")]
+    [DataRow("From = ['0.3.0']", "From = []")]
+    [DataRow("From = ['0.3.0']", "From = ['0.3.nope']")]
+    public void InvalidComponentCannotReplaceAGoodCatalog(string source, string replacement)
+    {
+        var doc = Signed(Feed.Replace(source, replacement));
+        Assert.ThrowsException<InvalidDataException>(() => UpdateCatalog.Verify(doc, _key.ExportSubjectPublicKeyInfo()));
+    }
+
+    [TestMethod]
+    public void ChangesToTheSignedPolicyAreRejected()
+    {
+        var doc = Signed(Feed);
+        doc[^2] ^= 1;
+        Assert.ThrowsException<InvalidDataException>(() => UpdateCatalog.Verify(doc, _key.ExportSubjectPublicKeyInfo()));
+    }
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "CyUpdates-" + Guid.NewGuid());
+    private static readonly Uri Channel = new("https://assets.example.test/win-x64.signed");
+
+    private const string Releases = "https://github.com/Cylearun-starforge/Cylearun-Client/releases/";
+    private const string DeveloperIndex = Releases + "latest/download/Developer-win-x64.signed";
+    private const string DeveloperTag = Releases + "download/v0.3.0/";
+    private const string DeveloperZip = DeveloperTag + "Developer-win-x64.zip";
+    private const string DeveloperFeed = @"Platform = 'win-x64'
+Revision = 1
+[Launcher]
+Version = '0.3.0'
+From = ['0.3.0-dev.1']
+Required = false
+Url = '" + DeveloperZip + @"'
+Bytes = 4
+Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
+
+    private sealed class ReleasesHandler : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = new();
+        public Dictionary<string, string> Redirects { get; } = new();
+        public byte[] Catalog { get; set; } = Array.Empty<byte>();
+        public byte[] Package { get; set; } = Encoding.UTF8.GetBytes("abcd");
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            string url = request.RequestUri!.AbsoluteUri;
+            Requests.Add(url);
+            if (Redirects.TryGetValue(url, out string? target))
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Found)
+                {
+                    Headers = { Location = new Uri(target, UriKind.RelativeOrAbsolute) }
+                });
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(url.Contains(".signed") ? Catalog : Package)
+            });
+        }
+    }
+
+    [TestMethod]
+    public async Task OnlyDeveloperBuildsCanFollowThePinnedReleaseToItsSignedCatalogAndPackage()
+    {
+        const string tagged = DeveloperTag + "Developer-win-x64.signed";
+        const string catalog = "https://release-assets.githubusercontent.com/asset.signed?sig=one";
+        const string package = "https://objects.githubusercontent.com/asset.zip?sig=two";
+        var releases = new ReleasesHandler
+        {
+            Redirects = { [DeveloperIndex] = tagged, [tagged] = catalog, [DeveloperZip] = package },
+            Catalog = Signed(DeveloperFeed)
+        };
+        using var http = new HttpClient(releases);
+        var source = new ComponentUpdateService(_root, new Uri(DeveloperIndex), _key.ExportSubjectPublicKeyInfo(), http);
+#if DEVELOPER
+        var offer = (await source.CheckAsync()).ForVersions("0.3.0-dev.1", "").Single();
+        Assert.AreEqual("abcd", File.ReadAllText(await source.StageAsync(offer)));
+        CollectionAssert.AreEqual(new[] { DeveloperIndex, tagged, catalog, DeveloperZip, package }, releases.Requests);
+#else
+        await Assert.ThrowsExceptionAsync<HttpRequestException>(() => source.CheckAsync());
+        CollectionAssert.AreEqual(new[] { DeveloperIndex }, releases.Requests);
+#endif
+    }
+
+#if DEVELOPER
+    [DataTestMethod]
+    [DataRow("https://github.com/unrelated/repo/releases/download/v0.3.0/Developer-win-x64.signed")]
+    [DataRow("https://github.com/Cylearun-starforge/Cylearun-Client/issues")]
+    [DataRow("https://objects.githubusercontent.com.evil.invalid/f")]
+    [DataRow("http://release-assets.githubusercontent.com/f")]
+    [DataRow("https://objects.githubusercontent.com:9001/f")]
+    [DataRow("https://user@objects.githubusercontent.com/f")]
+    [DataRow("https://objects.githubusercontent.com/f#fragment")]
+    [DataRow("//untrusted.invalid/Developer-win-x64.signed")]
+    public async Task DeveloperDoesNotContactUnapprovedRedirectTargets(string target)
+    {
+        var delivery = new ReleasesHandler { Redirects = { [DeveloperIndex] = target } };
+        using var http = new HttpClient(delivery);
+        var service = new ComponentUpdateService(_root, new Uri(DeveloperIndex), _key.ExportSubjectPublicKeyInfo(), http);
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.CheckAsync());
+        CollectionAssert.AreEqual(new[] { DeveloperIndex }, delivery.Requests);
+    }
+
+    [TestMethod]
+    public async Task DeveloperPackageRedirectsAreBoundedAndCannotSwitchVersionOrPayload()
+    {
+        const string cdn = "https://release-assets.githubusercontent.com/download";
+        var delivery = new ReleasesHandler
+        {
+            Redirects = { [DeveloperZip] = cdn, [cdn] = cdn }, Catalog = Signed(DeveloperFeed)
+        };
+        using var http = new HttpClient(delivery);
+        var service = new ComponentUpdateService(_root, new Uri(DeveloperIndex), _key.ExportSubjectPublicKeyInfo(), http);
+        var offer = (await service.CheckAsync()).ForVersions("0.3.0-dev.1", "").Single();
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.StageAsync(offer));
+        Assert.AreEqual(6, delivery.Requests.Count);
+        delivery.Redirects[cdn] = Releases + "download/v0.4.0/Developer-win-x64.zip";
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.StageAsync(offer));
+        Assert.AreEqual(cdn, delivery.Requests.Last());
+        delivery.Redirects.Remove(cdn);
+        delivery.Package = Encoding.UTF8.GetBytes("bad!");
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.StageAsync(offer));
+        Assert.IsFalse(File.Exists(service.PackagePath(UpdateComponent.Launcher)));
+    }
+
+    [DataTestMethod]
+    [DataRow("https://github.com/another/repo/releases/download/v0.3.0/Developer-win-x64.zip")]
+    [DataRow(DeveloperTag + "Player-win-x64.zip")]
+    [DataRow(Releases + "download/v0.3.1/Developer-win-x64.zip")]
+    [DataRow("https://release-assets.githubusercontent.com/unpinned.zip")]
+    [DataRow(DeveloperZip + "?origin=mirror")]
+    [DataRow("game")]
+    public async Task DeveloperRejectsAValidSignatureForTheWrongPackageOrGameEvenFromCache(string invalid)
+    {
+        var bytes = Signed(invalid == "game" ? Feed.Replace("https://assets.example.test/launcher.zip",
+            Releases + "download/v0.3.1/Developer-win-x64.zip") : DeveloperFeed.Replace(DeveloperZip, invalid));
+        var releases = new ReleasesHandler { Catalog = bytes };
+        using var client = new HttpClient(releases);
+        var service = new ComponentUpdateService(_root, new Uri(DeveloperIndex), _key.ExportSubjectPublicKeyInfo(), client);
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.CheckAsync());
+        Assert.IsNull(service.ReadCached());
+        File.WriteAllBytes(Path.Combine(_root, ".updates", "catalog.signed"), bytes);
+        Assert.ThrowsException<InvalidDataException>(() => service.ReadCached());
+        CollectionAssert.AreEqual(new[] { DeveloperIndex }, releases.Requests);
+    }
+#endif
+
+    private string Pending => Path.Combine(_root, ".updates", "install.pending");
+
+    private void PrepareInterruptedGame()
+    {
+        string game = Directory.CreateDirectory(Path.Combine(_root, "Game")).FullName;
+        string cache = Directory.CreateDirectory(Path.Combine(_root, ".updates")).FullName;
+        File.WriteAllText(Path.Combine(game, "version"), "[DTA]\nVersion=v0.4.2.01.Develop");
+        File.WriteAllText(Path.Combine(game, "ra2md.ini"), "my preferences");
+        File.WriteAllText(Path.Combine(game, "battle.mix"), "partially updated");
+        string package = Path.Combine(cache, "Game.zip");
+        using (var zip = ZipFile.Open(package, ZipArchiveMode.Create))
+        {
+            using (var output = zip.CreateEntry("version").Open())
+                output.Write(Encoding.ASCII.GetBytes("[DTA]\nVersion=v0.4.2.05.D"));
+            using var content = zip.CreateEntry("battle.mix").Open();
+            content.Write(Encoding.ASCII.GetBytes("complete"));
+        }
+        var data = File.ReadAllBytes(package);
+        string sha = Convert.ToHexString(SHA256.HashData(data));
+        File.WriteAllBytes(Path.Combine(cache, "catalog.signed"), Signed(Feed
+            .Replace("Bytes = 3", $"Bytes = {data.Length}")
+            .Replace("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", sha)));
+        File.WriteAllText(Pending, "Game\n7\nv0.4.2.01.Develop\n" + sha);
+    }
+
+    [TestMethod]
+    public async Task InterruptedInstallKeepsItsSignedPolicyAndPackageUntilResolved()
+    {
+        PrepareInterruptedGame();
+        var delivery = new Delivery { Document = Signed("Revision = 9") };
+        using var http = new HttpClient(delivery);
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        var offer = updates.ReadPendingInstall()!;
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => updates.CheckAsync());
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => updates.StageAsync(offer));
+        Assert.AreEqual(0, delivery.Requests);
+        Assert.IsTrue(File.Exists(Pending));
+    }
+
+    [DataTestMethod]
+    [DataRow("changed policy")]
+    [DataRow("changed package")]
+    [DataRow("wrong component")]
+    [DataRow("wrong hash")]
+    [DataRow("other version")]
+    [DataRow("bad signature")]
+    [DataRow("no record")]
+    [DataRow("another permitted source")]
+    [DataRow("missing package")]
+    [DataRow("different offer")]
+    [DataRow("record is directory")]
+    public void RecoveryRefusesInvalidInputsAndDoesNotReplaceTheInstallation(string change)
+    {
+        PrepareInterruptedGame();
+        using var http = new HttpClient(new Delivery());
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        var confirmed = updates.ReadPendingInstall()!;
+        switch (change)
+        {
+            case "changed policy": File.WriteAllText(Pending, File.ReadAllText(Pending).Replace("\n7\n", "\n2\n")); break;
+            case "changed package":
+                string path = updates.PackagePath(UpdateComponent.Game);
+                var bytes = File.ReadAllBytes(path);
+                bytes[^1] ^= 1;
+                File.WriteAllBytes(path, bytes);
+                break;
+            case "wrong component": File.WriteAllText(Pending, File.ReadAllText(Pending).Replace("Game", "../Game")); break;
+            case "wrong hash": File.AppendAllText(Pending, "A"); break;
+            case "other version": File.WriteAllText(Path.Combine(_root, "Game", "version"), "[DTA]\nVersion=else"); break;
+            case "bad signature": File.AppendAllText(Path.Combine(_root, ".updates", "catalog.signed"), "\n"); break;
+            case "no record": File.Delete(Pending); break;
+            case "another permitted source":
+                string catalog = Path.Combine(_root, ".updates", "catalog.signed");
+                string policy = File.ReadAllText(catalog).Split('\n', 2)[1];
+                File.WriteAllBytes(catalog, Signed(policy.Replace("'v0.4.2.01.Develop'", "'v0.4.2.01.Develop','other'")));
+                File.WriteAllText(Path.Combine(_root, "Game", "version"), "[DTA]\nVersion=other");
+                break;
+            case "missing package": File.Delete(updates.PackagePath(UpdateComponent.Game)); break;
+            case "different offer": confirmed = confirmed with { Version = "another" }; break;
+            case "record is directory": File.Delete(Pending); Directory.CreateDirectory(Pending); break;
+        }
+        var error = Assert.ThrowsException<InvalidDataException>(() => updates.ResumeInterruptedInstall(confirmed));
+        if (change is "changed package" or "missing package") StringAssert.Contains(error.Message, "完整安装包");
+        Assert.AreEqual("partially updated", File.ReadAllText(Path.Combine(_root, "Game", "battle.mix")));
+        Assert.AreEqual(change != "no record", ComponentUpdateService.HasInstallRecord(_root));
+        Assert.AreEqual(change != "missing package", File.Exists(updates.PackagePath(UpdateComponent.Game)));
+    }
+
+    [TestMethod]
+    public void InterruptedInstallReplaysOnlyTheVerifiedCacheAndLeavesSettingsAlone()
+    {
+        PrepareInterruptedGame();
+        var keep = new[] { ".update-old/backup/battle.mix", "Game/Maps/Custom/island.map",
+            "Game/Saved Games/Last.SAV", "Game/Maps/Custom/island.intel.toml", "Cylearun.Core.dll" };
+        foreach (var relative in keep)
+        {
+            var path = Path.Combine(_root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "keep");
+        }
+        using var http = new HttpClient(new Delivery());
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        Assert.AreEqual(UpdateComponent.Game, updates.ReadPendingInstall()!.Component);
+        using (updates.OpenSession())
+            Assert.ThrowsException<IOException>(() => updates.ResumeInterruptedInstall());
+        updates.ResumeInterruptedInstall();
+        Assert.AreEqual("v0.4.2.05.D", updates.ReadInstalled().Game);
+        Assert.AreEqual("complete", File.ReadAllText(Path.Combine(_root, "Game", "battle.mix")));
+        Assert.AreEqual("my preferences", File.ReadAllText(Path.Combine(_root, "Game", "ra2md.ini")));
+        Assert.IsNull(updates.ReadPendingInstall());
+        Assert.IsFalse(File.Exists(Pending));
+        Assert.IsFalse(File.Exists(updates.PackagePath(UpdateComponent.Game)));
+        foreach (var relative in keep) Assert.AreEqual("keep", File.ReadAllText(Path.Combine(_root, relative)));
+    }
+
+    private sealed class Delivery : HttpMessageHandler
+    {
+        public byte[] Document { get; set; } = Array.Empty<byte>();
+        public byte[] Package { get; set; } = new byte[] { 97, 98, 99 };
+        public int Requests { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(request.RequestUri == Channel ? Document : Package)
+            });
+        }
+    }
+
+    [TestMethod]
+    public void InstallCachedRequiresTheExpectedRevisionAndFinishesWithoutARecord()
+    {
+        PrepareInterruptedGame();
+        using var http = new HttpClient(new Delivery());
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        Assert.ThrowsException<InvalidDataException>(() => updates.InstallCached(UpdateComponent.Game, 7));
+        File.Delete(Pending);
+        Assert.ThrowsException<InvalidDataException>(() => updates.InstallCached(UpdateComponent.Game, 6));
+        Assert.IsFalse(File.Exists(Pending));
+        updates.InstallCached(UpdateComponent.Game, 7);
+        Assert.AreEqual("v0.4.2.05.D", updates.ReadInstalled().Game);
+        Assert.IsFalse(File.Exists(Pending));
+        Assert.IsFalse(File.Exists(updates.PackagePath(UpdateComponent.Game)));
+    }
+
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void InstallCachedKeepsThePreviousInterruptionAfterRollbackButClearsAFreshAttempt(bool interrupted)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        PrepareInterruptedGame();
+        if (!interrupted) File.Delete(Pending);
+        using var http = new HttpClient(new Delivery());
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        var marker = Path.Combine(_root, "Game", "version");
+        var path = Path.Combine(_root, "Game", "battle.mix");
+        using (File.Open(marker, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var error = Assert.ThrowsException<InvalidDataException>(() =>
+            {
+                if (interrupted) updates.ResumeInterruptedInstall();
+                else updates.InstallCached(UpdateComponent.Game, 7);
+            });
+            StringAssert.Contains(error.Message, "已撤销");
+        }
+        Assert.AreEqual("partially updated", File.ReadAllText(path));
+        Assert.AreEqual("v0.4.2.01.Develop", updates.ReadInstalled().Game);
+        Assert.AreEqual(interrupted, File.Exists(Pending));
+        Assert.IsTrue(File.Exists(updates.PackagePath(UpdateComponent.Game)));
+    }
+
+    [TestMethod]
+    public void AfterTheVersionCommitRecoveryOnlyVerifiesAndNeverOverwritesLaterEdits()
+    {
+        PrepareInterruptedGame();
+        using var http = new HttpClient(new Delivery());
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        var file = Path.Combine(_root, "Game", "battle.mix");
+        File.WriteAllText(Path.Combine(_root, "Game", "version"), "[DTA]\nVersion=v0.4.2.05.D");
+        File.WriteAllText(file, "my newer content");
+        Assert.ThrowsException<InvalidDataException>(() => updates.ResumeInterruptedInstall());
+        Assert.AreEqual("my newer content", File.ReadAllText(file));
+        Assert.IsTrue(File.Exists(Pending));
+        File.WriteAllText(file, "complete");
+        var stamp = File.GetLastWriteTimeUtc(file);
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        try { updates.ResumeInterruptedInstall(); }
+        finally { File.SetAttributes(file, FileAttributes.Normal); }
+        Assert.IsFalse(File.Exists(Pending));
+        Assert.AreEqual(stamp, File.GetLastWriteTimeUtc(file));
+    }
+
+    [TestMethod]
+    public async Task LastVerifiedPolicySurvivesAnOfflineRestartAndRejectsOlderRevisions()
+    {
+        var delivery = new Delivery { Document = Signed(Feed) };
+        using var client = new HttpClient(delivery);
+        var source = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), client);
+        Assert.IsNull(source.ReadCached());
+        Assert.AreEqual(7L, (await source.CheckAsync()).Revision);
+        delivery.Document = Signed(Feed.Replace("Revision = 7", "Revision = 6"));
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.CheckAsync());
+        delivery.Document = Signed("Revision = 7");
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.CheckAsync());
+        delivery.Document = new byte[] { 0, 0, 1 };
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.CheckAsync());
+        var restarted = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), client);
+        Assert.IsTrue(restarted.ReadCached()!.ForVersions("0.3.1", "v0.4.2.01.Develop").Single().Required);
+        delivery.Document = Signed("Revision = 8");
+        Assert.AreEqual(0, (await restarted.CheckAsync()).ForVersions("0.3.1", "v0.4.2.01.Develop").Count);
+    }
+
+    [TestMethod]
+    public async Task StagingPublishesOnlyTheSignedBytesAndRejectsAnObsoleteDownload()
+    {
+        var delivery = new Delivery { Document = Signed(Feed) };
+        using var client = new HttpClient(delivery);
+        var source = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), client);
+        var item = (await source.CheckAsync()).ForVersions("0.3.1", "v0.4.2.01.Develop").Single();
+        foreach (var bad in new[] { new byte[] { 97, 98 }, new byte[] { 97, 98, 100 }, new byte[] { 97, 98, 99, 100 } })
+        {
+            delivery.Package = bad;
+            await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.StageAsync(item));
+            Assert.AreEqual(0, Directory.GetFiles(_root, "*.zip", SearchOption.AllDirectories).Length);
+        }
+        delivery.Package = new byte[] { 97, 98, 99 };
+        string path = await source.StageAsync(item);
+        CollectionAssert.AreEqual(new byte[] { 97, 98, 99 }, File.ReadAllBytes(path));
+        delivery.Document = Signed("Revision = 8");
+        await source.CheckAsync();
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.StageAsync(item));
+        Assert.IsFalse(Directory.Exists(Path.Combine(_root, "Game")));
+    }
+
+    [TestMethod]
+    public void BundledVersionsReadDtaSuffixAndUseOnlyTheLocalLauncherAssembly()
+    {
+        var game = Directory.CreateDirectory(Path.Combine(_root, "Game"));
+        File.WriteAllText(Path.Combine(game.FullName, "version"), "[DTA]\nVersion=v0.4.2.01.Develop\n[FileVersions]\nVersion=fake");
+        File.Copy(typeof(ComponentUpdateTests).Assembly.Location, Path.Combine(_root, "Cylearun.Launcher.dll"));
+        var versions = InstalledVersions.Read(_root);
+        Assert.AreEqual("v0.4.2.01.Develop", versions.Game);
+        Assert.AreEqual("1.0.0", versions.Launcher);
+        File.Delete(Path.Combine(game.FullName, "version"));
+        Assert.AreEqual("", InstalledVersions.Read(_root).Game);
+    }
+
+    [TestMethod]
+    public void VerifiedDistributionCanOnlyApplyBetweenLauncherSessions()
+    {
+        Directory.CreateDirectory(_root);
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), new HttpClient());
+        using (var playing = updates.OpenSession())
+        {
+            using var another = updates.OpenSession();
+            Assert.ThrowsException<IOException>(() => updates.OpenSession(installing: true));
+        }
+        using var applying = updates.OpenSession(installing: true);
+        Assert.ThrowsException<IOException>(() => updates.OpenSession());
+    }
+
+    [TestMethod]
+    public void RejectsAFeedForADifferentArchitecture()
+    {
+        var data = Signed(Feed.Replace("win-x64", "win-arm32").Replace("win-x86", "win-arm32"));
+        Assert.ThrowsException<InvalidDataException>(() => UpdateCatalog.Verify(data, _key.ExportSubjectPublicKeyInfo()));
+    }
+
+    private readonly RSA _key = RSA.Create(2048);
+    [TestCleanup]
+    public void Cleanup()
+    {
+        _key.Dispose();
+        if (Directory.Exists(_root)) Directory.Delete(_root, true);
+    }
+
+    private byte[] Signed(string text)
+    {
+        var data = Encoding.UTF8.GetBytes(text);
+        var signature = _key.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        return Encoding.UTF8.GetBytes(Convert.ToBase64String(signature) + "\n" + text);
+    }
+
+    [TestMethod]
+    public void LauncherReleaseTagsMatchInstalledNumbersWithoutRewritingGameVersions()
+    {
+        var catalog = UpdateCatalog.Verify(Signed(Feed.Replace("'0.3.0'", "'v0.3.0'")
+            .Replace("Required = false", "Required = true")), _key.ExportSubjectPublicKeyInfo());
+        var update = catalog.ForVersions("0.3.0", "0.4.2.01.Develop").Single();
+        Assert.AreEqual(UpdateComponent.Launcher, update.Component);
+        Assert.IsTrue(update.Required);
+    }
+
+    [TestMethod]
+    public void GameHotfixCanBeRequiredWhileLauncherUpgradeCanWait()
+    {
+        var catalog = UpdateCatalog.Verify(Signed(Feed), _key.ExportSubjectPublicKeyInfo());
+        var changes = catalog.ForVersions("0.3.0", "v0.4.2.01.Develop");
+        Assert.AreEqual(7L, catalog.Revision);
+        Assert.AreEqual(2, changes.Count);
+        var hotfix = changes.Single(x => x.Component == UpdateComponent.Game);
+        Assert.AreEqual("v0.4.2.05.D", hotfix.Version);
+        Assert.IsTrue(hotfix.Required);
+        Assert.IsFalse(changes.Single(x => x.Component == UpdateComponent.Launcher).Required);
+        Assert.AreEqual(0, catalog.ForVersions("0.3.1", "v0.4.2.05.D").Count);
+        Assert.AreEqual(0, catalog.ForVersions("0.3.2", "unidentified").Count);
+    }
+}

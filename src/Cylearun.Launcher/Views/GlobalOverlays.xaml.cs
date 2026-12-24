@@ -11,6 +11,9 @@ public partial class GlobalOverlays : UserControl
         InitializeComponent();
     }
 
+    private void OnExportSupportLog(object sender, RoutedEventArgs e) => SupportNotice.ShowReport(this);
+    private void OnRefreshSaves(object sender, RoutedEventArgs e) => (DataContext as MainViewModel)?.RefreshSaveGames();
+
     private void OnCloseAllClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel vm)

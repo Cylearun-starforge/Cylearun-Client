@@ -13,19 +13,23 @@
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <Version>0.3.0</Version>
     <Product>Cylearun YR Launcher</Product>
+    <Product Condition="'$(Configuration)' == 'Developer'">Cylearun · MOD 开发者版</Product>
     <Company>Cylearun Developers</Company>
     <Description>Command &amp; Conquer: Red Alert 2 - Yuri's Revenge Modern Launcher (Windows 7-11)</Description>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="**\*.Diagnostics.cs" Condition="'$(Configuration)' != 'Debug'" />
+    <Compile Remove="**\*.Diagnostics.cs" Condition="'$(Configuration)' != 'Debug' and '$(Configuration)' != 'Developer'" />
   </ItemGroup>
-  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+  <ItemGroup Condition="'$(Configuration)' == 'Debug' or '$(Configuration)' == 'Developer'">
     <ProjectReference Include="..\Cylearun.Diagnostics\Cylearun.Diagnostics.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Cylearun.Core\Cylearun.Core.csproj" />
+    <!-- Share the offline viewer without requiring its separate executable in a game install. -->
+    <Page Include="..\Cylearun.Support\SupportWindow.xaml" Link="Views\SupportWindow.xaml" />
+    <Compile Include="..\Cylearun.Support\SupportWindow.xaml.cs" Link="Views\SupportWindow.xaml.cs" />
   </ItemGroup>
 
   <ItemGroup>

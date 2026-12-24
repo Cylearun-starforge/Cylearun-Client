@@ -336,9 +336,11 @@ public sealed class CnCNetProtocolAndMultiplayerTests
     }
 
     [DataTestMethod]
-    [DataRow(2)]
-    [DataRow(3)]
-    public async Task HostAndGuestReceiveMatchingLaunchSettings(int version)
+    [DataRow(2, false)]
+    [DataRow(3, false)]
+    [DataRow(2, true)]
+    [DataRow(3, true)]
+    public async Task HostAndGuestReceiveMatchingLaunchSettings(int version, bool lightCone)
     {
         using var timeout = new CancellationTokenSource(15000);
         var ct = timeout.Token;
@@ -355,6 +357,7 @@ public sealed class CnCNetProtocolAndMultiplayerTests
             using var bob = new CnCNetIrcClient(servers, burstCapacity: 10, refillIntervalMs: 10);
             using var host = new CnCNetLobbyCoordinator(alice, service, initialAdvertiseDelayMs: 5000);
             using var guest = new CnCNetLobbyCoordinator(bob, service, initialAdvertiseDelayMs: 5000);
+            host.IsLightCone = guest.IsLightCone = lightCone;
             async Task<TcpClient> Register(CnCNetIrcClient client, string nick)
             {
                 var registration = client.ConnectAsync(nick, "8.37", ct);
@@ -374,21 +377,53 @@ public sealed class CnCNetProtocolAndMultiplayerTests
             await tunnel.SendAsync(request.Buffer, request.RemoteEndPoint, ct);
             await probe;
             Assert.IsTrue(guest.Tunnels.Single().PingMs > 0);
-            await host.CreateRoomAsync("Test", 4, null, guest.Tunnels.Single(), "Map", "sha", "Mode", ct);
+            await host.CreateRoomAsync("Test", 4, null, guest.Tunnels.Single(), "地图",
+                "a9993e364706816aba3e25717850c26c9cd0d89d", "Mode", ct);
             var room = host.ActiveRoom!.Room;
             await guest.JoinRoomAsync(room, ct: ct);
+            await guest.ToggleReadyAsync();
+            var acknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.RoomStateChanged += snapshot =>
+            {
+                if (snapshot?.Slots.Any(s => s.Username == "Bob" && s.IsReady) == true) acknowledged.TrySetResult();
+            };
+            using var bobInput = new StreamReader(receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            string? notice;
+            do { notice = await bobInput.ReadLineAsync().WaitAsync(ct); }
+            while (notice != null && !notice.Contains("READY 1\u0001"));
+            Assert.IsNotNull(notice);
+            StringAssert.Contains(notice, lightCone ? "\u0001LCREADY 1\u0001" : "\u0001READY 1\u0001");
+            await sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {room.ChannelName} :@Alice Bob\r\n:server 366 Alice {room.ChannelName} :End\r\n" +
+                $":Bob!user@host {notice}\r\n"), ct);
+            await acknowledged.Task.WaitAsync(ct);
             var slots = new[]
             {
                 new PlayerSlot { State = SlotState.Human, Username = "Alice", ColorIndex = 4, SpawnLocation = 2 },
                 new PlayerSlot { State = SlotState.Human, Username = "Bob", ColorIndex = 2, SpawnLocation = 7 },
-                new PlayerSlot { State = SlotState.Bot, FactionId = "fue", ColorIndex = 1 }
+                new PlayerSlot { State = SlotState.Bot, FactionId = lightCone ? "soviet" : "fue", ColorIndex = 1 }
             };
+            if (lightCone)
+            {
+                var roster = host.ActiveRoom!.Slots;
+                slots[0].ColorIndex = roster.Single(s => s.Username == "Alice").ColorIndex;
+                slots[1].ColorIndex = roster.Single(s => s.Username == "Bob").ColorIndex;
+                slots[1].FactionId = "observer";
+                slots[2].ColorIndex = 2;
+            }
             IniDocument? hostIni = null;
+            NetworkMatchSessionConfig? guestConfig = null;
             var ready = new TaskCompletionSource<IniDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
             host.MatchLaunchReady += (ini, _, _) => hostIni = ini;
-            guest.MatchLaunchReady += (ini, _, _) => ready.TrySetResult(ini);
+            guest.MatchLaunchReady += (ini, config, _) => { guestConfig = config; ready.TrySetResult(ini); };
             guest.JoinError += error => ready.TrySetException(new InvalidOperationException(error));
-            await host.LaunchHostedMatchAsync(slots, new() { Credits = 14400 }, new() { DisplayName = "地图" }, 567, ct);
+            var options = new GameMatchOptions { Credits = 14400 };
+            host.RawIrcTraffic += (outbound, line) =>
+            {
+                // Editing the next match while the launch snapshot is in flight must not change this one.
+                if (outbound && line.Contains(lightCone ? "\u0001LCMP " : "\u0001CYMP ")) options.Credits = 20000;
+            };
+            await host.LaunchHostedMatchAsync(slots, options, new() { DisplayName = "地图" }, 567, ct);
             while (await input.ReadLineAsync().WaitAsync(ct) is string line)
             {
                 if (!line.StartsWith("NOTICE " + room.ChannelName + " ", StringComparison.Ordinal)) continue;
@@ -396,21 +431,53 @@ public sealed class CnCNetProtocolAndMultiplayerTests
                 if (line.Contains("STARTV" + version)) break;
             }
             var guestIni = await ready.Task.WaitAsync(ct);
+            Assert.IsFalse(guest.ActiveRoom!.IsReady, "A successful start consumes the local ready click.");
             Assert.IsNotNull(hostIni);
             Assert.AreEqual("Alice", hostIni.GetValue("Settings", "Name"));
             Assert.AreEqual("Bob", guestIni.GetValue("Settings", "Name"));
             Assert.AreEqual("No", guestIni.GetValue("Settings", "Host"));
             Assert.AreEqual("567", guestIni.GetValue("Settings", "Seed"));
             Assert.AreEqual("地图", guestIni.GetValue("Settings", "MapName"));
+            Assert.AreEqual(20000, options.Credits);
+            Assert.AreEqual("14400", hostIni.GetValue("Settings", "Credits"));
             Assert.AreEqual("14400", guestIni.GetValue("Settings", "Credits"));
+            Assert.AreEqual(!lightCone, guestIni.GetSection("Settings")!.ContainsKey("SidebarHack"));
             Assert.AreEqual(hostIni.GetValue("Settings", "GameID"), guestIni.GetValue("Settings", "GameID"));
             Assert.AreEqual(hostIni.GetValue("Settings", "Side"), guestIni.GetValue("Other1", "Side"));
-            Assert.AreEqual("6", guestIni.GetValue("SpawnLocations", "Multi1"));
-            // Cylearun Resources/GameOptions.ini maps 地联 (FUE) to internal side 7.
-            Assert.AreEqual("7", hostIni.GetValue("HouseCountries", "Multi3"));
-            Assert.AreEqual("7", guestIni.GetValue("HouseCountries", "Multi3"));
+            Assert.AreEqual(lightCone ? "1" : "6", guestIni.GetValue("SpawnLocations", "Multi1"));
+            // CY maps FUE to 7. LC maps Soviets to 2 and SpectatorInternalSideIndex to 0.
+            Assert.AreEqual(lightCone ? "2" : "7", hostIni.GetValue("HouseCountries", "Multi3"));
+            Assert.AreEqual(lightCone ? "2" : "7", guestIni.GetValue("HouseCountries", "Multi3"));
+            if (lightCone)
+            {
+                Assert.AreEqual("0", hostIni.GetValue("Settings", "Color"));
+                Assert.AreEqual("0", guestIni.GetValue("Other1", "Color"));
+                Assert.AreEqual("1", guestIni.GetValue("Settings", "Color"));
+                Assert.AreEqual("1", hostIni.GetValue("Other1", "Color"));
+                Assert.AreEqual("2", hostIni.GetValue("HouseColors", "Multi3"));
+                Assert.AreEqual("2", guestIni.GetValue("HouseColors", "Multi3"));
+                Assert.AreEqual("0", guestIni.GetValue("Settings", "Side"));
+                Assert.AreEqual("0", hostIni.GetValue("Other1", "Side"));
+                Assert.IsTrue(guestIni.GetBool("Settings", "IsSpectator"));
+            }
             Assert.AreEqual(version == 3 ? 2 : 202, guestIni.GetInt("Settings", "Port"));
             Assert.AreEqual(hostIni.GetInt("Other1", "Port"), guestIni.GetInt("Settings", "Port"));
+            Assert.IsNotNull(guestConfig);
+            using var relay = guest.TakeMatchBridge(guestConfig);
+            await guest.DisposeAsync();
+            if (version == 2)
+            {
+                Assert.IsNull(relay);
+                return;
+            }
+            // Leaving IRC while the engine is running must not tear down its local UDP relay.
+            Assert.IsNotNull(relay);
+            Assert.IsTrue(relay.IsRunning);
+            using var engine = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            await engine.SendAsync(new byte[] { 0, 2, 0, 1, 42 }, new IPEndPoint(IPAddress.Loopback, guestConfig.TunnelPort), ct);
+            UdpReceiveResult forwarded;
+            do { forwarded = await tunnel.ReceiveAsync(ct); } while (forwarded.Buffer.Length == 8);
+            CollectionAssert.AreEqual(new byte[] { 0, 2, 0, 1, 42 }, forwarded.Buffer[8..]);
         }
         finally { listener.Stop(); }
     }

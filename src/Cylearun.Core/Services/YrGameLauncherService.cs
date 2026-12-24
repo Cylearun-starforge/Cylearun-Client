@@ -48,6 +48,12 @@ public sealed partial class YrGameLauncherService
             };
         }
 
+        bool useModCommand = SettingsService.IsLightCone(gameDirectory);
+#if DEBUG
+        useModCommand &= settings.LaunchMethod is GameLaunchMethod.Auto or GameLaunchMethod.Syringe;
+#endif
+        if (useModCommand) return ResolveModCommand(gameDirectory);
+
         string syringe = Path.Combine(gameDirectory, "Syringe.exe");
         string gamemd = Path.Combine(gameDirectory, "gamemd.exe");
         string gamemdSpawn = Path.Combine(gameDirectory, "gamemd-spawn.exe");
@@ -87,9 +93,32 @@ public sealed partial class YrGameLauncherService
             ? overrideGameDirectory!
             : settings.GameDirectory;
 
-        string serializedIni = spawnIni.Serialize();
         var cmd = ResolveLaunchCommand(targetDir, settings);
+        bool lightCone = SettingsService.IsLightCone(targetDir);
+        if (lightCone && !dryRunOnly) ValidateCylearunFiles(cmd);
+        return ExecuteLaunch(spawnIni, settings, cmd, sourceMapPath, dryRunOnly, isCylearun: lightCone);
+    }
 
+    public LaunchResult LaunchMission(CampaignMission mission, CampaignDifficulty difficulty, LauncherSettings settings,
+        bool dryRunOnly = false)
+    {
+        string root = settings.GameDirectory;
+        using var source = CampaignMissions.OpenCurrent(root, mission);
+
+        string options = ModSettingsPath(root);
+        int speed = File.Exists(options) ? IniDocument.LoadFile(options).GetInt("Options", "GameSpeed", 1) : 1;
+        var spawn = CampaignMissions.BuildSpawn(mission, difficulty, speed, settings.ScreenHeight);
+        var command = ResolveSkirmishCommand(settings);
+        if (!dryRunOnly) ValidateCylearunFiles(command);
+        // Resources/ClientDefinitions.ini sets CopyMissionsToSpawnmapINI=false.
+        return ExecuteLaunch(spawn, settings, command, null, dryRunOnly, isCylearun: true);
+    }
+
+    private static LaunchResult ExecuteLaunch(IniDocument spawnIni, LauncherSettings settings,
+        LaunchCommandInfo cmd, string? sourceMapPath, bool dryRunOnly, bool isCylearun)
+    {
+        string targetDir = cmd.WorkingDirectory;
+        string serializedIni = spawnIni.Serialize();
         if (dryRunOnly || !cmd.ExecutableExists)
         {
             string reason = dryRunOnly
@@ -121,10 +150,10 @@ public sealed partial class YrGameLauncherService
         var spawnIniPath = Path.Combine(targetDir, "spawn.ini");
         spawnIni.SaveFile(spawnIniPath);
 
-        // 3. Non-destructively sync video settings to ra2md.ini
+        // 3. Synchronize the profile read by the selected game.
         if (settings.SyncVideoSettingsToRa2MdIni)
         {
-            UpdateRa2MdVideoSettings(targetDir, settings);
+            UpdateGameSettings(targetDir, settings, isCylearun);
         }
 
         // 4. Start game process
@@ -133,10 +162,10 @@ public sealed partial class YrGameLauncherService
             FileName = cmd.ExecutablePath,
             Arguments = cmd.Arguments,
             WorkingDirectory = targetDir,
-            UseShellExecute = true
+            UseShellExecute = !isCylearun
         };
 
-        var proc = Process.Start(psi);
+        using var proc = Process.Start(psi);
         return new LaunchResult
         {
             Launched = proc != null,
@@ -154,9 +183,12 @@ public sealed partial class YrGameLauncherService
     public static void UpdateRa2MdVideoSettings(string gameDirectory, LauncherSettings settings) =>
         UpdateGameSettings(gameDirectory, settings, isCylearun: false);
 
+    private static string ModSettingsPath(string root) =>
+        Path.Combine(root, SettingsService.IsLightCone(root) ? "RA2LC.ini" : "RA2CY.ini");
+
     private static void UpdateGameSettings(string gameDirectory, LauncherSettings settings, bool isCylearun)
     {
-        var settingsPath = Path.Combine(gameDirectory, isCylearun ? "RA2CY.ini" : "ra2md.ini");
+        var settingsPath = isCylearun ? ModSettingsPath(gameDirectory) : Path.Combine(gameDirectory, "ra2md.ini");
         var doc = File.Exists(settingsPath) ? IniDocument.LoadFile(settingsPath) : new IniDocument();
         doc.SetValue("Video", "ScreenWidth", settings.ScreenWidth);
         doc.SetValue("Video", "ScreenHeight", settings.ScreenHeight);

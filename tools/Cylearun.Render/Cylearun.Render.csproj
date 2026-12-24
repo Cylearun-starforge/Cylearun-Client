@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Cylearun.Launcher\Cylearun.Launcher.csproj" />
+    <ProjectReference Include="..\Cylearun.Pack\Cylearun.Pack.csproj" />
   </ItemGroup>
 </Project>

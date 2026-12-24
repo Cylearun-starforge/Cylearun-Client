@@ -9,6 +9,7 @@ public sealed class CnCNetIrcClient : IDisposable
     {
         public string Line { get; set; } = string.Empty;
         public string? CoalesceKey { get; init; }
+        public Action? BeforeWrite { get; init; }
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -144,7 +145,7 @@ public sealed class CnCNetIrcClient : IDisposable
 
                     try
                     {
-                        await WriteWireAsync(client, next.Line).ConfigureAwait(false);
+                        await WriteWireAsync(client, next.Line, next.BeforeWrite).ConfigureAwait(false);
                         next.Completion.TrySetResult();
                     }
                     catch (Exception ex)
@@ -251,12 +252,19 @@ public sealed class CnCNetIrcClient : IDisposable
     public Task SendCtcpNoticeAsync(string target, string payload, string? coalesceKey = null) =>
         SendQueuedAsync($"NOTICE {target} :\u0001{payload}\u0001", coalesceKey);
 
-    public Task SendQueuedAsync(string line, string? coalesceKey = null, CancellationToken ct = default)
+    internal Task SendCheckedNoticeAsync(string target, string payload, Action beforeWrite) =>
+        QueueLineAsync($"NOTICE {target} :\u0001{payload}\u0001", null, default, beforeWrite);
+
+    public Task SendQueuedAsync(string line, string? coalesceKey = null, CancellationToken ct = default) =>
+        QueueLineAsync(line, coalesceKey, ct, null);
+
+    private Task QueueLineAsync(string line, string? coalesceKey, CancellationToken ct, Action? beforeWrite)
     {
         ValidateIrcLine(line);
         if (socket == null) throw new InvalidOperationException("IRC disconnected.");
         ct.ThrowIfCancellationRequested();
 
+        if (!IsConnected && beforeWrite != null) throw new InvalidOperationException("IRC disconnected.");
         if (!IsConnected)
             return SendRawAsync(line, urgent: true);
 
@@ -273,7 +281,7 @@ public sealed class CnCNetIrcClient : IDisposable
                 }
             }
 
-            item = new QueuedLine { Line = line, CoalesceKey = coalesceKey };
+            item = new QueuedLine { Line = line, CoalesceKey = coalesceKey, BeforeWrite = beforeWrite };
             queue.Add(item);
             queueSignal.Release();
         }
@@ -294,12 +302,13 @@ public sealed class CnCNetIrcClient : IDisposable
         await WriteWireAsync(client, line).ConfigureAwait(false);
     }
 
-    private async Task WriteWireAsync(TcpClient client, string line)
+    private async Task WriteWireAsync(TcpClient client, string line, Action? beforeWrite = null)
     {
         await writer.WaitAsync().ConfigureAwait(false);
         try
         {
             if (client != socket) throw new IOException("IRC session ended.");
+            beforeWrite?.Invoke();
             RawTraffic?.Invoke(true, line);
             await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes(line + "\r\n")).ConfigureAwait(false);
         }

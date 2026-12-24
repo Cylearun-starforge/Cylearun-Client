@@ -1,40 +1,11 @@
 <UserControl x:Class="Cylearun.Launcher.Views.SkirmishView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
+             xmlns:views="clr-namespace:Cylearun.Launcher.Views" xmlns:controls="clr-namespace:Cylearun.Launcher.Controls"
              Width="1920" Height="1080">
     <Grid>
         <Grid.Resources>
-            <!-- CY cover art includes its title, inset map and an old player count.
-                 Keep the entire 590 × 350 canvas and replace just the count. -->
-            <DataTemplate x:Key="MapCover">
-                <Viewbox Stretch="Uniform" ToolTip="{Binding DisplayName}">
-                    <Grid Width="590" Height="350" Background="#071725">
-                        <Image x:Name="Cover" Source="{Binding CoverImagePath, Converter={StaticResource AssetImg}}"
-                               Stretch="Uniform" AutomationProperties.Name="{Binding DisplayName}"/>
-                        <TextBlock x:Name="Fallback" Visibility="Collapsed" Text="{Binding DisplayName}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White"
-                                   FontFamily="{DynamicResource FontTitleZh}" FontSize="32"/>
-                        <Border Margin="13,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                Width="210" Height="38" BorderBrush="#5CB9EE" BorderThickness="2,0,0,0">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                    <GradientStop Color="#15517F" Offset="0"/>
-                                    <GradientStop Color="#0C3557" Offset="0.67"/>
-                                    <GradientStop Color="#000C3557" Offset="1"/>
-                                </LinearGradientBrush>
-                            </Border.Background>
-                            <TextBlock Text="{Binding PlayerRangeLabel}" VerticalAlignment="Center" Margin="13,0,0,0"
-                                       FontFamily="{DynamicResource FontEnMarske}" FontSize="21" Foreground="White"/>
-                        </Border>
-                    </Grid>
-                </Viewbox>
-                <DataTemplate.Triggers>
-                    <Trigger SourceName="Cover" Property="Source" Value="{x:Null}">
-                        <Setter TargetName="Fallback" Property="Visibility" Value="Visible"/>
-                    </Trigger>
-                </DataTemplate.Triggers>
-            </DataTemplate>
+            <ResourceDictionary Source="MapCover.xaml"/>
         </Grid.Resources>
         <!-- Main Skirmish HUD -->
         <Canvas Width="1920" Height="1080">
@@ -155,15 +126,15 @@
             </controls:AlphaImageButton>
 
             <!-- 当前模式 -->
-            <Border Canvas.Left="1685" Canvas.Top="303" Width="180" Padding="8,10"
-                    Background="#CC071828" BorderBrush="#9939BEF1" BorderThickness="1">
+            <Button Canvas.Left="1685" Canvas.Top="303" Width="180" Height="90" Padding="8,10" Click="OnModeClick"
+                    Style="{StaticResource HudPillButtonStyle}" ToolTip="选择模式">
                 <StackPanel>
-                    <TextBlock Text="当前模式" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#9CE2F5" Margin="0,0,0,6"/>
+                    <TextBlock Text="当前模式    ›" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#9CE2F5" Margin="0,0,0,6"/>
                     <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
                         <TextBlock Text="标准对决 · 传统" FontFamily="{DynamicResource FontTitleZh}" FontSize="21" Foreground="White"/>
                     </Viewbox>
                 </StackPanel>
-            </Border>
+            </Button>
 
             <!-- 战场情报 SATELLITE.INT -->
             <controls:AlphaImageButton Canvas.Left="1678" Canvas.Top="431" Width="191" Height="169"
@@ -188,335 +159,50 @@
             </controls:AlphaImageButton>
         </Canvas>
 
-        <!-- ==================== OVERLAY 1: #阵营选择 SIDE SELECT (matching preview_5.png) ==================== -->
-        <Grid Visibility="{Binding IsSideSelectOpen, Converter={StaticResource BoolToVis}}">
-            <Rectangle Fill="#E8030A12" Margin="-1200,-600,-1200,-600"/>
-            <Canvas Width="1920" Height="1080">
-                <!-- Left Header: 旧世代阵营 Bygone -->
-                <StackPanel Canvas.Left="412" Canvas.Top="72" Orientation="Horizontal">
-                    <TextBlock Text="旧世代阵营" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White"/>
-                    <TextBlock Text="Bygone" FontFamily="{DynamicResource FontEnMarske}" FontSize="22" Foreground="#9CE2F5" Margin="12,5,0,0"/>
-                </StackPanel>
 
-                <!-- 3x2 Bygone Factions Grid -->
-                <ItemsControl Canvas.Left="244" Canvas.Top="126" Width="570" ItemsSource="{Binding BygoneFactions}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <UniformGrid Columns="3" Rows="2"/>
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Button Command="{Binding DataContext.SelectFactionPreviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                    CommandParameter="{Binding}"
-                                    Margin="6" Height="224" Cursor="Hand"
-                                    Background="Transparent" BorderThickness="0" Padding="0">
-                                <Button.Template>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border x:Name="Frame" BorderBrush="#4439BEF1" BorderThickness="1" Background="#AA071624">
-                                            <Image Source="{Binding PortraitAsset, Converter={StaticResource AssetImg}}" Stretch="Uniform"/>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Frame" Property="BorderBrush" Value="#FFFFFFFF"/>
-                                                <Setter TargetName="Frame" Property="BorderThickness" Value="2"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Button.Template>
-                            </Button>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <!-- AI difficulty when editing a Bot -->
-                <StackPanel Canvas.Left="308" Canvas.Top="596" Orientation="Horizontal"
-                            Visibility="{Binding IsEditingBot, Converter={StaticResource BoolToVis}}">
-                    <ComboBox Width="190" Margin="0,0,18,0" Style="{StaticResource SciFiComboBoxStyle}"
-                              SelectedValue="{Binding EditingSlot.Difficulty}" SelectedValuePath="Tag">
-                        <ComboBoxItem Content="难度: 冷酷" Tag="Hard"/>
-                        <ComboBoxItem Content="难度: 中等" Tag="Medium"/>
-                        <ComboBoxItem Content="难度: 简单" Tag="Easy"/>
-                    </ComboBox>
-                </StackPanel>
-
-                <!-- Right Header: 新世代阵营 Future -->
-                <StackPanel Canvas.Left="1210" Canvas.Top="72" Orientation="Horizontal">
-                    <TextBlock Text="新世代阵营" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White"/>
-                    <TextBlock Text="Future" FontFamily="{DynamicResource FontEnMarske}" FontSize="22" Foreground="#9CE2F5" Margin="12,5,0,0"/>
-                </StackPanel>
-
-                <!-- Future Background + 5 Emblems -->
-                <Grid Canvas.Left="904" Canvas.Top="126" Width="880" Height="524">
-                    <Image Source="{Binding Source='Game/sides/future_bg.png', Converter={StaticResource AssetImg}}"
-                           Stretch="Uniform" Opacity="0.85"/>
-                    <ItemsControl ItemsSource="{Binding FutureFactions}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
+        <views:MapBrowserView Visibility="{Binding IsMapSelectOpen, Converter={StaticResource BoolToVis}}"/>
+        <Grid Visibility="{Binding IsModeSelectOpen, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" TextElement.Foreground="#D4EEFC">
+            <Rectangle Fill="#F5030D16" Margin="-1200,-600"/>
+            <Canvas>
+                <TextBlock Canvas.Left="171" Canvas.Top="83" Text="模式选择" FontSize="40" FontFamily="{DynamicResource FontTitleZh}"/>
+                <TextBlock Canvas.Left="380" Canvas.Top="101" Text="GAME MODE" FontSize="22" Foreground="#81DEFF" FontFamily="{DynamicResource FontEnMarske}"/>
+                <TextBox Canvas.Left="171" Canvas.Top="168" Width="520" Height="50" Style="{StaticResource SciFiTextBoxStyle}" ToolTip="搜索模式或地图"
+                         Text="{Binding ModeSearch, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="搜索模式或地图"/>
+                <TextBlock Canvas.Left="171" Canvas.Top="224" Text="搜索模式或地图" Foreground="#83B3D2" FontSize="16"/>
+                <ScrollViewer Canvas.Left="171" Canvas.Top="270" Width="530" Height="620" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding ModeCards}" x:Name="Modes">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Button Command="{Binding DataContext.SelectFactionPreviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                        CommandParameter="{Binding}"
-                                        Width="248" Height="238" Margin="18,10" Cursor="Hand"
-                                        Background="Transparent" BorderThickness="0"
-                                        ToolTip="{Binding NameZh}">
-                                    <Button.Template>
-                                        <ControlTemplate TargetType="Button">
-                                            <Grid x:Name="EmblemRoot">
-                                                <Image Source="{Binding PortraitAsset, Converter={StaticResource AssetImg}}" Stretch="Uniform"/>
-                                                <TextBlock Text="{Binding NameZh}" FontFamily="{DynamicResource FontTitleZh}" FontSize="18"
-                                                           Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2">
-                                                    <TextBlock.Effect>
-                                                        <DropShadowEffect Color="Black" BlurRadius="6" ShadowDepth="0"/>
-                                                    </TextBlock.Effect>
-                                                </TextBlock>
-                                            </Grid>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="EmblemRoot" Property="Effect">
-                                                        <Setter.Value>
-                                                            <DropShadowEffect Color="#39BEF1" BlurRadius="22" ShadowDepth="0" Opacity="0.9"/>
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Button.Template>
+                                <Button IsEnabled="{Binding Playable}" Click="ChooseMode" Height="104" Margin="0,0,12,12"
+                                        Style="{StaticResource HudPillButtonStyle}" HorizontalContentAlignment="Stretch">
+                                    <DockPanel Width="440">
+                                        <TextBlock Text="›" DockPanel.Dock="Right" FontSize="42" VerticalAlignment="Center" Foreground="#89EDFF" Visibility="{Binding Playable, Converter={StaticResource BoolToVis}}"/>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" FontFamily="{DynamicResource FontTitleZh}" FontSize="27" TextTrimming="CharacterEllipsis" Foreground="#EDFAFF"/>
+                                            <TextBlock Text="{Binding Summary}" FontSize="17" Foreground="#7ED1FF" Margin="0,7,0,0"/>
+                                        </StackPanel>
+                                    </DockPanel>
                                 </Button>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                </ScrollViewer>
+                <TextBlock Canvas.Left="171" Canvas.Top="300" Text="未找到匹配的模式或地图" FontSize="22" Visibility="{Binding HasItems, ElementName=Modes, Converter={StaticResource InvBoolToVis}}"/>
+                <Grid Canvas.Left="780" Canvas.Top="75" Width="886" Height="525">
+                    <ContentPresenter Content="{Binding SelectedMap}" ContentTemplate="{StaticResource MapCover}"/>
+                    <Image Source="{Binding Source='Game/map_preview_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
                 </Grid>
-
-                <!-- Bottom-Left: 阵营介绍 -->
-                <Grid Canvas.Left="208" Canvas.Top="678" Width="628" Height="284">
-                    <Image Source="{Binding Source='Basic/text_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
-                    <StackPanel Margin="36,28,36,24">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                            <TextBlock Text="{Binding PreviewFaction.NameZh}" FontFamily="{DynamicResource FontTitleZh}" FontSize="30"
-                                       Foreground="{Binding PreviewFaction.AccentHex, Converter={StaticResource HexToBrush}}"/>
-                            <TextBlock Text="{Binding PreviewFaction.NameEn}" FontFamily="{DynamicResource FontEnMarske}" FontSize="20"
-                                       Foreground="#B8E7F5" Margin="14,7,0,0"/>
-                        </StackPanel>
-                        <TextBlock Text="{Binding PreviewFaction.Lore}" FontFamily="{DynamicResource FontBodyZh}" FontSize="20"
-                                   Foreground="#DDEEF5" TextWrapping="Wrap" LineHeight="32"/>
-                    </StackPanel>
-                </Grid>
-
-                <!-- Bottom-Center: 阵营特色 -->
-                <Grid Canvas.Left="886" Canvas.Top="678" Width="628" Height="284">
-                    <Image Source="{Binding Source='Basic/text_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
-                    <StackPanel Margin="32,24,32,20">
-                        <TextBlock Text="阵营特色（悬停图标查看详情）" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#9CE2F5" Margin="0,0,0,12"/>
-                        <ItemsControl ItemsSource="{Binding PreviewFaction.Traits}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <UniformGrid Columns="4" Rows="2"/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="#99081E30" BorderBrush="#6639BEF1" BorderThickness="1"
-                                            Margin="5" Padding="8,10" Cursor="Help"
-                                            ToolTip="{Binding Description}">
-                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                            <Image Source="{Binding Source='Game/sides/tmp_side_char.png', Converter={StaticResource AssetImg}}"
-                                                   Width="44" Height="44" Stretch="Uniform"/>
-                                            <TextBlock Text="{Binding Name}" FontFamily="{DynamicResource FontBodyZh}" FontSize="14"
-                                                       Foreground="White" HorizontalAlignment="Center" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </Grid>
-
-                <!-- Bottom-Right: RANDOM / OBSERVER / SELECT -->
-                <StackPanel Canvas.Left="1552" Canvas.Top="678" Width="280">
-                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="88" Margin="0,0,0,12"
-                            Command="{Binding CommitRandomSideCommand}">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="随机" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock Text="RANDOM" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                    </controls:AlphaImageButton>
-                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="88" Margin="0,0,0,12"
-                            Command="{Binding CommitObserverSideCommand}" IsEnabled="False">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="观察者" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock Text="OBSERVER" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                    </controls:AlphaImageButton>
-                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="88"
-                            Command="{Binding CommitSideCommand}">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="选择" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock Text="SELECT" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#9CE2F5" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                    </controls:AlphaImageButton>
+                <StackPanel Canvas.Left="780" Canvas.Top="646" Width="886">
+                    <TextBlock Text="标准对决 · 传统" Foreground="White" FontFamily="{DynamicResource FontTitleZh}" FontSize="35"/>
+                    <TextBlock Text="部署基地，采集资源，组建部队。在战场上击败敌方电脑。" FontSize="23" Margin="0,16,0,0"/>
+                    <TextBlock Text="可设置阵营、队伍、出生点、初始资金与游戏速度。至少保留一名敌对电脑。" TextWrapping="Wrap" FontSize="20" Foreground="#A2CEE2" Margin="0,14,0,0"/>
+                    <Border Height="1" Background="#505CA5CC" Margin="0,34"/>
+                    <Button Content="选择战区地图" Style="{StaticResource HudPillButtonStyle}" HorizontalAlignment="Left" Click="ChooseMode" Height="64" Width="252" FontSize="24"/>
                 </StackPanel>
+                <Button Canvas.Left="1700" Canvas.Top="93" Width="155" Height="62" Style="{StaticResource HudPillButtonStyle}" FontSize="20" Click="OnModeClick" Content="返回房间"/>
             </Canvas>
         </Grid>
 
-        <!-- ==================== OVERLAY 2: #地图选择 MAP SELECT ==================== -->
-        <Grid Visibility="{Binding IsMapSelectOpen, Converter={StaticResource BoolToVis}}">
-            <Rectangle Fill="#EA030A12" Margin="-1200,-600,-1200,-600"/>
-            <Grid Margin="110,72,110,72">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="72"/>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="86"/>
-                </Grid.RowDefinitions>
-
-                <!-- Header / Search / Tabs -->
-                <Grid Grid.Row="0">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="战区地图选择" FontFamily="{DynamicResource FontTitleZh}" FontSize="36" Foreground="White"/>
-                        <TextBlock Text="MAP SELECTOR" FontFamily="{DynamicResource FontEnMarske}" FontSize="22" Foreground="#9CE2F5" Margin="14,8,30,0"/>
-                        <Button Content="官方战区" Style="{StaticResource HudPillButtonStyle}" Margin="0,0,8,0"
-                                Click="OnOfficialMapsTab"/>
-                    </StackPanel>
-
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <TextBlock Text="搜索地图:" Foreground="#9CE2F5" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="16"/>
-                        <TextBox Width="280" Text="{Binding MapSearchText, UpdateSourceTrigger=PropertyChanged}"
-                                 Style="{StaticResource SciFiTextBoxStyle}"/>
-                    </StackPanel>
-                </Grid>
-
-                <!-- Body: Map Grid + Right Details -->
-                <Grid Grid.Row="1" Margin="0,16,0,16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="460"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Background="#99061624" BorderBrush="#6639BEF1" BorderThickness="1" Padding="14">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding FilteredMaps}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <WrapPanel/>
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Width="282" Height="170" Margin="8" Cursor="Hand"
-                                                AutomationProperties.Name="{Binding DisplayName}" ToolTip="{Binding DisplayName}"
-                                                Background="Transparent" BorderThickness="0" Padding="0"
-                                                Click="OnMapCardClick" Tag="{Binding}">
-                                            <Button.Template>
-                                                <ControlTemplate TargetType="Button">
-                                                    <Border x:Name="CardBd" Background="#CC081B2C" BorderBrush="#6639BEF1" BorderThickness="1">
-                                                        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource MapCover}"/>
-                                                    </Border>
-                                                    <ControlTemplate.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter TargetName="CardBd" Property="BorderBrush" Value="#FFFFFFFF"/>
-                                                            <Setter TargetName="CardBd" Property="BorderThickness" Value="2"/>
-                                                        </Trigger>
-                                                    </ControlTemplate.Triggers>
-                                                </ControlTemplate>
-                                            </Button.Template>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Border>
-
-                    <!-- Right Detail Panel -->
-                    <Border Grid.Column="1" Margin="20,0,0,0" Background="#CC071725" BorderBrush="#9939BEF1" BorderThickness="1" Padding="20">
-                        <StackPanel>
-                            <Border BorderBrush="#6639BEF1" BorderThickness="1" Margin="0,0,0,16">
-                                <ContentPresenter Content="{Binding MapBrowserSelected}" ContentTemplate="{StaticResource MapCover}"/>
-                            </Border>
-                            <TextBlock Text="{Binding MapBrowserSelected.DisplayName}" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White"/>
-                            <TextBlock Text="{Binding MapBrowserSelected.PlayerRangeLabel}" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#7FE3FF" Margin="0,4,0,12"/>
-                            <TextBlock Text="{Binding MapBrowserSelected.Description}" FontFamily="{DynamicResource FontBodyZh}" FontSize="17"
-                                       Foreground="#D4EEF5" TextWrapping="Wrap" LineHeight="28"/>
-                        </StackPanel>
-                    </Border>
-                </Grid>
-
-                <!-- Footer Buttons -->
-                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button Content="取消返回" Style="{StaticResource HudPillButtonStyle}" Width="160" Height="56" FontSize="20"
-                            Margin="0,0,20,0" Click="OnCloseMapSelectClick"/>
-                    <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Width="260" Height="74"
-                            Command="{Binding ConfirmMapSelectionCommand}">
-                        <TextBlock Text="确认选择地图" FontFamily="{DynamicResource FontTitleZh}" FontSize="24" Foreground="White"/>
-                    </controls:AlphaImageButton>
-                </StackPanel>
-            </Grid>
-        </Grid>
-
-        <!-- ==================== OVERLAY 3: #额外地图框 SATELLITE INTELLIGENCE ==================== -->
-        <Grid Visibility="{Binding IsSatelliteOpen, Converter={StaticResource BoolToVis}}">
-            <Rectangle Fill="#EC030B14" Margin="-1200,-600,-1200,-600"/>
-            <Grid Width="1540" Height="820" VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Border Background="#DD051320" BorderBrush="#AA39BEF1" BorderThickness="2"/>
-                <Image Source="{Binding Source='Game/map/preview/map_border.png', Converter={StaticResource AssetImg}}" Stretch="Fill" IsHitTestVisible="False"/>
-
-                <Grid Margin="38,32,38,32">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="56"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <!-- Header + Close -->
-                    <DockPanel Grid.Row="0">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="战场卫星情报" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White"/>
-                            <TextBlock Text="SATELLITE.INT" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#7FE3FF" Margin="14,6,28,0"/>
-                            <TextBlock Text="点击数字点位可直接指定玩家出生位置" FontFamily="{DynamicResource FontBodyZh}" FontSize="16" Foreground="#A8DCEB" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <Button DockPanel.Dock="Right" Width="46" Height="46" Cursor="Hand"
-                                Background="Transparent" BorderThickness="0" Click="OnCloseSatelliteClick">
-                            <Image Source="{Binding Source='Game/map/preview/close.png', Converter={StaticResource AssetImg}}" Stretch="Uniform"/>
-                        </Button>
-                    </DockPanel>
-
-                    <!-- Interactive Hologram Map with Waypoint Pins -->
-                    <Grid Grid.Row="1" Margin="0,12,0,0" x:Name="SatelliteMapGrid">
-                        <Image Source="{Binding SelectedMap.CoverImagePath, Converter={StaticResource AssetImg}}" Stretch="Uniform"/>
-                        <ItemsControl ItemsSource="{Binding SelectedMap.SpawnPoints}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <Canvas Width="1464" Height="688"/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemContainerStyle>
-                                <Style TargetType="ContentPresenter">
-                                    <Setter Property="Canvas.Left" Value="{Binding NormX, Converter={StaticResource ScaleCanvasX}}" />
-                                    <Setter Property="Canvas.Top" Value="{Binding NormY, Converter={StaticResource ScaleCanvasY}}" />
-                                </Style>
-                            </ItemsControl.ItemContainerStyle>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button Command="{Binding DataContext.AssignSpawnFromSatelliteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding Index}"
-                                            Width="46" Height="46" Margin="-23,-23,0,0" Cursor="Hand"
-                                            ToolTip="点击将主玩家出生点设为此位置">
-                                        <Button.Template>
-                                            <ControlTemplate TargetType="Button">
-                                                <Border Background="#DD08324D" BorderBrush="#FF66E6FF" BorderThickness="2" CornerRadius="23">
-                                                    <TextBlock Text="{Binding Index}" FontFamily="{DynamicResource FontEnMarske}" FontSize="22"
-                                                               Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                </Border>
-                                            </ControlTemplate>
-                                        </Button.Template>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </Grid>
-                </Grid>
-            </Grid>
-        </Grid>
+        <views:BattlefieldView Visibility="{Binding IsSatelliteOpen, Converter={StaticResource BoolToVis}}"/>
     </Grid>
 </UserControl>

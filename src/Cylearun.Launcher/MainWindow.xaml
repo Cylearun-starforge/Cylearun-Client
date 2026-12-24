@@ -46,10 +46,20 @@
                                         TopLayerPath="Basic/background_top.png"
                                         ParallaxEnabled="{Binding EnableParallax}"
                                         Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=DifficultActivity}" />
-                <controls:ParallaxStage BackLayerPath="Extracted/Multiplayer/lobby_bg.png"
-                                        TopLayerPath="Basic/background_top.png"
+                <controls:ParallaxStage TopLayerPath="Basic/background_top.png"
                                         ParallaxEnabled="{Binding EnableParallax}"
-                                        Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=MultiplayerLobby}" />
+                                        Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=MultiplayerLobby}">
+                    <controls:ParallaxStage.Style>
+                        <Style TargetType="controls:ParallaxStage">
+                            <Setter Property="BackLayerPath" Value="Extracted/Multiplayer/lobby_bg.png"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsInMultiplayerRoom}" Value="True">
+                                    <Setter Property="BackLayerPath" Value="Skirmish/background.png"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </controls:ParallaxStage.Style>
+                </controls:ParallaxStage>
             </Grid>
         </Viewbox>
 
@@ -63,7 +73,9 @@
                 <views:MultiplayerLobbyView Visibility="{Binding ScreenKey, Converter={StaticResource EqToVis}, ConverterParameter=MultiplayerLobby}" />
 
                 <!-- Global Overlays -->
+                <views:FactionSelector Visibility="{Binding IsSideSelectOpen, Converter={StaticResource BoolToVis}}"/>
                 <views:GlobalOverlays />
+                <views:UpdateCenter Visibility="{Binding IsUpdateCenterOpen, Converter={StaticResource BoolToVis}}" />
 
                 <!-- Transient Status Toast (hidden when empty) -->
                 <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"

@@ -12,6 +12,22 @@ namespace Cylearun.Core.Tests;
 public sealed class ModernConfigAndSecurityTests
 {
     [TestMethod]
+    public void SettingsService_ProbingPortableStorageNeverTouchesExistingFiles()
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "userdata")).FullName;
+        string existing = Path.Combine(folder, ".write_test");
+        using (var output = new FileStream(existing, FileMode.CreateNew))
+            output.WriteByte(42);
+        try
+        {
+            Assert.AreEqual(Path.Combine(folder, "settings.toml"), SettingsService.ResolveDefaultUserDataPath("settings.toml"));
+            Assert.IsTrue(File.Exists(existing));
+            CollectionAssert.AreEqual(new byte[] { 42 }, File.ReadAllBytes(existing));
+        }
+        finally { File.Delete(existing); }
+    }
+
+    [TestMethod]
     public void SettingsService_SavesAndLoadsToml_AndMigratesLegacyJson()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "CyTomlTest_" + Guid.NewGuid().ToString("N"));

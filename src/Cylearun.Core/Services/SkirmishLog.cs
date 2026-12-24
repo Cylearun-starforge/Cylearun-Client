@@ -37,9 +37,21 @@ internal sealed class SkirmishLogs
             engine.LastIndexOf("Closing log file on request 111", StringComparison.Ordinal) > loopEnd;
         bool accessViolation = syringe.AsSpan(fault).StartsWith(childExit + "C0000005 (3221225477).", StringComparison.Ordinal);
         bool wrapperReturned = syringe.LastIndexOf("WinMain: Exiting on success.", StringComparison.Ordinal) > fault;
-        return closedAfterLoop && accessViolation && wrapperReturned
+        return (closedAfterLoop || CompletedLightConeExit(engine, loopEnd)) && accessViolation && wrapperReturned
             ? SkirmishOutcome.CrashedDuringShutdown
             : SkirmishOutcome.Crashed;
+    }
+
+    // LC 0.9.01.06 can stop after resetting the message list, before the CY log-close marker.
+    private static bool CompletedLightConeExit(string engine, int loopEnd)
+    {
+        if (loopEnd < 0) return false;
+        int result = engine.LastIndexOf("SawCompletion=", StringComparison.Ordinal);
+        int exit = engine.LastIndexOf("Processing EXIT event on frame ", StringComparison.Ordinal);
+        int disconnect = engine.LastIndexOf("Disconnect_Gracefully", StringComparison.Ordinal);
+        return result >= 0 && engine.AsSpan(result).StartsWith("SawCompletion=1", StringComparison.Ordinal)
+            && result < exit && exit < disconnect && disconnect < loopEnd
+            && engine.LastIndexOf("MessageListClass::Init(Width:", StringComparison.Ordinal) > loopEnd;
     }
 
     private HashSet<string>? CrashReports()

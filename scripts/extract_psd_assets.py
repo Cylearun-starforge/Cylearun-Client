@@ -6,10 +6,9 @@ Zero third-party dependencies required (uses only stdlib struct/zlib/os).
 Extracts artwork layers from:
   - 自定义游戏.psd
   - 联机大厅.psd
-  - MOD联合大厅页.psd
   - 战役界面.psd
 
-All 6 Cylearun PSDs are version=1, depth=16, 2070x1230 with layers in Lr16.
+The source PSDs are version=1, depth=16, 2070x1230 with layers in Lr16.
 Channel compression modes verified in these files:
   - comp == 0: raw big-endian uint16 (high byte gives 8-bit value)
   - comp == 3: zlib-compressed horizontal delta-encoded big-endian uint16
@@ -348,20 +347,6 @@ def main():
         ("联机大厅.psd", ["好友"], "1554111636980", "Multiplayer/friend_btn_bg.png", (1631, 405, 1940, 520), 512),
         ("联机大厅.psd", ["比赛历史"], "1554822158383", "Multiplayer/record_btn_bg.png", (1631, 526, 1940, 641), 512),
 
-        # --- MOD联合大厅页.psd ---
-        ("MOD联合大厅页.psd", ["背景"], "图层 842", "ModHub/hub_bg.png", (0, 0, 2070, 1230), 2070),
-        ("MOD联合大厅页.psd", ["播放集设置"], "冰霜巨人", "ModHub/active_mod_bg.png", (1646, 261, 1889, 584), 512),
-        ("MOD联合大厅页.psd", ["玩家信息"], "klaus-wittmann-silver", "ModHub/player_card_bg.png", (1646, 630, 1889, 953), 512),
-        # 8 MOD banner cards (composite card backgrounds + logos)
-        ("MOD联合大厅页.psd", ["新格式MOD/虚幻"], None, "ModHub/mod_cylearun_bg.png", None, 1024),
-        ("MOD联合大厅页.psd", ["新格式MOD/丧命时刻"], None, "ModHub/mod_wlgc_bg.png", None, 1024),
-        ("MOD联合大厅页.psd", ["新格式MOD/幻想奇遇"], None, "ModHub/mod_fa_bg.png", None, 1024),
-        ("MOD联合大厅页.psd", ["新格式MOD/MLP"], None, "ModHub/mod_mlp_bg.png", None, 1024),
-        ("MOD联合大厅页.psd", ["新格式MOD/星辰之光"], None, "ModHub/mod_starry_bg.png", None, 1024),
-        ("MOD联合大厅页.psd", ["新格式MOD/FW"], None, "ModHub/mod_fw_bg.png", None, 1024),
-        ("MOD联合大厅页.psd", ["新格式MOD/世界轴承"], None, "ModHub/mod_axle_bg.png", None, 1024),
-        ("MOD联合大厅页.psd", ["新格式MOD/RA1.5"], None, "ModHub/mod_ra15_bg.png", None, 1024),
-
         # --- 战役界面.psd ---
         ("战役界面.psd", ["额外战役界面/新游戏 拷贝", "图层 36"], None, "Campaign/dlc_ra2.png", (273, 152, 515, 424), 512),
         ("战役界面.psd", ["额外战役界面/新游戏 拷贝 2", "图层 38"], None, "Campaign/dlc_yr.png", (520, 152, 762, 424), 512),
@@ -379,37 +364,20 @@ def main():
             print(f"Parsing {psd_name}...")
             cache[psd_name] = (psd_path, *read_psd_layers(psd_path))
         psd_path, w, h, depth, layers = cache[psd_name]
-        # Special handling for 8 MOD cards: pick the largest non-text image layer inside that group
-        if out_rel.startswith("ModHub/mod_"):
-            candidates = [
-                lay for lay in layers
-                if lay["sec_type"] == 0 and all(p in lay["path"] for p in path_parts)
-                and (lay["bbox"][2] - lay["bbox"][0]) >= 300
-                and (lay["bbox"][3] - lay["bbox"][1]) >= 80
-            ]
-            # Pick widest image layer
-            candidates.sort(key=lambda x: (x["bbox"][2] - x["bbox"][0]) * (x["bbox"][3] - x["bbox"][1]), reverse=True)
-            target = candidates[0] if candidates else None
-            if target:
-                # Try cropping to card frame if known
-                extract_layer(psd_path, target, depth, os.path.join(out_dir, out_rel), crop_box=None, max_dim=max_dim)
-            else:
-                print(f"  MISS {out_rel} (group={path_parts})")
+        target = None
+        for lay in layers:
+            if lay["sec_type"] != 0:
+                continue
+            if exact_name and exact_name not in lay["name"]:
+                continue
+            if not all(p in lay["path"] for p in path_parts):
+                continue
+            target = lay
+            break
+        if target:
+            extract_layer(psd_path, target, depth, os.path.join(out_dir, out_rel), crop_box=crop, max_dim=max_dim)
         else:
-            target = None
-            for lay in layers:
-                if lay["sec_type"] != 0:
-                    continue
-                if exact_name and exact_name not in lay["name"]:
-                    continue
-                if not all(p in lay["path"] for p in path_parts):
-                    continue
-                target = lay
-                break
-            if target:
-                extract_layer(psd_path, target, depth, os.path.join(out_dir, out_rel), crop_box=crop, max_dim=max_dim)
-            else:
-                print(f"  MISS {out_rel} ({path_parts} / {exact_name})")
+            print(f"  MISS {out_rel} ({path_parts} / {exact_name})")
 
 
 if __name__ == "__main__":

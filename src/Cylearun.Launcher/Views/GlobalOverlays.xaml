@@ -13,45 +13,62 @@
                     <TextBlock Text="USER" FontFamily="{DynamicResource FontEnMarske}" FontSize="26" Foreground="#7FE3FF" Margin="14,10,0,0"/>
                 </StackPanel>
 
-                <!-- Left Info Panel -->
-                <Border Canvas.Left="210" Canvas.Top="142" Width="776" Height="680"
-                        Background="#CC061624" BorderBrush="#AA39BEF1" BorderThickness="2" Padding="38">
-                    <StackPanel>
-                        <DockPanel Margin="0,0,0,26">
-                            <Grid DockPanel.Dock="Left" Width="138" Height="138" Margin="0,0,24,0">
-                                <Image Source="{Binding Source='User/avatar.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="10"/>
-                                <Image Source="{Binding Source='User/box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
-                            </Grid>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="ID: 000001  ·  指挥官档案" FontFamily="{DynamicResource FontEnMarske}" FontSize="17" Foreground="#7FE3FF"/>
-                                <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
-                                         Style="{StaticResource SciFiTextBoxStyle}" FontSize="26" Margin="0,8,0,8" Width="360" HorizontalAlignment="Left"/>
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBox Text="{Binding Clan, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource SciFiTextBoxStyle}" Width="174" Margin="0,0,12,0"/>
-                                    <TextBox Text="{Binding PlayerTitle, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource SciFiTextBoxStyle}" Width="174"/>
-                                </StackPanel>
-                            </StackPanel>
+                <Grid Canvas.Left="173" Canvas.Top="132" Width="780" Height="681"
+                      Clip="M 0,42 L 54,0 H 780 V 639 L 726,681 H 0 Z" Background="#061624">
+                    <Image Source="{Binding Source='Extracted/Campaign/briefing_bg.png', Converter={StaticResource AssetImg}}"
+                           Stretch="UniformToFill" Opacity=".28" Margin="0,-16,0,0"/>
+                    <Rectangle>
+                        <Rectangle.Fill>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#45061B2F" Offset="0"/>
+                                <GradientStop Color="#E504101C" Offset=".85"/>
+                            </LinearGradientBrush>
+                        </Rectangle.Fill>
+                    </Rectangle>
+                    <Path Data="M 0,42 L 54,0 H 780 V 639 L 726,681 H 0 Z" Stroke="#42BDE5" StrokeThickness="4"/>
+                    <StackPanel Margin="114,42,64,0" TextElement.FontFamily="{DynamicResource FontBodyZh}"
+                                TextElement.FontSize="22" TextElement.Foreground="#E2F4FA">
+                        <DockPanel>
+                            <TextBlock Text="指挥官昵称" Width="140" VerticalAlignment="Center"/>
+                            <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="指挥官昵称" FontSize="28"/>
                         </DockPanel>
-
-                        <Border Background="#77092338" BorderBrush="#5539BEF1" BorderThickness="1" Padding="24" Margin="0,0,0,16">
-                            <StackPanel>
-                                <TextBlock Text="生涯战绩" FontFamily="{DynamicResource FontTitleZh}" FontSize="22" Foreground="#7FE3FF" Margin="0,0,0,10"/>
-                                <TextBlock Text="全平台总场次：48    比赛对战场次：32    综合胜率：68.8%" FontFamily="{DynamicResource FontBodyZh}" FontSize="19" Foreground="#E2F4FA" Margin="0,4"/>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Background="#77092338" BorderBrush="#5539BEF1" BorderThickness="1" Padding="24">
-                            <StackPanel>
-                                <TextBlock Text="虚幻战绩" FontFamily="{DynamicResource FontTitleZh}" FontSize="22" Foreground="#7FE3FF" Margin="0,0,0,10"/>
-                                <TextBlock Text="游戏总场次：24    天梯最高段位：黄金 I    当前赛季：白银 II" FontFamily="{DynamicResource FontBodyZh}" FontSize="19" Foreground="#E2F4FA" Margin="0,4"/>
-                                <TextBlock Text="娱乐对战场次：12    突袭完成场次：6    虚幻成就点：80" FontFamily="{DynamicResource FontBodyZh}" FontSize="19" Foreground="#E2F4FA" Margin="0,4"/>
-                            </StackPanel>
-                        </Border>
+                        <DockPanel Margin="0,10,0,0">
+                            <TextBlock Text="所属战队" Width="140" VerticalAlignment="Center"/>
+                            <TextBox Text="{Binding Clan, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="所属战队" FontSize="22"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,10,0,0">
+                            <TextBlock Text="展示称号" Width="140" VerticalAlignment="Center"/>
+                            <TextBox Text="{Binding PlayerTitle, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="展示称号" FontSize="22"/>
+                        </DockPanel>
+                        <Rectangle Height="2" Fill="#8042BDE5" Margin="0,28,0,26"/>
+                        <TextBlock Text="{Binding Profile.RecordCount, StringFormat='本机作战记录  {0} 条'}"
+                                   FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="#8AE6FF"/>
+                        <TextBlock Text="最近一次" Margin="0,20,0,8" Foreground="#A4D8EB"/>
+                        <TextBlock Text="{Binding Profile.RecentActivity}" TextTrimming="CharacterEllipsis" FontSize="25"
+                                   ToolTip="{Binding Profile.RecentActivity}"/>
+                        <UniformGrid Columns="2" Margin="0,22,0,0">
+                            <TextBlock Text="{Binding Profile.CampaignStarts, StringFormat='战役启动  {0} 次'}" Margin="0,7"/>
+                            <TextBlock Text="{Binding Profile.RaidStarts, StringFormat='突袭启动  {0} 次'}" Margin="0,7"/>
+                            <TextBlock Text="{Binding Profile.SaveStarts, StringFormat='载入存档  {0} 次'}" Margin="0,7"/>
+                            <TextBlock Text="{Binding Profile.SkirmishExits, StringFormat='遭遇战正常退出  {0} 次'}" Margin="0,7"/>
+                        </UniformGrid>
+                        <Rectangle Height="2" Fill="#8042BDE5" Margin="0,28,0,26"/>
+                        <TextBlock Text="{Binding Profile.CollectionSummary}"
+                                   FontFamily="{DynamicResource FontTitleZh}" FontSize="27" Foreground="#8AE6FF"/>
+                        <TextBlock Text="仅统计本机最近 100 条记录，启动和退出均不代表胜负。"
+                                   Foreground="#A4D8EB" FontSize="19" Margin="0,24,0,0"/>
                     </StackPanel>
-                </Border>
+                </Grid>
+                <Grid Canvas.Left="99" Canvas.Top="190" Width="163" Height="162">
+                    <Image Source="{Binding Source='User/avatar.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="16"/>
+                    <Image Source="{Binding Source='User/box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                </Grid>
 
                 <!-- Right Action Buttons -->
-                <StackPanel Canvas.Left="1040" Canvas.Top="142" Width="320">
+                <StackPanel Canvas.Left="971" Canvas.Top="140" Width="309">
                     <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Height="106" Margin="0,0,0,16"
                             Command="{Binding OpenCollectionTabCommand}" CommandParameter="成就">
                         <StackPanel Orientation="Horizontal">
@@ -77,7 +94,7 @@
 
                 <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}" Click="OnCloseAllClick">
                     <StackPanel>
-                        <TextBlock Text="返回主菜单" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
+                        <TextBlock Text="返回" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
                     </StackPanel>
                 </controls:AlphaImageButton>
@@ -88,46 +105,111 @@
         <Grid Visibility="{Binding IsCollectionOpen, Converter={StaticResource BoolToVis}}">
             <Rectangle Fill="#EA030A12" Margin="-1200,-600,-1200,-600"/>
             <Canvas Width="1920" Height="1080">
-                <StackPanel Canvas.Left="240" Canvas.Top="64" Orientation="Horizontal">
+                <StackPanel Canvas.Left="264" Canvas.Top="68" Orientation="Horizontal">
                     <TextBlock Text="收藏" FontFamily="{DynamicResource FontTitleZh}" FontSize="40" Foreground="White"/>
                     <TextBlock Text="COLLECT" FontFamily="{DynamicResource FontEnMarske}" FontSize="26" Foreground="#7FE3FF" Margin="14,10,48,0"/>
-                    <TextBlock Text="虚幻成就点: 80    总成就点: 160" FontFamily="{DynamicResource FontBodyZh}" FontSize="22" Foreground="#CBEAF5" VerticalAlignment="Bottom" Margin="0,0,0,5"/>
+                    <TextBlock Text="{Binding Profile.CollectionSummary}" FontFamily="{DynamicResource FontBodyZh}" FontSize="26" Foreground="#CBEAF5" VerticalAlignment="Bottom" Margin="100,0,0,5"/>
                 </StackPanel>
 
-                <Border Canvas.Left="180" Canvas.Top="138" Width="1250" Height="820"
-                        Background="#CC061624" BorderBrush="#AA39BEF1" BorderThickness="2" Padding="28">
-                    <Grid>
+                <Grid Canvas.Left="173" Canvas.Top="132" Width="1281" Height="895"
+                      Clip="M 0,42 L 54,0 H 1281 V 853 L 1227,895 H 0 Z" Background="#061624">
+                    <Image Source="{Binding Source='Extracted/Campaign/briefing_bg.png', Converter={StaticResource AssetImg}}"
+                           Stretch="UniformToFill" Opacity=".15"/>
+                    <Path Data="M 0,42 L 54,0 H 1281 V 853 L 1227,895 H 0 Z" Stroke="#42BDE5" StrokeThickness="4"/>
+                    <Grid Margin="103,25,69,44">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="48"/>
                             <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <DockPanel Grid.Row="0">
                             <CheckBox DockPanel.Dock="Right" Content="隐藏未获得" IsChecked="{Binding HideLockedCollection}"
+                                      FontSize="23" Visibility="{Binding HasCollectionItems, Converter={StaticResource BoolToVis}}"
                                       Style="{StaticResource SciFiCheckBoxStyle}"/>
-                            <TextBlock Text="{Binding CollectionTab, StringFormat='当前分类：{0}'}" FontFamily="{DynamicResource FontTitleZh}" FontSize="24" Foreground="#7FE3FF" VerticalAlignment="Center"/>
+                            <TextBlock DockPanel.Dock="Left" Text="{Binding CollectionTab}" Margin="0,0,36,0"
+                                       FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White" VerticalAlignment="Center"/>
+                            <ListBox ItemsSource="{Binding CollectionCategories}" SelectedItem="{Binding CollectionCategory}"
+                                     IsSynchronizedWithCurrentItem="True"
+                                     Visibility="{Binding HasCollectionItems, Converter={StaticResource BoolToVis}}"
+                                     Background="Transparent" BorderThickness="0" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                     AutomationProperties.Name="收藏分类">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Cursor" Value="Hand"/>
+                                        <Setter Property="Foreground" Value="#B0D5E3"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Border x:Name="Tab" Background="Transparent" BorderThickness="0,0,0,3"
+                                                            BorderBrush="Transparent" MinWidth="105">
+                                                        <TextBlock Text="{TemplateBinding Content}" FontSize="26" Margin="18,6"
+                                                                   FontFamily="{DynamicResource FontTitleZh}" HorizontalAlignment="Center"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsSelected" Value="True">
+                                                            <Setter TargetName="Tab" Property="BorderBrush" Value="#7FE3FF"/>
+                                                            <Setter Property="Foreground" Value="#7FE3FF"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="Tab" Property="Background" Value="#3A39BEF1"/>
+                                                            <Setter Property="Foreground" Value="White"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                            </ListBox>
                         </DockPanel>
-                        <ItemsControl Grid.Row="1" ItemsSource="{Binding FilteredCollectionItems}" Margin="0,16,0,0">
+                        <Rectangle Grid.Row="1" Fill="#9042BDE5" VerticalAlignment="Top" Height="2" Margin="0,12,0,0"/>
+                        <ItemsControl Grid.Row="1" ItemsSource="{Binding FilteredCollectionItems}" Margin="0,26,0,0" VerticalAlignment="Top">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="#99092338" BorderBrush="#6639BEF1" BorderThickness="1" Margin="8" Padding="20">
-                                        <DockPanel>
-                                            <Image DockPanel.Dock="Left" Source="{Binding IconAsset, Converter={StaticResource AssetImg}}" Width="74" Height="74" Margin="0,0,18,0"/>
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Points, StringFormat='+{0} pts'}" FontFamily="{DynamicResource FontEnMarske}" FontSize="18" Foreground="#FFC847" VerticalAlignment="Top"/>
+                                    <Border Background="#C4081E31" BorderBrush="#7042BDE5" BorderThickness="0,0,0,2"
+                                            Margin="6,0,6,16" Padding="16" Height="117">
+                                        <DockPanel TextElement.FontFamily="{DynamicResource FontBodyZh}" TextElement.FontSize="20"
+                                                   TextElement.Foreground="#D0ECF5">
+                                            <Image x:Name="Badge" DockPanel.Dock="Left" Source="{Binding Source='User/level.png', Converter={StaticResource AssetImg}}"
+                                                   Width="74" Height="74" Margin="0,0,18,0" Opacity=".32"/>
+                                            <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                <TextBlock x:Name="State" Text="{Binding Status}" Foreground="#A9BDD0" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="{Binding Progress}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+                                            </StackPanel>
                                             <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Title}" FontFamily="{DynamicResource FontTitleZh}" FontSize="24" Foreground="White"/>
-                                                <TextBlock Text="{Binding Description}" FontFamily="{DynamicResource FontBodyZh}" FontSize="16" Foreground="#B8E7F5" Margin="0,6,0,0" TextWrapping="Wrap"/>
-                                                <TextBlock Text="{Binding Category}" FontFamily="{DynamicResource FontBodyZh}" FontSize="14" Foreground="#7FE3FF" Margin="0,6,0,0"/>
+                                                <TextBlock Text="{Binding Title}" FontFamily="{DynamicResource FontTitleZh}" FontSize="26" Foreground="White"/>
+                                                <Rectangle Height="1" Fill="#5542BDE5" Margin="0,8"/>
+                                                <TextBlock Text="{Binding Description}"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Unlocked}" Value="True">
+                                            <Setter TargetName="State" Property="Foreground" Value="#FFCF62"/>
+                                            <Setter TargetName="Badge" Property="Opacity" Value="1"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <TextBlock Grid.Row="1" Text="{Binding CollectionEmptyMessage}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="#B4DCEC"/>
+                        <TextBlock Grid.Row="2" Text="进度根据本机最近 100 条作战记录计算，旧记录移出后会相应变化。"
+                                   Visibility="{Binding HasCollectionItems, Converter={StaticResource BoolToVis}}"
+                                   FontFamily="{DynamicResource FontBodyZh}" FontSize="20" Foreground="#C1DFEE"/>
                     </Grid>
-                </Border>
+                </Grid>
+                <Grid Canvas.Left="99" Canvas.Top="190" Width="163" Height="162">
+                    <Image Source="{Binding Source='User/avatar.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="16"/>
+                    <Image Source="{Binding Source='User/box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
+                </Grid>
 
                 <!-- Right Category Tabs -->
                 <StackPanel Canvas.Left="1464" Canvas.Top="138" Width="320">
@@ -161,7 +243,8 @@
                     </controls:AlphaImageButton>
                 </StackPanel>
 
-                <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}" Click="OnCloseAllClick">
+                <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+                                           Command="{Binding NavigateCommand}" CommandParameter="UserProfile">
                     <StackPanel>
                         <TextBlock Text="返回上层" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
                         <TextBlock Text="BACK" FontFamily="{DynamicResource FontEnMarske}" FontSize="20" Foreground="#C5ECFA" HorizontalAlignment="Center"/>
@@ -181,6 +264,11 @@
                     </Grid.RowDefinitions>
                     <DockPanel Grid.Row="0" Margin="8,0,8,22">
                         <Button DockPanel.Dock="Right" Content="保存并返回" Style="{StaticResource HudPillButtonStyle}" Click="OnCloseAllClick"/>
+                        <Button DockPanel.Dock="Right" Content="导出故障日志" Margin="0,0,18,0"
+                                Style="{StaticResource HudPillButtonStyle}" Click="OnExportSupportLog"
+                                ToolTip="仅保存时间、版本、事件和错误代码。请检查后自行发送，不会自动上传。"/>
+                        <Button DockPanel.Dock="Right" Content="版本与更新" Margin="0,0,18,0"
+                                Style="{StaticResource HudPillButtonStyle}" Command="{Binding OpenUpdateCenterCommand}"/>
                         <TextBlock Text="游戏设置   OPTIONS" FontSize="34" FontFamily="{DynamicResource FontTitleZh}"/>
                     </DockPanel>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -237,7 +325,8 @@
                                 <CheckBox Content="启动器默认全屏显示" IsChecked="{Binding StartFullscreen}" Margin="0,8"/>
                                 <CheckBox Content="启用鼠标视差背景动画" IsChecked="{Binding EnableParallax}" Margin="0,8"/>
                                 <CheckBox Content="软件渲染兼容模式（老旧 Win7 显卡重启生效）" IsChecked="{Binding UseSoftwareRendering}" Margin="0,8"/>
-                                <CheckBox Content="启动游戏后自动关闭启动器" IsChecked="{Binding CloseAfterLaunch}" Margin="0,8"/>
+                                <CheckBox Content="启动游戏后自动关闭启动器（联机除外）" IsChecked="{Binding CloseAfterLaunch}"
+                                          ToolTip="联机时客户端会隐藏并维持对战连接，游戏退出后自动恢复。" Margin="0,8"/>
                             </StackPanel>
                         </Border>
                     </UniformGrid>
@@ -267,11 +356,15 @@
                     <Border Grid.Row="1" Background="#8804101A" BorderBrush="#5539BEF1" BorderThickness="1" Margin="0,12">
                         <Grid>
                             <ListBox ItemsSource="{Binding SaveGames}" SelectedItem="{Binding SelectedSaveGame}"
+                                     HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      Background="Transparent" BorderThickness="0">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <DockPanel Margin="12,8">
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding TimeLabel}" Foreground="#9CE2F5" FontSize="15"/>
+                                            <StackPanel DockPanel.Dock="Right" Margin="12,0,0,0">
+                                                <TextBlock Text="{Binding TimeLabel}" Foreground="#9CE2F5" FontSize="15"/>
+                                                <TextBlock Text="{Binding SizeLabel}" Foreground="#9CE2F5" FontSize="14" HorizontalAlignment="Right"/>
+                                            </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Text="{Binding DisplayTitle}" FontFamily="{DynamicResource FontTitleZh}" FontSize="20" Foreground="White"/>
                                                 <TextBlock Text="{Binding FileName}" Foreground="#7BA4B3" FontSize="14"/>
@@ -287,7 +380,9 @@
                     </Border>
                     <DockPanel Grid.Row="2">
                         <Button DockPanel.Dock="Right" Content="载入所选存档" Style="{StaticResource HudPillButtonStyle}" Height="46" Width="180"
-                                Command="{Binding LaunchSelectedSaveCommand}"/>
+                                Command="{Binding LaunchSelectedSaveCommand}" CommandParameter="{Binding SelectedSaveGame}"/>
+                        <Button Content="刷新存档" Style="{StaticResource HudPillButtonStyle}" HorizontalAlignment="Left"
+                                Height="46" Width="138" Click="OnRefreshSaves"/>
                     </DockPanel>
                 </Grid>
             </Border>

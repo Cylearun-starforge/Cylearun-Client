@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Diagnostics;
 using System.Net.Http;
 using System.Windows.Input;
+using Cylearun.Core.Models;
 using Cylearun.Core.Services;
 
 namespace Cylearun.Launcher.ViewModels;
@@ -18,8 +19,9 @@ public sealed partial class MainViewModel
     public ICommand AddWatchNickCommand { get; }
     public ICommand RemoveWatchNickCommand { get; }
     public string NewWatchNick { get => _newWatchNick; set => SetProperty(ref _newWatchNick, value); }
-    public bool HasUpdateAvailable => _update != null;
-    public string UpdateBadgeText => $"发现新版本 {_update?.TagName}";
+    public bool HasUpdateAvailable => _update != null || LauncherUpdate != null || GameUpdate != null;
+    public string UpdateBadgeText => MandatoryUpdate ? "需要更新后才能开始游戏" :
+        LauncherUpdate != null || GameUpdate != null ? "有可用更新" : $"发现新版本 {_update?.TagName}";
 
     private async Task RefreshFeedsAsync()
     {
@@ -29,7 +31,9 @@ public sealed partial class MainViewModel
         var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
             ?? assembly.GetName().Version!.ToString(3);
         var news = new NewsFeedService(FeedClient).FetchLatestAsync(Settings.NewsFeedUrls, timeout.Token);
-        var update = new LauncherUpdateService(FeedClient).CheckForUpdateAsync(version, Settings.UpdateFeedUrls, _lifetime.Token);
+        var update = _updates == null
+            ? new LauncherUpdateService(FeedClient).CheckForUpdateAsync(version, Settings.UpdateFeedUrls, _lifetime.Token)
+            : Task.FromResult<LauncherUpdateInfo?>(null);
         try
         {
             if (await news.ConfigureAwait(false) is { Count: > 0 } slides)
@@ -66,6 +70,7 @@ public sealed partial class MainViewModel
 
     private void OpenUpdatePage()
     {
+        if (_updates != null) { IsUpdateCenterOpen = true; return; }
         if (_update == null) return;
         try { Process.Start(new ProcessStartInfo(_update.ReleaseUrl) { UseShellExecute = true }); }
         catch (System.ComponentModel.Win32Exception) { StatusMessage = "无法打开更新页面"; }
@@ -110,14 +115,68 @@ public sealed partial class MainViewModel
         }
     }
 
+    private static readonly ChoiceOption<string?> AnyMode = new(null, "不限模式");
+    private static readonly ChoiceOption<string?> AnyMap = new(null, "不限地图");
+    private static readonly ChoiceOption<int?> AnySize = new(null, "不限人数");
+    public ChoiceOption<string?> QuickMatchMode { get; set; } = AnyMode;
+    public ChoiceOption<string?> QuickMatchMap { get; set; } = AnyMap;
+    public ChoiceOption<int?> QuickMatchSize { get; set; } = AnySize;
+    public IReadOnlyList<ChoiceOption<string?>> QuickMatchModeOptions { get; private set; } = new[] { AnyMode };
+    public IReadOnlyList<ChoiceOption<int?>> QuickMatchSizeOptions { get; } =
+        Enumerable.Range(2, 7).Select(n => new ChoiceOption<int?>(n, $"房间上限 {n} 人")).Prepend(AnySize).ToArray();
+    public IReadOnlyList<ChoiceOption<string?>> QuickMatchMapOptions { get; private set; } = new[] { AnyMap };
+
+    private void RefreshQuickMatchMaps()
+    {
+        var previousMode = QuickMatchMode;
+        var modes = GameModeOptions.Select(mode => new ChoiceOption<string?>(mode, mode));
+        QuickMatchModeOptions = (IsLightCone ? modes : modes.Prepend(AnyMode)).ToArray();
+        OnPropertyChanged(nameof(QuickMatchModeOptions));
+        QuickMatchMode = QuickMatchModeOptions.FirstOrDefault(option => option == previousMode) ?? QuickMatchModeOptions[0];
+        OnPropertyChanged(nameof(QuickMatchMode));
+
+        var previous = QuickMatchMap;
+        QuickMatchMapOptions = RoomMaps.Select(map => map.DisplayName).Distinct()
+            .Select(name => new ChoiceOption<string?>(name, name)).Prepend(AnyMap).ToArray();
+        OnPropertyChanged(nameof(QuickMatchMapOptions));
+        QuickMatchMap = QuickMatchMapOptions.FirstOrDefault(option => option == previous) ?? AnyMap;
+        OnPropertyChanged(nameof(QuickMatchMap));
+    }
+
+    private QuickMatch MatchPreferences => new(QuickMatchMode.Key, QuickMatchMap.Key, QuickMatchSize.Key);
+
     private async Task QuickMatchAsync()
     {
-        var room = AllRooms.Where(r => !r.IsOfficialYrChannel && !r.IsLocked && !r.HasPassword &&
-                r.CurrentPlayers < r.MaxPlayers)
-            .OrderBy(r => r.PingMs > 0 ? r.PingMs : int.MaxValue).FirstOrDefault();
-        if (room == null || !IsCnCNetConnected)
-            StatusMessage = "当前暂无空闲公开房间，可点击下方「创建房间」发起对局";
-        else
-            await JoinRoomAsync(room);
+        if (!IsCnCNetConnected || !_cncnet.IsConnected)
+        {
+            StatusMessage = "请先连接联机大厅，可点击「刷新/重连」。";
+            return;
+        }
+        var maps = RoomMaps.ToArray();
+        if (maps.Length == 0)
+        {
+            StatusMessage = "未找到可用的联机地图，请检查《虚幻》游戏文件。";
+            return;
+        }
+
+        // The displayed rows are reused across repeated announcements. Use the latest timestamps.
+        var visible = FilteredRooms.ToDictionary(room => room.RoomId);
+        var rooms = _cncnet.Rooms.Where(r => visible.TryGetValue(r.RoomId, out var row) && SameListing(row, r)).ToArray();
+        var preferences = MatchPreferences;
+        var room = await Task.Run(() => preferences.FindRoom(rooms, maps), _lifetime.Token);
+        if (_lifetime.IsCancellationRequested || CurrentScreen != AppScreen.MultiplayerLobby ||
+            _cncnet.ActiveRoom != null || IsCreateRoomOpen || IsPasswordModalOpen) return;
+        if (room == null)
+        {
+            StatusMessage = "没有符合条件的公开房间，请调整搜索条件或快速匹配设置。";
+            return;
+        }
+        if (!_cncnet.IsConnected || MatchPreferences != preferences || !RoomMaps.SequenceEqual(maps) ||
+            !FilteredRooms.Any(r => SameListing(r, room)) || !_cncnet.Rooms.Any(r => SameListing(r, room)))
+        {
+            StatusMessage = "房间信息或匹配条件已变化，请重新匹配。";
+            return;
+        }
+        await JoinRoomAsync(room);
     }
 }

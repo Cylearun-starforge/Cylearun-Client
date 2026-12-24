@@ -105,7 +105,11 @@ public sealed class CyPackArchive
         File.WriteAllBytes(outputPath, Pack(entries, passphrase));
     }
 
-    public static CyPackArchive Open(ReadOnlySpan<byte> archiveBytes, string passphrase)
+    public static CyPackArchive Open(ReadOnlySpan<byte> archiveBytes, string passphrase) =>
+        Open(archiveBytes, passphrase, IndexOptions);
+
+    internal static CyPackArchive Open(ReadOnlySpan<byte> archiveBytes, string passphrase,
+        MessagePackSerializerOptions indexOptions)
     {
         if (string.IsNullOrEmpty(passphrase))
             throw new ArgumentException("Passphrase must not be empty.", nameof(passphrase));
@@ -152,8 +156,8 @@ public sealed class CyPackArchive
             compressed = decryptor.TransformFinalBlock(ciphertext, 0, ciphertext.Length);
         }
 
-        var rawIndex = DecompressDeflate(compressed);
-        var entries = MessagePackSerializer.Deserialize<Dictionary<string, byte[]>>(rawIndex, IndexOptions);
+        var rawIndex = DecompressDeflate(compressed, indexOptions.Security.MaximumDecompressedSize);
+        var entries = MessagePackSerializer.Deserialize<Dictionary<string, byte[]>>(rawIndex, indexOptions);
         var caseInsensitive = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach (var kv in entries)
             caseInsensitive[NormalizeKey(kv.Key)] = kv.Value;
@@ -185,12 +189,20 @@ public sealed class CyPackArchive
         return ms.ToArray();
     }
 
-    private static byte[] DecompressDeflate(byte[] compressed)
+    private static ReadOnlyMemory<byte> DecompressDeflate(byte[] compressed, int limit)
     {
         using var input = new MemoryStream(compressed);
         using var deflate = new DeflateStream(input, CompressionMode.Decompress);
         using var output = new MemoryStream();
-        deflate.CopyTo(output);
-        return output.ToArray();
+        // MessagePack limits its own LZ4 expansion. Enforce the same budget on the outer stream.
+        var buffer = new byte[81920];
+        int read;
+        while ((read = deflate.Read(buffer)) != 0)
+        {
+            if (read > limit - output.Length)
+                throw new InvalidDataException("Expanded CYPK index exceeds the configured limit.");
+            output.Write(buffer, 0, read);
+        }
+        return output.GetBuffer().AsMemory(0, (int)output.Length);
     }
 }

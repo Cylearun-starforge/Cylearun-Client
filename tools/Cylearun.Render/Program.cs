@@ -19,7 +19,7 @@ using Cylearun.Launcher.Views;
 
 namespace Cylearun.Render;
 
-internal static class Program
+internal static partial class Program
 {
     [STAThread]
     private static void Main(string[] args)
@@ -29,7 +29,7 @@ internal static class Program
         CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("zh-CN");
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         // Initialize only the launcher's resource dictionary. No window, settings, network or game.
-        var app = new Application();
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
             Source = new Uri("/Cylearun.Launcher;component/Themes/TacticalTheme.xaml", UriKind.Relative)
@@ -56,10 +56,8 @@ internal static class Program
         for (int i = 0; i < slots.Length; i++)
         {
             var slot = slots[i];
-            var row = new PlayerSlotRow
-            {
-                DataContext = new PlayerSlotViewModel(slot, i, _ => { }) { SupportsBotStyles = false }
-            };
+            var skirmish = new PlayerSlotViewModel(slot, i, _ => { }) { IsSkirmish = true };
+            var row = new PlayerSlotRow { DataContext = skirmish };
             string path = Path.Combine(args[0], $"PlayerSlotRow.{slot.State}");
             Measure(row, path);
             CheckImages(row, slot.State.ToString(), failures);
@@ -76,13 +74,27 @@ internal static class Program
             Measure(row, path + ".host", new Size(400, 200));
             if (slot.State == SlotState.Bot)
             {
-                row.DataContext = new PlayerSlotViewModel(slot, i, _ => { }) { SupportsBotStyles = true };
+                var roomBot = new PlayerSlot { State = SlotState.Bot };
+                row.DataContext = new PlayerSlotViewModel(roomBot, i, _ => { });
                 Measure(row, path + ".style");
                 CheckImages(row, "BotStyle", failures);
+                RecordAvatarClicks(row, path + ".style");
+                row.DataContext = skirmish;
             }
+            RecordAvatarClicks(row, path);
         }
         File.WriteAllLines(Path.Combine(args[0], "ResourceFailures.txt"), failures);
+        InspectPlayerSlots(args[0]);
+#if DEVELOPER
+        InspectDeveloperDiagnostics(args[0]);
+#endif
+        InspectLightConeFactions(args[0]);
         InspectMapPreview(args[0]);
+        InspectBattlefield(args[0]);
+        InspectMandatoryUpdate(args[0]);
+        InspectProfile(args[0]);
+        InspectSupportReport(args[0]);
+        InspectResourcePack(args[0]);
     }
 
     private static void InspectMapPreview(string output)
@@ -105,16 +117,18 @@ internal static class Program
         File.WriteAllText(Path.Combine(output, "MapPreview.json"), JsonSerializer.Serialize(preview));
 
         // Exercise selection with the same cover in the grid and the details panel.
-        view.DataContext = new
-        {
-            SelectedMap = map, MapBrowserSelected = map, FilteredMaps = new[] { map },
-            IsMapSelectOpen = true, IsSatelliteOpen = false, IsSideSelectOpen = false
-        };
+        var browser = new MainViewModel(offline: true);
+        browser.AllMaps.Clear();
+        browser.AllMaps.Add(map);
+        browser.SelectedMap = map;
+        browser.IsMapSelectOpen = true;
+        view.DataContext = browser;
         Arrange(view);
         var sizes = VisibleParts(view).OfType<Image>().Where(x => x.Source == cover)
             .Select(x => x.TransformToAncestor(view).TransformBounds(new Rect(x.RenderSize)))
             .OrderBy(box => box.Width).Select(box => new { box.Width, box.Height });
         File.WriteAllText(Path.Combine(output, "MapSelector.json"), JsonSerializer.Serialize(sizes));
+        browser.Shutdown();
 
         var noImage = new GameMapInfo { DisplayName = "无图战区", CoverImagePath = "DefaultMaps/missing.png" };
         view.DataContext = new { SelectedMap = noImage, IsMapSelectOpen = false, IsSatelliteOpen = false, IsSideSelectOpen = false };
