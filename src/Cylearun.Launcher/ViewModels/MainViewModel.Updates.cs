@@ -95,6 +95,7 @@ public sealed partial class MainViewModel
                 UpdateStatusText = "此版本未配置签名更新源。可通过主界面的发行通知查看新版本。";
                 return;
             }
+            _updates.CleanupIdleUpdater();
             _updateSession = _updates.OpenSession();
             if (_updates.ReadPendingInstall() is { } pending)
             {
@@ -155,18 +156,27 @@ public sealed partial class MainViewModel
     {
         UpdateStatusText = "正在核对本机更新包并准备重启…";
         var start = await Task.Run(() => _updates!.PrepareUpdater(offer, revision), token);
-#if DEVELOPER
-        // Check idle state and window focus after the potentially slow runtime copy.
-        if (_automaticUpdate && !await PrepareDeveloperRestartAsync(token)) return;
-#endif
-        token.ThrowIfCancellationRequested();
-        if (IsInMultiplayerRoom || _skirmishRunning)
+        bool started = false;
+        try
         {
-            UpdateStatusText = "请离开房间并退出对局后重试。";
-            return;
+#if DEVELOPER
+            // Check idle state and window focus after the potentially slow runtime copy.
+            if (_automaticUpdate && !await PrepareDeveloperRestartAsync(token)) return;
+#endif
+            token.ThrowIfCancellationRequested();
+            if (IsInMultiplayerRoom || _skirmishRunning)
+            {
+                UpdateStatusText = "请离开房间并退出对局后重试。";
+                return;
+            }
+            using var worker = Process.Start(start) ?? throw new IOException();
+            started = true;
+            Application.Current.Shutdown();
         }
-        using var worker = Process.Start(start) ?? throw new IOException();
-        Application.Current.Shutdown();
+        finally
+        {
+            if (!started) await Task.Run(() => _updates!.CleanupIdleUpdater(cancelled: true));
+        }
     }
 
     private void RefreshUpdatePolicy()

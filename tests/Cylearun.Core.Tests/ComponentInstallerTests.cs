@@ -87,15 +87,27 @@ public class ComponentInstallerTests
     [DataTestMethod]
     [DataRow("Cylearun.Updater", ".exe")]
     [DataRow("Cylearun.Support", ".dll")]
-    public void FlatToolUpdatesMustIncludeBothHostAndAssembly(string tool, string extension)
+    [DataRow("Cylearun.Updater", "")]
+    [DataRow("Cylearun.Support", "")]
+    [DataRow("Cylearun.Updater", ".deps.json")]
+    [DataRow("Cylearun.Support", ".runtimeconfig.json")]
+    [DataRow("Cylearun.Launcher", ".runtimeconfig.json")]
+    public void FlatUpdateRequiresAllThreeProgramsAndTheirRuntimeManifests(string tool, string missing)
     {
-        string digest = ZipBytes(("Cylearun.Launcher.exe", VersionedDll), ("Cylearun.Launcher.dll", VersionedDll),
-            ("Cylearun.Core.dll", File.ReadAllBytes(typeof(ComponentInstaller).Assembly.Location)),
-            (tool + extension, VersionedDll));
+        var entries = new List<(string, byte[])> { ("Cylearun.Core.dll", File.ReadAllBytes(typeof(ComponentInstaller).Assembly.Location)) };
+        foreach (string name in new[] { "Cylearun.Launcher", "Cylearun.Updater", "Cylearun.Support" })
+        foreach (string suffix in new[] { ".exe", ".dll", ".deps.json", ".runtimeconfig.json" })
+        {
+            File.WriteAllText(Path.Combine(_root, name + suffix), "original");
+            if (name != tool || (missing.Length != 0 && suffix != missing)) entries.Add((name + suffix, new byte[] { 42 }));
+        }
+        string digest = ZipBytes(entries.ToArray());
         var error = Assert.ThrowsException<InvalidDataException>(() =>
             ComponentInstaller.Apply(_root, UpdateComponent.Launcher, Package, digest, DllVersion));
-        StringAssert.Contains(error.Message, tool);
-        Assert.IsFalse(File.Exists(Path.Combine(_root, tool + extension)));
+        StringAssert.Contains(error.Message, "缺少 " + tool + missing);
+        string[] originals = Directory.GetFiles(_root, "Cylearun.*");
+        Assert.AreEqual(12, originals.Length);
+        foreach (string file in originals) Assert.AreEqual("original", File.ReadAllText(file));
     }
 
     [TestMethod]
@@ -209,7 +221,7 @@ public class ComponentInstallerTests
         var error = Assert.ThrowsException<InvalidDataException>(() =>
             ComponentInstaller.Apply(_root, UpdateComponent.Launcher, Package, digest, "0.3.0"));
 #if DEVELOPER
-        StringAssert.Contains(error.Message, "缺少主程序");
+        StringAssert.Contains(error.Message, "缺少核心程序集");
 #else
         StringAssert.Contains(error.Message, "受保护的路径");
 #endif

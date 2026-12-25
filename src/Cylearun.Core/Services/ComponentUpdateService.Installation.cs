@@ -61,25 +61,66 @@ public sealed partial class ComponentUpdateService
         if (!Convert.ToHexString(sha.ComputeHash(package)).Equals(expected.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("本机更新包 SHA-256 校验失败，请保留备份。");
 
-        string runner = Path.Combine(_cache, "runner");
-        const string executable = "Cylearun.Updater.exe";
-        using var gate = new FileStream(Path.Combine(_cache, "runner.lock"), FileMode.OpenOrCreate, FileAccess.Read, FileShare.None);
-        if (Directory.Exists(runner))
+        using var gate = LockRunner();
+        string runner = IdleRunner();
+        // A partially installed client may be missing a new dependency. Keep the previous
+        // recovery copy intact until a complete replacement is ready on the same volume.
+        string next = Path.Combine(_cache, Path.GetRandomFileName());
+        string previous = Path.Combine(_cache, Path.GetRandomFileName());
+        Directory.CreateDirectory(next);
+        try
         {
-            if (File.GetAttributes(runner).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("更新程序临时目录不能是链接或联接点。");
-            // A running Windows apphost is locked. Fail before removing any of its dependencies.
-            File.Delete(Path.Combine(runner, executable));
-            Directory.Delete(runner, recursive: true);
+            CopyUpdater(next);
+            bool replace = Directory.Exists(runner);
+            if (replace) Directory.Move(runner, previous);
+            try { Directory.Move(next, runner); }
+            catch
+            {
+                if (replace) Directory.Move(previous, runner);
+                throw;
+            }
+            if (replace) Directory.Delete(previous, recursive: true);
         }
-        Directory.CreateDirectory(runner);
-        CopyUpdater(runner);
-        return new ProcessStartInfo(Path.Combine(runner, executable))
+        finally { if (Directory.Exists(next)) Directory.Delete(next, recursive: true); }
+        return new ProcessStartInfo(Path.Combine(runner, "Cylearun.Updater.exe"))
         {
             UseShellExecute = false, WorkingDirectory = runner,
             ArgumentList = { revision.HasValue ? "--install" : "--resume", Environment.ProcessId.ToString(),
                 expected.Component.ToString(), revision?.ToString() ?? expected.Sha256 }
         };
+    }
+
+    private FileStream LockRunner() => new(Path.Combine(_cache, "runner.lock"), FileMode.OpenOrCreate, FileAccess.Read, FileShare.None);
+
+    private string IdleRunner()
+    {
+        string runner = Path.Combine(_cache, "runner");
+        if (!Directory.Exists(runner)) return runner;
+        if (File.GetAttributes(runner).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("更新程序临时目录不能是链接或联接点。");
+        string exe = Path.Combine(runner, "Cylearun.Updater.exe");
+        if (File.Exists(exe))
+        {
+            if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("更新程序不能是链接。");
+            // Windows refuses write access to a running apphost, even while it waits for its parent.
+            using var idle = File.Open(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        }
+        return runner;
+    }
+
+    public void CleanupIdleUpdater(bool cancelled = false)
+    {
+        try
+        {
+            // Startup requires an otherwise unused installation. A cancelling launcher
+            // already holds its shared session and owns the copy it just prepared.
+            using var session = OpenSession(installing: !cancelled);
+            if (HasInstallRecord(InstallRoot)) return;
+            using var gate = LockRunner();
+            string runner = IdleRunner();
+            if (Directory.Exists(runner)) Directory.Delete(runner, recursive: true);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { }
     }
 
     private void CopyUpdater(string runner)
@@ -96,13 +137,20 @@ public sealed partial class ComponentUpdateService
         // Read the copied manifest so the runtime sees exactly the dependencies selected here.
         const string manifest = "Cylearun.Updater.deps.json";
         Copy(manifest);
+        foreach (string file in UpdaterFiles(Path.Combine(runner, manifest)))
+            if (file != manifest) Copy(file);
+    }
+
+    internal static HashSet<string> UpdaterFiles(string manifest)
+    {
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "Cylearun.Updater.dll", "Cylearun.Core.dll", "Cylearun.Updater.runtimeconfig.json"
+            "Cylearun.Updater.dll", "Cylearun.Core.dll", "Cylearun.Updater.runtimeconfig.json",
+            "Cylearun.Updater.deps.json", "Cylearun.Updater.exe"
         };
         try
         {
-            using var input = File.OpenRead(Path.Combine(runner, manifest));
+            using var input = File.OpenRead(manifest);
             using var deps = JsonDocument.Parse(input);
             var root = deps.RootElement;
             string target = root.GetProperty("runtimeTarget").GetProperty("name").GetString()!;
@@ -124,8 +172,7 @@ public sealed partial class ComponentUpdateService
         {
             throw new InvalidDataException("更新程序依赖清单无效。请使用完整安装包修复。", error);
         }
-        foreach (string file in files) Copy(file);
-        Copy("Cylearun.Updater.exe");
+        return files;
     }
 
     public void InstallCached(UpdateComponent component, long revision)

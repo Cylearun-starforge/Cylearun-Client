@@ -22,9 +22,9 @@ public class UpdateTests
     }
 
     [TestMethod]
-    public void AutomaticRestartCountdownBeginsOnlyWhenTheShadowUpdaterIsReady()
+    public void AutomaticCountdownStartsWithAReadyShadowAndCancellationReclaimsItsRuntime()
     {
-        Assert.AreEqual("True", File.ReadAllText(Path.Combine(Output, "DeveloperShadow.txt")));
+        Assert.AreEqual("True,False", File.ReadAllText(Path.Combine(Output, "DeveloperShadow.txt")));
     }
 
     [TestMethod]

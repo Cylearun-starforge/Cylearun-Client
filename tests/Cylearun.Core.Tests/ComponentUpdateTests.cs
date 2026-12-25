@@ -553,7 +553,7 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
     [DataTestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public void ShadowUpdaterRunsWithItsOwnRuntimeAndWaitsForTheCallingProcess(bool interrupted)
+    public void ShadowUpdaterCopiesItsRuntimeAndPassesTheCallingProcessId(bool interrupted)
     {
         using var http = new HttpClient();
         var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
@@ -586,6 +586,52 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
             File.Delete(Path.Combine(_root, name));
             Assert.AreEqual("client", File.ReadAllText(Path.Combine(runner, name)));
         }
+    }
+
+    [DataTestMethod]
+    [DataRow("idle")]
+    [DataRow("pending")]
+    [DataRow("running")]
+    public void CleanupReclaimsOnlyIdleShadowRuntimes(string state)
+    {
+        using var http = new HttpClient();
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        PrepareLauncherCache(updates, interrupted: state == "pending");
+        string runner = Directory.CreateDirectory(Path.Combine(_root, ".updates", "runner")).FullName;
+        string exe = Path.Combine(runner, "Cylearun.Updater.exe");
+        File.WriteAllText(exe, "old");
+        File.WriteAllText(Path.Combine(runner, "hostfxr.dll"), "host");
+        using var active = state == "running" ? File.Open(exe, FileMode.Open, FileAccess.Read, FileShare.Read) : null;
+        updates.CleanupIdleUpdater();
+        if (state == "idle") Assert.IsFalse(Directory.Exists(runner));
+        else
+        {
+            Assert.AreEqual("old", File.ReadAllText(exe));
+            Assert.AreEqual("host", File.ReadAllText(Path.Combine(runner, "hostfxr.dll")));
+        }
+    }
+
+    [TestMethod]
+    public void APartiallyReplacedRootCannotDestroyTheLastCompleteRecoveryCopy()
+    {
+        using var http = new HttpClient();
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        var offer = PrepareLauncherCache(updates, interrupted: true);
+        string manifest = Path.Combine(_root, "Cylearun.Updater.deps.json");
+        File.WriteAllText(manifest, @"{""runtimeTarget"":{""name"":""test""},""targets"":{""test"":{}}}");
+        foreach (string name in new[] { "Cylearun.Updater.exe", "Cylearun.Updater.dll", "Cylearun.Core.dll", "Cylearun.Updater.runtimeconfig.json" })
+            File.WriteAllText(Path.Combine(_root, name), "old");
+        var first = updates.PrepareUpdater(offer);
+        File.WriteAllText(manifest, @"{""runtimeTarget"":{""name"":""test""},""targets"":{""test"":{
+            ""app/2"":{ ""runtime"":{ ""new.dll"":{} } } }}}");
+        File.WriteAllText(Path.Combine(_root, "Cylearun.Updater.exe"), "new");
+        Assert.ThrowsException<FileNotFoundException>(() => updates.PrepareUpdater(offer));
+        Assert.AreEqual("old", File.ReadAllText(first.FileName));
+        Assert.IsFalse(File.ReadAllText(Path.Combine(first.WorkingDirectory, "Cylearun.Updater.deps.json")).Contains("new.dll"));
+        File.WriteAllText(Path.Combine(_root, "new.dll"), "new");
+        var second = updates.PrepareUpdater(offer);
+        Assert.AreEqual("new", File.ReadAllText(second.FileName));
+        Assert.AreEqual("new", File.ReadAllText(Path.Combine(second.WorkingDirectory, "new.dll")));
     }
 
     [DataTestMethod]

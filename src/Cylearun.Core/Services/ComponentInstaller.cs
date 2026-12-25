@@ -28,6 +28,8 @@ public static class ComponentInstaller
         "BINKW32.dll", "Blowfish.dll", "Ares.dll", "Phobos.dll", "cncnet5.dll", "rename.dll", "Ladder.dll"
     };
 
+    private static readonly string[] ClientPrograms = { "Cylearun.Launcher", "Cylearun.Updater", "Cylearun.Support" };
+
     private static readonly HashSet<string> LauncherFolders = new(StringComparer.OrdinalIgnoreCase)
     {
         "Assets", "runtimes", "zh-Hans", "en"
@@ -105,8 +107,7 @@ public static class ComponentInstaller
                 afterRollback?.Invoke();
                 throw;
             }
-            if (component == UpdateComponent.Launcher && files.ContainsKey("Cylearun.Updater.exe"))
-                RemoveLegacyUpdater(root);
+            if (component == UpdateComponent.Launcher) RemoveLegacyUpdater(root, files.Keys);
         }
         finally
         {
@@ -117,16 +118,29 @@ public static class ComponentInstaller
         }
     }
 
-    private static void RemoveLegacyUpdater(string root)
+    private static void RemoveLegacyUpdater(string root, IEnumerable<string> installed)
     {
         string legacy = Path.Combine(root, "Updater");
         try
         {
-            var attributes = File.GetAttributes(legacy);
-            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory)
-                Directory.Delete(legacy, recursive: true); // Directory.Delete does not follow nested junctions.
+            if (File.GetAttributes(legacy).HasFlag(FileAttributes.ReparsePoint)) return;
+            string dll = CheckDestination(legacy, "Cylearun.Updater.dll", directory: false);
+            if (System.Reflection.AssemblyName.GetAssemblyName(dll).Name != "Cylearun.Updater") return;
+
+            // Only remove known updater products. Unknown files, saves and links may coexist here.
+            var products = ComponentUpdateService.UpdaterFiles(Path.Combine(root, "Cylearun.Updater.deps.json"));
+            foreach (string path in installed)
+            {
+                bool satellite = (path.StartsWith("zh-Hans/", StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith("en/", StringComparison.OrdinalIgnoreCase)) &&
+                    path.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase);
+                if (satellite || products.Contains(path)) File.Delete(CheckDestination(legacy, path, directory: false));
+            }
+            foreach (string dir in new[] { "zh-Hans", "en" })
+                if (Directory.Exists(Path.Combine(legacy, dir))) Directory.Delete(CheckDestination(legacy, dir, directory: true));
+            Directory.Delete(legacy);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or BadImageFormatException) { }
     }
 
     private static void Install(string root, string work, Dictionary<string, string> files,
@@ -138,9 +152,18 @@ public static class ComponentInstaller
         string path = "";
         try
         {
-            // Publish the version marker last. Backups stay on the same volume as the installation.
-            foreach (var file in files.OrderBy(f => f.Key.Equals("version", StringComparison.OrdinalIgnoreCase) ||
-                f.Key.Equals("Cylearun.Launcher.dll", StringComparison.OrdinalIgnoreCase)))
+            // Install new dependencies before the recovery program can reference them, even
+            // if the publisher put its manifest first. Publish the version marker last.
+            static int CommitOrder(string file) => file.ToUpperInvariant() switch
+            {
+                "CYLEARUN.CORE.DLL" => 1,
+                "CYLEARUN.UPDATER.DEPS.JSON" or "CYLEARUN.UPDATER.RUNTIMECONFIG.JSON" => 2,
+                "CYLEARUN.UPDATER.DLL" => 3,
+                "CYLEARUN.UPDATER.EXE" => 4,
+                "VERSION" or "CYLEARUN.LAUNCHER.DLL" => 5,
+                _ => 0
+            };
+            foreach (var file in files.OrderBy(f => CommitOrder(f.Key)))
             {
                 path = file.Key;
                 string target = CheckDestination(root, path, directory: false);
@@ -219,13 +242,14 @@ public static class ComponentInstaller
         if (string.IsNullOrWhiteSpace(target)) throw new InvalidDataException("缺少目标版本。");
         if (component == UpdateComponent.Launcher)
         {
-            if (!files.ContainsKey("Cylearun.Launcher.exe") || !files.ContainsKey("Cylearun.Launcher.dll") ||
-                !files.TryGetValue("Cylearun.Core.dll", out string? core))
-                throw new InvalidDataException("客户端更新包缺少主程序或核心程序集。");
-            foreach (string name in new[] { "Cylearun.Updater", "Cylearun.Support" })
-                if (files.ContainsKey(name + ".exe") != files.ContainsKey(name + ".dll"))
-                    throw new InvalidDataException($"更新包缺少 {name} 主程序或程序集。");
+            if (!files.TryGetValue("Cylearun.Core.dll", out string? core))
+                throw new InvalidDataException("客户端更新包缺少核心程序集。");
+            foreach (string name in ClientPrograms)
+            foreach (string suffix in new[] { ".exe", ".dll", ".deps.json", ".runtimeconfig.json" })
+                if (!files.ContainsKey(name + suffix)) throw new InvalidDataException($"更新包缺少 {name + suffix}。");
             ValidateLauncher(files, core, ProductVersion(target));
+            foreach (string dependency in ComponentUpdateService.UpdaterFiles(files["Cylearun.Updater.deps.json"]))
+                if (!files.ContainsKey(dependency)) throw new InvalidDataException($"客户端更新包缺少运行时文件 {dependency}。");
             return;
         }
         if (!files.TryGetValue("version", out string? marker) ||
@@ -254,9 +278,9 @@ public static class ComponentInstaller
             if (version.Length == 0 || version != ProductVersion(FileVersionInfo.GetVersionInfo(core).ProductVersion))
                 throw new InvalidDataException("核心程序集与目标版本不符。");
             var platform = Environment.Is64BitProcess ? Machine.Amd64 : Machine.I386;
-            foreach (string name in new[] { "Cylearun.Launcher", "Cylearun.Updater", "Cylearun.Support" })
+            foreach (string name in ClientPrograms)
             {
-                if (!files.TryGetValue(name + ".exe", out string? exe)) continue;
+                string exe = files[name + ".exe"];
                 using var host = new PEReader(File.OpenRead(exe));
                 if (host.PEHeaders.CoffHeader.Machine != platform || host.HasMetadata ||
                     host.PEHeaders.CoffHeader.Characteristics.HasFlag(Characteristics.Dll) ||
@@ -326,10 +350,8 @@ public static class ComponentInstaller
             (component == UpdateComponent.Launcher && (GameFiles.Contains(root) ||
                 (directory || parts.Length > 1 ? !LauncherFolders.Contains(root) :
                     !LauncherExtensions.Contains(Path.GetExtension(root))))) ||
-            (component == UpdateComponent.Game && (root.StartsWith("Cylearun.Launcher.", ignoreCase) ||
-                                                   root.StartsWith("Cylearun.Core.", ignoreCase) ||
-                                                   root.StartsWith("Cylearun.Updater.", ignoreCase) ||
-                                                   root.StartsWith("Cylearun.Support.", ignoreCase))))
+            (component == UpdateComponent.Game && (root.StartsWith("Cylearun.Core.", ignoreCase) ||
+                ClientPrograms.Any(name => root.StartsWith(name + ".", ignoreCase)))))
             throw new InvalidDataException($"更新包包含受保护的路径：{string.Join('/', parts)}");
     }
 

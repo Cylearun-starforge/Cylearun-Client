@@ -125,6 +125,8 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
                     client.CloseUpdateCenterCommand.Execute(null);
                 };
                 CheckAtStartup(client);
+                if (countdown) File.AppendAllText(Path.Combine(output, "DeveloperShadow.txt"),
+                    "," + Directory.Exists(Path.Combine(root, ".updates", "runner")));
                 return $"{countdown},{client.IsUpdateCenterOpen},{client.IsUpdating},{client.UpdateStatusText.Contains("取消")}";
             }
             finally { client.Shutdown(); }
