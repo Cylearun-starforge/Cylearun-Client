@@ -596,6 +596,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ICommand CancelJoinPasswordCommand { get; }
     public ICommand LeaveMultiplayerRoomCommand { get; }
     public ICommand SendRoomChatCommand { get; }
+    public ICommand RefreshCustomMapsCommand { get; }
     public ICommand ToggleRoomReadyCommand { get; }
     public ICommand ToggleRoomLockCommand { get; }
     public ICommand AddRoomAiSlotCommand { get; }
@@ -799,6 +800,7 @@ public sealed partial class MainViewModel : ObservableObject
         CancelJoinPasswordCommand = new RelayCommand(CancelPassword);
         LeaveMultiplayerRoomCommand = LobbyCommand(() => _cncnet.LeaveActiveRoomAsync(_lifetime.Token));
         SendRoomChatCommand = LobbyCommand(() => SendChatAsync(true));
+        RefreshCustomMapsCommand = new RelayCommand(RefreshCustomMaps);
         ToggleRoomReadyCommand = LobbyCommand(ToggleRoomReadyAsync);
         ToggleRoomLockCommand = LobbyCommand(_cncnet.ToggleLockAsync);
         AddRoomAiSlotCommand = LobbyCommand(AddRoomAiAsync);
@@ -1484,16 +1486,17 @@ public sealed partial class MainViewModel : ObservableObject
         ActiveLobbyChatLines.Add("<Atlas> 我来补位。");
     }
 
-    public void ShowPreviewRoomForScreenshot()
+    public void ShowPreviewRoomForScreenshot(bool isHost = true, RoomReadyBlocker blocker = RoomReadyBlocker.None)
     {
         if (!SuppressAutoConnect || SelectedRoom == null) return;
-        SyncRoom(new CnCNetRoomSession { Room = SelectedRoom, IsHost = true }, new[]
+        SyncRoom(new CnCNetRoomSession { Room = SelectedRoom, IsHost = isHost }, new[]
         {
-            new PlayerSlot { State = SlotState.Human, Username = ActiveIrcNick, IsHost = true, IsLocalPlayer = true, PingMs = 28 },
-            new PlayerSlot { State = SlotState.Human, Username = "Nova", ColorIndex = 2, IsReady = true, PingMs = 42 },
+            new PlayerSlot { State = SlotState.Human, Username = ActiveIrcNick, IsHost = true, IsLocalPlayer = isHost, PingMs = 28 },
+            new PlayerSlot { State = SlotState.Human, Username = "Nova", ColorIndex = 2, IsLocalPlayer = !isHost,
+                ReadyBlocker = blocker, IsReady = blocker == RoomReadyBlocker.None, PingMs = 42 },
             new PlayerSlot { State = SlotState.Bot, IsReady = true, ColorIndex = 4 }
         });
-        RoomChatLines.Add("<Nova> 已准备，等待开始。");
+        if (blocker == RoomReadyBlocker.None) RoomChatLines.Add("<Nova> 已准备，等待开始。");
         RoomChatLines.Add("<CY_Orion> 再等一位指挥官。");
     }
 
