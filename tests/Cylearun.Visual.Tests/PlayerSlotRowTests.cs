@@ -9,9 +9,14 @@ namespace Cylearun.Visual.Tests;
 public class PlayerSlotRowTests : VerifyBase
 {
     [TestMethod]
-    public void GuestRefreshAfterOfficialMapRepairPassesReadyPreflightWithoutRestart() =>
-        CollectionAssert.AreEqual(new[] { "3", "Island 2 validated" },
-            File.ReadAllLines(Path.Combine(Output, "GuestMapRepair.txt")));
+    public void GuestRefreshAfterOfficialMapRepairLetsTheHostReceiveReadyWithoutRestart()
+    {
+        var lines = File.ReadAllLines(Path.Combine(Output, "GuestMapRepair.txt"));
+        CollectionAssert.AreEqual(new[]
+        {
+            "MapMismatch False READY 0 2 0 2", "None False READY 0 2 0 0", "Island 2", "None True READY 1 2 0 0"
+        }, lines, string.Join(Environment.NewLine, lines));
+    }
 
     [TestMethod]
     public void LongestBlockerAndPingStayWithinTheNameCardAtBothRoomWidths()

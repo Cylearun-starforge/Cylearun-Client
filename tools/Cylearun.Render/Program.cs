@@ -28,7 +28,7 @@ internal static partial class Program
         Directory.CreateDirectory(args[0]);
         CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("zh-CN");
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
-        // Initialize only the launcher's resource dictionary. No window, settings, network or game.
+        // No main window, personal settings, external network or game. Room checks use loopback only.
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary
         {

@@ -503,7 +503,7 @@ public sealed partial class MainViewModel : ObservableObject
         set { Settings.CnCNetNickname = value; OnPropertyChanged(); SaveSettings(); }
     }
 
-    private readonly CnCNetLobbyCoordinator _cncnet = new();
+    private readonly CnCNetLobbyCoordinator _cncnet;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherTimer _roomTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
@@ -660,8 +660,10 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Func<bool> _hasGameProcess;
 
     public MainViewModel(bool offline = false, ComponentUpdateService? updates = null, SupportLog? support = null,
-        SettingsService? settingsService = null, Func<bool>? hasGameProcess = null, MatchHistoryService? history = null)
+        SettingsService? settingsService = null, Func<bool>? hasGameProcess = null, MatchHistoryService? history = null,
+        CnCNetLobbyCoordinator? lobby = null)
     {
+        _cncnet = lobby ?? new CnCNetLobbyCoordinator();
         if (history != null) _history = history;
         _hasGameProcess = hasGameProcess ?? HasRunningGameProcess;
         LocalSupport = support;
