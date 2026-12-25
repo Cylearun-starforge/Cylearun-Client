@@ -70,7 +70,14 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
         File.WriteAllText(Path.Combine(game, "version"), "[DTA]\nVersion=v0.4.2.01.Develop");
         using var key = RSA.Create(2048);
         using var http = new HttpClient(new UnavailableChannel());
-        InspectEditionStartup(output, key, http);
+        const string gameVariable = "CYLEARUN_GAME_DIR";
+        string? previousGame = Environment.GetEnvironmentVariable(gameVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(gameVariable, null);
+            InspectEditionStartup(output, key, http);
+        }
+        finally { Environment.SetEnvironmentVariable(gameVariable, previousGame); }
         var service = new ComponentUpdateService(root, new Uri("https://example.invalid/release"), key.ExportSubjectPublicKeyInfo(), http);
 #if DEVELOPER
         File.Copy(typeof(MainViewModel).Assembly.Location, Path.Combine(root, "Cylearun.Launcher.dll"), true);
