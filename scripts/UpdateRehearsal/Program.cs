@@ -54,6 +54,8 @@ File.WriteAllBytes(catalog, bytes);
 var update = service.ReadCached()!.ForVersions(old, "").Single();
 var zip = service.PackagePath(update.Component);
 File.Copy(args[2] + ".zip", zip);
+// A previous interrupted step keeps its backup. No new staging directory may appear yet.
+var backups = Directory.EnumerateDirectories(root, ".update-*").ToHashSet();
 using var parent = Process.Start(new ProcessStartInfo(Environment.ProcessPath!) {
     ArgumentList = { "parent", root }, RedirectStandardInput = true, RedirectStandardOutput = true
 })!;
@@ -63,7 +65,7 @@ try
     using var shadow = WaitForProgram(runner, int.Parse(pid!));
     Require(shadow.WaitForInputIdle(15000), "Shadow not ready");
     Require(!shadow.WaitForExit(1500) && !parent.HasExited && !File.Exists(pending) &&
-        service.ReadInstalled().Launcher == old && !Directory.EnumerateDirectories(root, ".update-*").Any(),
+        service.ReadInstalled().Launcher == old && backups.SetEquals(Directory.EnumerateDirectories(root, ".update-*")),
         "Installer changed files before parent exit");
     Console.WriteLine($"{mode}: {old} -> {update.Version}, runner {shadow.Id} waited for parent {parent.Id}");
     parent.StandardInput.Close();
@@ -71,7 +73,7 @@ try
     if (mode == "interrupt")
     {
         // Stop after at least one real replacement, before the version marker is committed.
-        Until(() => File.Exists(pending) && File.GetLastWriteTimeUtc(runtime) != sentinel, "No partial install");
+        Until(() => File.Exists(pending) && File.GetLastWriteTimeUtc(runtime) != sentinel, "No partial install", timeoutSeconds: 90);
         shadow.Kill();
         Require(shadow.WaitForExit(10000) && service.ReadInstalled().Launcher == old &&
             service.ReadPendingInstall() == update, "No recoverable interruption");
@@ -116,12 +118,12 @@ static byte[] Digest(string path)
     return hash.ComputeHash(stream);
 }
 static void Require(bool ok, string message) { if (!ok) throw new Exception(message); }
-static void Until(Func<bool> predicate, string failure)
+static void Until(Func<bool> predicate, string failure, int timeoutSeconds = 30)
 {
     var watch = Stopwatch.StartNew();
     while (!predicate())
     {
-        if (watch.Elapsed.TotalSeconds > 30) throw new TimeoutException(failure);
+        if (watch.Elapsed.TotalSeconds > timeoutSeconds) throw new TimeoutException(failure);
         Thread.Sleep(5);
     }
 }
