@@ -32,6 +32,11 @@ public sealed partial class MainViewModel
 
     public void RefreshCustomMaps()
     {
+        if (ActiveRoomSession is { IsHost: false, UsesFullOptions: true })
+        {
+            RefreshCustomMapsCommand.Execute(null);
+            return;
+        }
         if (!IsMapSelectOpen || !ShowUnofficialMaps || !CanBrowseCustomMaps || _skirmishRunning) return;
         if (_previewMapsOnly)
         {
@@ -40,6 +45,7 @@ public sealed partial class MainViewModel
         }
         var path = MapBrowserSelected?.FilePath;
         _customMaps = _mapService.LoadCustomMaps(Settings.GameDirectory, IsRoomHost ? SelectedMap : null);
+        _ = UpdateReadinessMapsAsync();
         // A replacement at the same path remains a candidate until the player confirms it.
         ApplyMapFilter();
         var previous = FilteredMaps.FirstOrDefault(m => m.FilePath == path);

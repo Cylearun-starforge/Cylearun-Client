@@ -24,11 +24,12 @@ public sealed class RoomMapLobbyTests
     private StreamReader _input = null!;
     private StreamWriter _output = null!;
     private readonly UdpClient _relay = new(new IPEndPoint(IPAddress.Loopback, 0));
+    private readonly LocalMaster _directory = new();
     private HttpClient _master = null!;
 
     private sealed class LocalMaster : HttpMessageHandler
     {
-        public string Entry { get; init; } = "";
+        public string Entry { get; set; } = "";
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
             Task.FromResult(new HttpResponseMessage { Content = new StringContent(Entry) });
     }
@@ -41,7 +42,8 @@ public sealed class RoomMapLobbyTests
         try
         {
             var servers = new[] { ("127.0.0.1", new[] { ((IPEndPoint)listener.LocalEndpoint).Port }) };
-            _master = new HttpClient(new LocalMaster { Entry = $"{_relay.Client.LocalEndPoint};Test;XX;Local;0;0;8;1;0;0;3;0" });
+            _directory.Entry = $"{_relay.Client.LocalEndPoint};Test;XX;Local;0;0;8;1;0;0;3;0";
+            _master = new HttpClient(_directory);
             async Task<(TcpClient, CnCNetLobbyCoordinator)> Register(string nick)
             {
                 var client = new CnCNetIrcClient(servers, burstCapacity: 20, refillIntervalMs: 10);
@@ -246,6 +248,103 @@ public sealed class RoomMapLobbyTests
         var received = await DeliverState(wire);
         Assert.AreEqual(RoomReadyBlocker.MapMismatch, received.Slots.Single(s => s.Username == "Bob").ReadyBlocker);
         Assert.IsFalse(received.IsReady);
+    }
+
+    // SHA-256 of the default CRLF MultiplayerDialogSettings overlay (both alliance values set to yes).
+    private const string DefaultRulesHash = "a90dbf09be64084bf531d1586daf78190445afdaa7a260f948f9d742f8fda4c4";
+
+    [TestMethod]
+    public async Task GuestPrechecksFirstSnapshotMapRefreshAndHostChangesBeforeReady()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var map = new GameMapInfo { DisplayName = "冰天雪地", FilePath = Path.Combine(root.FullName, "private-name.map") };
+            var options = new GameMatchOptions { RuleHash = DefaultRulesHash };
+            using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            await _guest.RefreshReadinessMapsAsync(root.FullName, Array.Empty<GameMapInfo>());
+            var session = await PrepareRulesRoom(options);
+            async Task ExpectStatus(string fields, RoomReadyBlocker expected)
+            {
+                var line = await ReadGuestNotice(input, "LCREADY");
+                Assert.AreEqual($"NOTICE {session.Room.ChannelName} :\u0001LCREADY {fields}\u0001", line);
+                await RelayGuestNotice(line);
+                var bob = _host.ActiveRoom!.Slots.Single(s => s.Username == "Bob");
+                Assert.AreEqual(expected, bob.ReadyBlocker);
+                Assert.IsFalse(bob.IsReady);
+                var echoed = await DeliverState(await ReadNotice("LCMP"));
+                Assert.AreEqual(expected, echoed.Slots.Single(s => s.IsLocalPlayer).ReadyBlocker);
+                Assert.IsFalse(echoed.IsReady);
+            }
+            await ExpectStatus("0 2 0 1", RoomReadyBlocker.MissingMap);
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.ToggleReadyAsync());
+            var blocked = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                _host.LaunchHostedMatchAsync(_host.ActiveRoom!.Slots, options, map, ct: Token));
+            StringAssert.Contains(blocked.Message, "Bob");
+            await _guest.RefreshReadinessMapsAsync(root.FullName, Array.Empty<GameMapInfo>()); // No duplicate notice.
+            File.WriteAllText(map.FilePath, "The quick brown fox jumps over the lazy dog");
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            await ExpectStatus("0 2 0 2", RoomReadyBlocker.MapMismatch);
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom!.Slots, map.DisplayName, options, NewMap);
+            await DeliverState(await ReadNotice("LCMP"));
+            await ExpectStatus("0 3 0 0", RoomReadyBlocker.None);
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom.Slots, map.DisplayName, options with { BrutalAi = true });
+            await DeliverState(await ReadNotice("LCMP"));
+            await ExpectStatus("0 4 0 3", RoomReadyBlocker.RuleMismatch);
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom.Slots, map.DisplayName, options);
+            await DeliverState(await ReadNotice("LCMP"));
+            await ExpectStatus("0 5 0 0", RoomReadyBlocker.None);
+            await _host.ChangeTunnelAsync(new CnCNetTunnelInfo { Address = "127.0.0.2", Port = 50001, Version = 3 });
+            await DeliverState(await ReadNotice("LCMP"));
+            await ExpectStatus("0 6 0 4", RoomReadyBlocker.TunnelUnavailable);
+            await _host.ChangeTunnelAsync(session.Tunnel!);
+            await DeliverState(await ReadNotice("LCMP"));
+            await ExpectStatus("0 7 0 0", RoomReadyBlocker.None);
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY 1"));
+            await _host.LaunchHostedMatchAsync(_host.ActiveRoom.Slots, options, map, 1234, Token);
+            await ReadNotice("STARTV3");
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task TunnelRefreshRevokesReadinessAndRestoringTheRelayRequiresANewReadyClick()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var map = new GameMapInfo { DisplayName = "冰天雪地", FilePath = Path.Combine(root.FullName, "private-name.map") };
+            File.WriteAllText(map.FilePath, "abc");
+            await PrepareRulesRoom(new GameMatchOptions { RuleHash = DefaultRulesHash });
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY 1"));
+            async Task Refresh(UdpClient relay, string expected)
+            {
+                _directory.Entry = $"{relay.Client.LocalEndPoint};Test;XX;Local;0;0;8;1;0;0;3;0";
+                var refresh = _guest.RefreshTunnelsAsync(ct: Token);
+                var ping = await relay.ReceiveAsync(Token);
+                await relay.SendAsync(ping.Buffer, ping.RemoteEndPoint, Token);
+                await refresh;
+                Assert.IsFalse(_guest.ActiveRoom!.IsReady);
+                var line = await ReadGuestNotice(input, "LCREADY");
+                StringAssert.EndsWith(line, $"\u0001LCREADY 0 2 0 {expected}\u0001");
+                await RelayGuestNotice(line);
+                await DeliverState(await ReadNotice("LCMP"));
+            }
+            using var other = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            await Refresh(other, "4");
+            Assert.IsNull(_guest.ActiveRoom!.Tunnel);
+            Assert.AreEqual(RoomReadyBlocker.TunnelUnavailable, _host.ActiveRoom!.Slots.Single(s => s.Username == "Bob").ReadyBlocker);
+            await Refresh(_relay, "0");
+            Assert.IsNotNull(_guest.ActiveRoom.Tunnel);
+            Assert.IsFalse(_host.ActiveRoom.Slots.Single(s => s.Username == "Bob").IsReady);
+            await _guest.ToggleReadyAsync();
+            Assert.IsTrue(_guest.ActiveRoom.IsReady);
+        }
+        finally { root.Delete(true); }
     }
 
     [DataTestMethod]

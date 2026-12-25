@@ -1,9 +1,30 @@
 using Cylearun.Core.Models;
+using Cylearun.Core.Net.CnCNet;
 
 namespace Cylearun.Core.Services;
 
 public static class RoomReadinessProbe
 {
+    internal static (GameMapInfo? Map, RoomReadyBlocker Blocker) Evaluate(
+        CnCNetRoomSession session, string directory, IReadOnlyList<GameMapInfo> maps)
+    {
+        using var file = RoomMapFile.FindForRoom(maps, session.Room, out var blocker);
+        if (file == null) return (null, blocker);
+        if (session.MatchOptions?.RuleHash is not { Length: 64 }) return (file.Map, RoomReadyBlocker.RuleMismatch);
+        try
+        {
+            MatchRuleFiles.Load(directory, file.Map, session.MatchOptions, network: true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
+                                   or ArgumentException or InvalidDataException or NotSupportedException)
+        {
+            return (file.Map, RoomReadyBlocker.RuleMismatch);
+        }
+        return (file.Map, session.Tunnel != null && string.Equals(session.Room.TunnelAddress,
+            session.Tunnel.EndpointKey, StringComparison.OrdinalIgnoreCase)
+            ? RoomReadyBlocker.None : RoomReadyBlocker.TunnelUnavailable);
+    }
+
     public static string Guidance(RoomReadyBlocker blocker) => blocker switch
     {
         RoomReadyBlocker.MissingMap => "缺少地图，请补齐地图后刷新，或请房主更换官方地图。",

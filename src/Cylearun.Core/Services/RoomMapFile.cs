@@ -58,6 +58,17 @@ public sealed class RoomMapFile : IDisposable
             !room.MapSha1.All(Uri.IsHexDigit))
             throw new InvalidOperationException("尚未收到房主的地图校验信息，请等待房间同步。");
 
+        return FindForRoom(catalog, room, out var blocker) ?? throw new InvalidOperationException(blocker switch
+        {
+            RoomReadyBlocker.RuleMismatch => "本机地图不支持房间所选游戏模式，请检查游戏版本。",
+            RoomReadyBlocker.MapMismatch => "本机地图与房间地图内容不一致，请检查游戏版本。",
+            _ => "本机找不到可用的房间地图。非官方地图需双方事先安装同一份文件至 Maps\\Custom。"
+        });
+    }
+
+    internal static RoomMapFile? FindForRoom(IEnumerable<GameMapInfo> catalog, MultiplayerRoomInfo room,
+        out RoomReadyBlocker blocker)
+    {
         bool different = false, unsupportedMode = false;
         foreach (var map in catalog)
         {
@@ -68,14 +79,16 @@ public sealed class RoomMapFile : IDisposable
             if (file == null) continue;
             if (!file.Sha1.Equals(room.MapSha1, StringComparison.OrdinalIgnoreCase)) different = true;
             else if (!map.SupportsMode(room.GameMode)) unsupportedMode = true;
-            else return file;
+            else
+            {
+                blocker = RoomReadyBlocker.None;
+                return file;
+            }
             file.Dispose();
         }
-        if (unsupportedMode)
-            throw new InvalidOperationException("本机地图不支持房间所选游戏模式，请检查游戏版本。");
-        throw new InvalidOperationException(different
-            ? "本机地图与房间地图内容不一致，请检查游戏版本。"
-            : "本机找不到可用的房间地图。非官方地图需双方事先安装同一份文件至 Maps\\Custom。");
+        blocker = unsupportedMode ? RoomReadyBlocker.RuleMismatch :
+            different ? RoomReadyBlocker.MapMismatch : RoomReadyBlocker.MissingMap;
+        return null;
     }
 
     public static RoomMapFile OpenForLaunch(IEnumerable<GameMapInfo> catalog,
