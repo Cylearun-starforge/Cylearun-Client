@@ -579,7 +579,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             {
                 await irc.SendQueuedAsync($"MODE {channel} +ntkl {key} {room.MaxPlayers}", coalesceKey: "mode:" + channel, ct: ct).ConfigureAwait(false);
                 if (room.IsOfficialYrChannel)
-                    await irc.SendQueuedAsync($"TOPIC {channel} :{ProtocolRevision};{DefaultGameId}", coalesceKey: "topic:" + channel, ct: ct).ConfigureAwait(false);
+                    await irc.SendQueuedAsync($"TOPIC {channel} :{RevisionFor(room.GameVersion)};{DefaultGameId}", coalesceKey: "topic:" + channel, ct: ct).ConfigureAwait(false);
                 if (ActiveRoom?.Room.ChannelName == channel)
                     ScheduleInitialAdvertise(room);
             }

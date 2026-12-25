@@ -1396,7 +1396,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (EditingSlot == null) IsSideSelectOpen = false;
         }
         foreach (var name in new[] { nameof(ActiveRoomSession), nameof(IsInMultiplayerRoom), nameof(IsRoomHost),
-            nameof(IsRoomReady), nameof(IsRoomLocked), nameof(MultiplayerRoomTitle), nameof(MultiplayerRoomChannel),
+            nameof(IsRoomReady), nameof(RoomBlockerPrompt), nameof(IsRoomLocked), nameof(MultiplayerRoomTitle), nameof(MultiplayerRoomChannel),
             nameof(MultiplayerRoomTunnelSummary), nameof(RoomActionText), nameof(RoomLockText),
             nameof(OccupiedRoomSeats), nameof(RoomCapacity), nameof(CanAddRoomAi), nameof(CanAssignSpawn), nameof(LocalSpawnSlot) })
             OnPropertyChanged(name);

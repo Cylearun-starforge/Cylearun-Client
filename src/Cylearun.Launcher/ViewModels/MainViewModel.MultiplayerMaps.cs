@@ -8,6 +8,7 @@ namespace Cylearun.Launcher.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    public string RoomBlockerPrompt => RoomReadinessProbe.DescribeBlockers(RoomSlots.Select(s => s.Model));
     public int RoomCombatants => RoomSlots.Count(s => s.IsOccupied && s.Model.FactionId != "observer");
 
     private void OnRulesChanged()

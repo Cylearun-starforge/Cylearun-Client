@@ -123,7 +123,10 @@ public sealed class RoomMapLobbyTests
         await _host.CreateRoomAsync("Test", 8, null, _guest.Tunnels.Single(),
             "冰天雪地", Original, options, Token);
         var advertisement = await ReadNotice("GAME");
-        StringAssert.Contains(advertisement, lightCone ? "GAME B;LC-0.9.01.06-R2;" : "GAME B;8.37-R2;");
+        StringAssert.Contains(advertisement, lightCone ? "GAME C;LC-0.9.01.06-R2;" : "GAME C;8.37-R2;");
+        var game = advertisement.Split('\u0001')[1];
+        Assert.IsTrue(CnCNetProtocol.TryParseCtcpGame("Alice", game, null, out _, out _));
+        Assert.IsFalse(CnCNetProtocol.TryParseCtcpGame("Alice", game.Replace("GAME C;", "GAME B;"), null, out _, out _));
         var room = _host.ActiveRoom!.Room;
         await _guest.JoinRoomAsync(room, ct: Token);
         return room.ChannelName;
