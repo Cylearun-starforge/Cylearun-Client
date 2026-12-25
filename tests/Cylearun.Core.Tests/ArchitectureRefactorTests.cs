@@ -279,6 +279,36 @@ public sealed class ArchitectureRefactorTests
     }
 
     [DataTestMethod]
+    [DataRow("1.0")]
+    [DataRow("1.0.0.4")]
+    [DataRow("1.0.patch")]
+    [DataRow("1.00.0")]
+    [DataRow("1.0.0-dev.01")]
+    [DataRow("1.0.0-dev..1")]
+    [DataRow("1.0.0-")]
+    [DataRow("1.0.0-非法")]
+    [DataRow("1.0.0+")]
+    [DataRow("1.0.0+bad..metadata")]
+    [DataRow("vv1.0.0")]
+    [DataRow(" 1.0.0")]
+    public void InvalidVersionsNeverAuthorizeAnUpgrade(string invalid)
+    {
+        Assert.IsFalse(LauncherUpdateService.IsNewerVersion(invalid, "0.5.0"));
+        Assert.IsFalse(LauncherUpdateService.IsNewerVersion("2.0.0", invalid));
+    }
+
+    [DataTestMethod]
+    [DataRow("0.5.0-dev.1", "0.4.0", true)]
+    [DataRow("0.5.0-dev.9", "0.5.0-dev.1", true)]
+    [DataRow("0.5.0-dev.10", "0.5.0-dev.9", true)]
+    [DataRow("0.5.0-dev.9", "0.5.0-dev.10", false)]
+    [DataRow("0.5.0", "0.5.0-dev.10", true)]
+    [DataRow("0.6.0-dev.1", "0.5.0", true)]
+    [DataRow("0.5.0-dev-10", "0.5.0-dev-9", true)]
+    [DataRow("0.5.0-dev.10000000000", "0.5.0-dev.9999999999", true)]
+    [DataRow("0.5.0-1a", "0.5.0-9", true)]
+    [DataRow("0.5.0-a", "0.5.0-Z", true)]
+    [DataRow("0.5.0+build.2", "0.5.0+build.1", false)]
     [DataRow("v0.2.0", "0.1.0", true)]
     [DataRow("0.1.0", "0.1.0-preview.1", true)]
     [DataRow("v0.1.0-preview.2", "0.1.0-preview.1", true)]
