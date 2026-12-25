@@ -16,7 +16,21 @@ public sealed class CnCNetRoomSession
     internal long HostReadyRevision { get; set; }
     internal int RulesRevision { get; set; }
     internal int PreviousGame { get; set; }
-    internal string ReadySuffix => UsesFullOptions ? $" {RulesRevision} {PreviousGame}" : "";
+    internal RoomReadyBlocker LocalBlocker { get; set; }
+    internal string ReadySuffix => UsesFullOptions ? $" {RulesRevision} {PreviousGame} {(byte)LocalBlocker}" : "";
+
+    internal bool TryReadStatus(string payload, out bool ready, out RoomReadyBlocker blocker)
+    {
+        var fields = payload.Split(' ');
+        ready = fields[0] == "1";
+        blocker = RoomReadyBlocker.None;
+        if (!ready && fields[0] != "0") return false;
+        if (!UsesFullOptions) return fields.Length == 1;
+        if (fields.Length != 4 || fields[1] != RulesRevision.ToString() || fields[2] != PreviousGame.ToString() ||
+            fields[3].Length != 1 || fields[3][0] is < '0' or > '4') return false;
+        blocker = (RoomReadyBlocker)(fields[3][0] - '0');
+        return !ready || blocker == RoomReadyBlocker.None;
+    }
     internal bool IsLightCone => SupportsRoomVersion(Room.GameVersion, true);
     internal string StatePrefix => IsLightCone ? "LCMP " : "CYMP ";
     internal string OptionsPrefix => IsLightCone ? "LCOPT " : "CYOPT ";
@@ -40,7 +54,7 @@ public sealed class CnCNetRoomSession
         Room = Room.Copy(), IsHost = IsHost, LocalReady = LocalReady, Tunnel = Tunnel?.Copy(),
         Slots = Slots.Select(s => s.Copy()).ToArray(), HostReadyRevision = HostReadyRevision,
         MatchOptions = MatchOptions?.Copy(), RulesRevision = RulesRevision, PreviousGame = PreviousGame,
-        PendingSeat = PendingSeat?.Copy()
+        PendingSeat = PendingSeat?.Copy(), LocalBlocker = LocalBlocker
     };
 }
 
@@ -623,6 +637,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             if (ready != null) RequireMatchingEngine(current);
             if (ready != null && current.UsesFullOptions && current.MatchOptions == null)
                 throw new InvalidOperationException("正在等待房主同步对局规则。");
+            if (ready != null && current.LocalBlocker != RoomReadyBlocker.None)
+                throw new InvalidOperationException(RoomReadinessProbe.Guidance(current.LocalBlocker));
             if (ready != null && current.HasPendingSeat)
                 throw new InvalidOperationException("请等待房主确认席位后再准备。");
             if (current.IsHost || (ready != null && !ready.Matches(current)))
@@ -804,9 +820,13 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             if (!sameRules) active.InvalidateReadiness();
             // UI edits may have been queued before the most recent READY notice.
             var edited = slots.Select(s => s.Copy()).ToArray();
-            foreach (var human in edited.Where(s => s.State == SlotState.Human))
-                human.IsReady = sameRules && active.Slots.Any(s => s.State == SlotState.Human &&
-                    IgnoreCase.Equals(s.Username, human.Username) && s.IsReady);
+            foreach (var seat in edited)
+            {
+                var previous = seat.State == SlotState.Human ? active.Slots.FirstOrDefault(s =>
+                    s.State == SlotState.Human && IgnoreCase.Equals(s.Username, seat.Username)) : null;
+                seat.ReadyBlocker = previous?.ReadyBlocker ?? RoomReadyBlocker.None;
+                if (seat.State == SlotState.Human) seat.IsReady = sameRules && previous?.IsReady == true;
+            }
             active.Slots = edited;
             active.Room.MapSha1 = nextSha1;
             active.Room.MapName = mapName;
@@ -832,6 +852,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         [Key(8)] public bool R { get; set; }
         [Key(9)] public string Clan { get; set; } = "";
         [Key(10)] public string Title { get; set; } = "";
+        [Key(11)] public RoomReadyBlocker Blocker { get; set; }
     }
 
     [MessagePackObject]
@@ -957,7 +978,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             Slots = session.Slots.Select(s => new CympSeat
             {
                 S = (int)s.State, N = s.Username, F = s.FactionId, C = s.ColorIndex, P = s.SpawnLocation,
-                T = (int)s.Team, D = (int)s.Difficulty, B = s.BotStyle, R = s.IsReady, Clan = s.Clan, Title = s.Title
+                T = (int)s.Team, D = (int)s.Difficulty, B = s.BotStyle, R = s.IsReady, Clan = s.Clan, Title = s.Title,
+                Blocker = s.ReadyBlocker
             }).ToArray(),
             // R2 uses the same rules for the entire match. Only the id and seed are added at launch.
             LaunchId = session.UsesFullOptions ? launch?.Id ?? 0 : 0,
@@ -1016,7 +1038,6 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         {
             if (active == null || !IgnoreCase.Equals(channel, active.Room.ChannelName)) return;
             var readyPrefix = active.IsLightCone ? "LCREADY " : "READY ";
-            var revision = active.ReadySuffix;
             if (active.IsHost && active.UsesFullOptions && message.StartsWith(active.OptionsPrefix, StringComparison.Ordinal))
             {
                 // The IRC sender owns the seat. The payload cannot name another target or grant readiness.
@@ -1028,14 +1049,16 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 active.InvalidateReadiness();
                 syncSeats = true;
             }
-            else if (message == readyPrefix + "1" + revision || message == readyPrefix + "0" + revision)
+            else if (message.StartsWith(readyPrefix, StringComparison.Ordinal))
             {
-                bool ready = message[readyPrefix.Length] == '1';
-                foreach (var s in active.Slots.Where(s => s.State == SlotState.Human && IgnoreCase.Equals(s.Username, nick)))
-                {
-                    if (active.IsHost && s.IsReady != ready) active.HostReadyRevision++;
-                    s.IsReady = ready;
-                }
+                if (!active.TryReadStatus(message[readyPrefix.Length..], out var ready, out var blocker) ||
+                    IgnoreCase.Equals(nick, active.Room.HostName) || IgnoreCase.Equals(nick, CurrentNick)) return;
+                var seat = active.Slots.FirstOrDefault(s => s.State == SlotState.Human && IgnoreCase.Equals(s.Username, nick));
+                if (seat == null || (seat.IsReady == ready && seat.ReadyBlocker == blocker)) return;
+                if (active.IsHost) active.HostReadyRevision++;
+                syncSeats = active.IsHost && seat.ReadyBlocker != blocker;
+                seat.IsReady = ready;
+                seat.ReadyBlocker = blocker;
             }
             else
             {
@@ -1052,6 +1075,9 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                         if (!active.UsesFullOptions || state.Slots.Length != 0) return;
                         state.Slots = state.Packed.Unpack();
                     }
+                    if (state.Slots.Any(s => s.Blocker != RoomReadyBlocker.None &&
+                        (!active.UsesFullOptions || s.Blocker > RoomReadyBlocker.TunnelUnavailable || s.R ||
+                         s.S != (int)SlotState.Human || IgnoreCase.Equals(nick, s.N)))) return;
                     var options = state.Rules?.ToMatchOptions(state.Mode);
                     if (options != null) RoomRules.Validate(options);
                     var launchId = state.Launch?.Id ?? state.LaunchId;
@@ -1063,7 +1089,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                     {
                         State = (SlotState)s.S, Username = s.N, FactionId = s.F, ColorIndex = s.C, SpawnLocation = s.P,
                         Team = (PlayerTeam)s.T, Difficulty = (BotDifficulty)s.D, BotStyle = s.B, IsReady = s.R,
-                        Clan = s.Clan, Title = s.Title,
+                        Clan = s.Clan, Title = s.Title, ReadyBlocker = s.Blocker,
                         IsHost = (SlotState)s.S == SlotState.Human && IgnoreCase.Equals(nick, s.N),
                         IsLocalPlayer = (SlotState)s.S == SlotState.Human && IgnoreCase.Equals(CurrentNick, s.N)
                     }).ToArray();

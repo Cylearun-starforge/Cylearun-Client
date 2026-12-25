@@ -4,6 +4,7 @@ using System.Text;
 using Cylearun.Core.Models;
 using Cylearun.Core.Net.CnCNet;
 using Cylearun.Core.Services;
+using MessagePack;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Cylearun.Core.Tests;
@@ -212,6 +213,39 @@ public sealed class RoomMapLobbyTests
         while (await input.ReadLineAsync().WaitAsync(Token) is { } line)
             if (line.Contains("\u0001" + command + " ")) return line;
         throw new EndOfStreamException();
+    }
+
+    private static CnCNetLobbyCoordinator.CympState DecodeState(string line) =>
+        MessagePackSerializer.Deserialize<CnCNetLobbyCoordinator.CympState>(
+            Convert.FromBase64String(line.Split('\u0001')[1].Split(' ')[1]),
+            MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray));
+
+    [TestMethod]
+    public async Task OnlyValidCurrentGuestStatusChangesTheStandardSnapshot()
+    {
+        var session = await PrepareRulesRoom(new());
+        using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+        await _guest.ToggleReadyAsync();
+        var ready = await ReadGuestNotice(input, "LCREADY");
+        string Notice(string status) => $"NOTICE {session.Room.ChannelName} :\u0001LCREADY {status}\u0001";
+        Assert.AreEqual(Notice("1 2 0 0"), ready);
+        await RelayGuestNotice(ready);
+        PlayerSlot Bob() => _host.ActiveRoom!.Slots.Single(s => s.Username == "Bob");
+        Assert.IsTrue(Bob().IsReady);
+        await RelayGuestNotice(Notice("0 2 0 2"));
+        Assert.IsFalse(Bob().IsReady);
+        Assert.AreEqual(RoomReadyBlocker.MapMismatch, Bob().ReadyBlocker);
+        foreach (var invalid in new[] { "1 2 0 1", "1 1 0 0", "1 2 123 0", "1 2 0", "1 2 0 0 extra", "0 2 0 5", "0 2 0 00", "2 2 0 3" })
+        {
+            await RelayGuestNotice(Notice(invalid));
+            Assert.IsFalse(Bob().IsReady, invalid);
+            Assert.AreEqual(RoomReadyBlocker.MapMismatch, Bob().ReadyBlocker, invalid);
+        }
+        var wire = await ReadNotice("LCMP");
+        Assert.IsNull(DecodeState(wire).Packed);
+        var received = await DeliverState(wire);
+        Assert.AreEqual(RoomReadyBlocker.MapMismatch, received.Slots.Single(s => s.Username == "Bob").ReadyBlocker);
+        Assert.IsFalse(received.IsReady);
     }
 
     [DataTestMethod]
@@ -740,11 +774,32 @@ public sealed class RoomMapLobbyTests
         Assert.AreEqual(options, state.MatchOptions);
         CollectionAssert.AreEqual(nicks, state.Slots.Select(s => s.Username).ToArray());
         CollectionAssert.AreEqual(factions, state.Slots.Select(s => s.FactionId).ToArray());
+
+        // The status occupies the faction byte's high nibble. Seats still take exactly 3 bytes each.
+        for (int code = 1; code <= 4; code++)
+        {
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":{nicks[code + 1]}!user@host NOTICE {channel} :\u0001LCREADY 0 3 0 {code}\u0001\r\n"), Token);
+            var line = await ReadBounded("LCMP");
+            if (code < 4) continue;
+            var packed = DecodeState(line).Packed;
+            Assert.IsNotNull(packed);
+            Assert.AreEqual(24, packed.Seats.Length);
+            CollectionAssert.AreEqual(new byte[] { 0x00, 0x01, 0x13, 0x22, 0x34, 0x45, 0x06, 0x07 },
+                packed.Seats.Where((_, i) => i % 3 == 2).ToArray());
+            var blocked = await DeliverState(line);
+            CollectionAssert.AreEqual(factions, blocked.Slots.Select(s => s.FactionId).ToArray());
+            CollectionAssert.AreEqual(new byte[] { 0, 0, 1, 2, 3, 4, 0, 0 },
+                blocked.Slots.Select(s => (byte)s.ReadyBlocker).ToArray());
+        }
         await _guest.ToggleReadyAsync();
         using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
         string ready = await ReadGuestNotice(input, "LCREADY");
         foreach (var name in nicks.Skip(2))
+        {
             await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes($":{name}!user@host {ready}\r\n"), Token);
+            if (Array.IndexOf(nicks, name) <= 5) await ReadBounded("LCMP");
+        }
         await RelayGuestNotice(ready);
         await _host.LaunchHostedMatchAsync(slots, options, new GameMapInfo { DisplayName = "冰天雪地" }, 1234, Token);
         var launch = await DeliverState(await ReadBounded("LCMP"));
