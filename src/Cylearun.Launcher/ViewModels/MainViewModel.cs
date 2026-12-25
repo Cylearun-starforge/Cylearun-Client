@@ -1291,7 +1291,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_cncnet.ActiveLobbyChannel != CurrentChannel)
             _cncnet.SetActiveLobbyChannel(CurrentChannel);
         await _cncnet.CreateRoomAsync(string.IsNullOrWhiteSpace(NewRoomName) ? $"{ActiveIrcNick} 的房间" : NewRoomName.Trim(),
-            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, map.Map.DisplayName, map.Sha1, options, _lifetime.Token);
+            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, map.PublicName, map.Sha1, options, _lifetime.Token);
         NewRoomPassword = "";
         IsCreateRoomOpen = false;
     }

@@ -70,7 +70,7 @@ public sealed partial class MainViewModel
             return _cncnet.BroadcastRoomStateAsync(slots, room.MapName, EffectiveOptions(current.Map, true));
         }
         using var file = RoomMapFile.OpenSelected(RoomMaps, SelectedMap, OptGameMode);
-        return _cncnet.BroadcastRoomStateAsync(slots, file.Map.DisplayName, EffectiveOptions(file.Map, true), file.Sha1);
+        return _cncnet.BroadcastRoomStateAsync(slots, file.PublicName, EffectiveOptions(file.Map, true), file.Sha1);
     }
 
     private async Task StartHostedMatchAsync()

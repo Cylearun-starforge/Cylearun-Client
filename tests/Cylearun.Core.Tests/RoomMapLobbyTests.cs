@@ -113,7 +113,7 @@ public sealed class RoomMapLobbyTests
         Assert.AreEqual(10000, _host.ActiveRoom!.MatchOptions!.Credits);
     }
 
-    private async Task<string> CreateRulesRoom(GameMatchOptions options, bool lightCone = true)
+    private async Task<string> CreateRulesRoom(GameMatchOptions options, bool lightCone = true, RoomMapFile? custom = null)
     {
         await _guest.LeaveActiveRoomAsync(Token);
         await _host.LeaveActiveRoomAsync(Token);
@@ -123,9 +123,15 @@ public sealed class RoomMapLobbyTests
         var packet = await _relay.ReceiveAsync(Token);
         await _relay.SendAsync(packet.Buffer, packet.RemoteEndPoint, Token);
         await refresh;
+        if (custom != null) _host.LocalMap = custom.Map;
         await _host.CreateRoomAsync("Test", 8, null, _guest.Tunnels.Single(),
-            "冰天雪地", Original, options, Token);
+            custom?.Map.DisplayName ?? "冰天雪地", custom?.Sha1 ?? Original, options, Token);
         var advertisement = await ReadNotice("GAME");
+        if (custom != null)
+        {
+            Assert.IsFalse(advertisement.Contains("我的私人账号"), advertisement);
+            StringAssert.Contains(advertisement, ";自定义地图 0D47D2F4;");
+        }
         StringAssert.Contains(advertisement, lightCone ? "GAME C;LC-0.9.01.06-R2;" : "GAME C;8.37-R2;");
         var game = advertisement.Split('\u0001')[1];
         Assert.IsTrue(CnCNetProtocol.TryParseCtcpGame("Alice", game, null, out _, out _));
@@ -311,6 +317,59 @@ public sealed class RoomMapLobbyTests
             Assert.IsTrue(guest.R);
             Assert.AreEqual(RoomReadyBlocker.None, guest.Blocker);
             await ReadNotice("STARTV3");
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task UnnamedCustomMapKeepsFilenamesLocalAndRenamedCopiesCanReadyAndLaunch()
+    {
+        const string map = "[Basic]\nMultiplayerOnly=1\nGameMode=standard\n[Header]\nWaypoint1=259,82\nWaypoint2=234,56";
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var host = root.CreateSubdirectory("host");
+            var guest = root.CreateSubdirectory("guest");
+            File.WriteAllText(Path.Combine(host.CreateSubdirectory("Maps/Custom").FullName, "我的私人账号.map"), map);
+            var catalog = new MapCatalogService();
+            var hostMaps = catalog.LoadCustomMaps(host.FullName);
+            using var selected = RoomMapFile.OpenSelected(hostMaps, hostMaps.Single());
+            Assert.AreEqual("我的私人账号", selected.Map.DisplayName);
+            await _guest.RefreshReadinessMapsAsync(guest.FullName, Array.Empty<GameMapInfo>());
+            var options = new GameMatchOptions { RuleHash = DefaultRulesHash };
+            var channel = await CreateRulesRoom(options, lightCone: false, custom: selected);
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom!.Slots, selected.Map.DisplayName, options, selected.Sha1);
+            Assert.AreEqual("自定义地图 0D47D2F4", DecodeState(await ReadNotice("CYMP")).Map);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {channel} :@Alice Bob\r\n:server 366 Alice {channel} :End\r\n"), Token);
+            await DeliverState(await ReadNotice("CYMP"));
+            using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            var blocked = await ReadGuestNotice(input, "READY");
+            Assert.AreEqual($"NOTICE {channel} :\u0001READY 0 2 0 1\u0001", blocked);
+            await RelayGuestNotice(blocked);
+            await DeliverState(await ReadNotice("CYMP"));
+            var path = Path.Combine(guest.CreateSubdirectory("Maps/Custom").FullName, "renamed.map");
+            File.WriteAllText(path, map);
+            var guestMaps = catalog.LoadCustomMaps(guest.FullName);
+            await _guest.RefreshReadinessMapsAsync(guest.FullName, guestMaps);
+            var recovered = await ReadGuestNotice(input, "READY");
+            Assert.AreEqual($"NOTICE {channel} :\u0001READY 0 2 0 0\u0001", recovered);
+            await RelayGuestNotice(recovered);
+            await DeliverState(await ReadNotice("CYMP"));
+            _guest.LocalMap = _guest.ActiveRoom!.VerifiedMap;
+            Assert.AreEqual(path, _guest.LocalMap?.FilePath);
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(input, "READY 1"));
+            var started = new TaskCompletionSource<Ini.IniDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _guest.MatchLaunchReady += (ini, _, _) => started.TrySetResult(ini);
+            await _host.LaunchHostedMatchAsync(_host.ActiveRoom.Slots, options, selected.Map, 1234, Token);
+            var launch = await ReadNotice("CYMP");
+            Assert.AreEqual("自定义地图 0D47D2F4", DecodeState(launch).Map);
+            await DeliverState(launch);
+            await _output.WriteLineAsync(":Alice!user@host " + await ReadNotice("STARTV3"));
+            var spawn = await started.Task.WaitAsync(Token);
+            using var opened = RoomMapFile.OpenForLaunch(guestMaps, _guest.ActiveRoom!.Room, _host.ActiveRoom!.Room, spawn);
+            Assert.AreEqual(path, opened.Map.FilePath);
         }
         finally { root.Delete(true); }
     }

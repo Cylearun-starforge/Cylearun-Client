@@ -551,6 +551,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         string mapName, string mapSha1, string gameMode, GameMatchOptions? options, CancellationToken ct)
     {
         if (options != null) RoomRules.Validate(options);
+        if (options != null && LocalMap is { IsOfficial: false } selected)
+            mapName = PublishedMapName(selected, mapName, gameMode);
         if (maxPlayers is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(maxPlayers));
         bool officialYr = ActiveLobbyChannel == YrChatChannel && IncludeOfficialYrChannels;
         string channel = GenerateGameChannelName(officialYr: officialYr);
@@ -858,12 +860,20 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     public Task BroadcastRoomStateAsync(IReadOnlyList<PlayerSlot> slots, string mapName, GameMatchOptions options,
         string? mapSha1 = null) => BroadcastRoomStateAsync(slots, mapName, options.GameMode, options.Copy(), mapSha1);
 
+    private static string PublishedMapName(GameMapInfo selected, string mapName, string gameMode)
+    {
+        string published = RoomMapFile.PublicNameOf(selected);
+        if ((mapName != selected.DisplayName && mapName != published) || !selected.SupportsMode(gameMode))
+            throw new InvalidOperationException("所选地图与房间地图或模式不一致，请重新选择。");
+        return published;
+    }
+
     private Task BroadcastRoomStateAsync(IReadOnlyList<PlayerSlot> slots, string mapName, string gameMode,
         GameMatchOptions? options, string? mapSha1)
     {
         if (options != null) RoomRules.Validate(options);
-        if (options != null && LocalMap is { } selected && (selected.DisplayName != mapName || !selected.SupportsMode(gameMode)))
-            throw new InvalidOperationException("所选地图与房间地图或模式不一致，请重新选择。");
+        if (options != null && LocalMap is { } selected)
+            mapName = PublishedMapName(selected, mapName, gameMode);
         if (slots.Count > 8) throw new ArgumentOutOfRangeException(nameof(slots));
         CnCNetRoomSession session;
         lock (gate)
@@ -1352,7 +1362,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     {
         ct.ThrowIfCancellationRequested();
         var session = RequireRoom(true);
-        if (session.UsesFullOptions && (options != session.MatchOptions || map?.DisplayName != session.Room.MapName))
+        if (session.UsesFullOptions && (options != session.MatchOptions || map == null || RoomMapFile.PublicNameOf(map) != session.Room.MapName))
             throw new InvalidOperationException("地图或对局规则与房间快照不一致，请重新同步后开始。");
         if (slots.Count > 8) throw new ArgumentOutOfRangeException(nameof(slots));
         session.Slots = slots.Select(s => s.Copy()).ToArray();
@@ -1370,7 +1380,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         session.Room.IsDynamicTunnel = false;
         // CYMP and the host's spawn.ini must use the same options across the network awaits.
         var launch = new LaunchData(Random.Shared.Next(1, int.MaxValue), randomSeed ?? Random.Shared.Next(),
-            options.Copy(), map?.DisplayName ?? "");
+            options.Copy(), session.UsesFullOptions ? session.Room.MapName : map?.DisplayName ?? "");
         string start;
         if (tunnel.Version == 3)
         {
@@ -1449,7 +1459,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 TunnelPort = next?.LocalBridgePort ?? tunnel.Port
             };
             var map = LocalMap ?? new GameMapInfo { DisplayName = launch.Map, IsLightCone = session.IsLightCone };
-            if (map.DisplayName != launch.Map)
+            if ((session.UsesFullOptions ? RoomMapFile.PublicNameOf(map) : map.DisplayName) != launch.Map)
                 throw new InvalidOperationException("房间地图已变更，请重新开始。");
             var ini = SpawnIniBuilder.BuildMatchIni(session.Slots, launch.Options, map,
                 randomSeed: launch.Seed, networkSession: config);

@@ -14,6 +14,12 @@ public sealed class RoomMapFile : IDisposable
     private readonly FileStream _file;
     public GameMapInfo Map { get; }
     public string Sha1 { get; }
+    public string PublicName => PublicNameOf(Map);
+
+    // Custom DisplayName may be the private filename. Use a short catalog digest
+    // to identify candidates without opening every map. The full SHA-1 still decides.
+    internal static string PublicNameOf(GameMapInfo map) => map.IsOfficial ? map.DisplayName :
+        map.SourceSha256.Length == 32 ? $"自定义地图 {Convert.ToHexString(map.SourceSha256, 0, 4)}" : "自定义地图";
 
     private RoomMapFile(GameMapInfo map)
     {
@@ -73,7 +79,7 @@ public sealed class RoomMapFile : IDisposable
         bool different = false, unsupportedMode = false;
         foreach (var map in catalog)
         {
-            if (map.DisplayName != room.MapName) continue;
+            if (map.DisplayName != room.MapName && PublicNameOf(map) != room.MapName) continue;
             if (!map.IsOfficial && room.GameVersion != CnCNetProtocol.RoomVersion(map.IsLightCone, fullOptions: true))
                 continue;
             var file = TryOpen(map, out var changed);
@@ -107,13 +113,17 @@ public sealed class RoomMapFile : IDisposable
         MultiplayerRoomInfo current, MultiplayerRoomInfo launch, string iniMapName, string? iniMode = null)
     {
         if (current.ChannelName != launch.ChannelName || current.GameVersion != launch.GameVersion || current.MapName != launch.MapName ||
-            iniMapName != launch.MapName || !string.Equals(current.MapSha1, launch.MapSha1, StringComparison.OrdinalIgnoreCase))
+            !string.Equals(current.MapSha1, launch.MapSha1, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("房间地图已变更，请等待房主重新开始。");
         var mode = GameModeCatalog.CatalogId(launch.GameMode);
         if (GameModeCatalog.CatalogId(current.GameMode) != mode ||
             (iniMode != null && GameModeCatalog.CatalogId(iniMode) != mode))
             throw new InvalidOperationException("房间模式已变更，请等待房主重新开始。");
-        return OpenForRoom(catalog, launch);
+        // Spawn settings use this machine's title, which can differ from the public label.
+        var file = OpenForRoom(catalog, launch);
+        if (iniMapName == file.Map.DisplayName) return file;
+        file.Dispose();
+        throw new InvalidOperationException("房间地图已变更，请等待房主重新开始。");
     }
 
     // A map title occupies one semicolon-delimited field in CTCP GAME.
