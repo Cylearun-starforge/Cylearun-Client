@@ -18,6 +18,150 @@ public sealed class SupportLogTests
     public void Cleanup() => Directory.Delete(_root, recursive: true);
 
     [TestMethod]
+    public void Rotation_ArchivesTheLastWholeRowsOfAnOversizedDamagedLogAndResumes()
+    {
+        Directory.CreateDirectory(LogDirectory);
+        const string legacy = "2026-12-23T10:21:30.000Z 0.3.0 GameExited";
+        var current = Path.Combine(LogDirectory, "current.log");
+        var previous = Path.Combine(LogDirectory, "previous.log");
+        File.WriteAllText(previous, new string('x', 32768));
+        File.WriteAllText(current, new string('错', 6000) + "\n" + legacy);
+        var log = OpenLog();
+        log.Record(SupportEvent.LauncherStarted);
+        log.Record(SupportEvent.LauncherExited);
+        Assert.AreEqual(legacy, File.ReadAllText(previous));
+        Assert.AreEqual(2, File.ReadAllLines(current).Length);
+        Assert.AreEqual(3, log.CaptureReport().LineCount);
+    }
+
+    [TestMethod]
+    public void Rotation_PreservesWholeUnicodeMessagesAndNormalizesCrashModuleSpacing()
+    {
+        var log = OpenLog();
+        for (int n = 0; n < 4; n++)
+            log.Record(SupportEvent.UpdateCheckFailed, new IOException($"第{n}次 \"重试\" " + new string('错', 4000)));
+        var session = log.BeginMatch(new MatchDiagnostics(false, MatchKind.Skirmish, "雪地", "snow", "混战", new[] { "玩家" }));
+        Assert.IsNotNull(session);
+        session.Conclude(new MatchConclusion(SkirmishOutcome.Crashed, TimeSpan.FromSeconds(34), null, 97, false, null,
+            "0x006847A2 Syringe.exe\t+\t0x2847A2"));
+        var preview = log.CaptureReport();
+        Assert.AreEqual(4, preview.LineCount);
+        StringAssert.Contains(preview.Text, "第3次 \"\"重试\"\" " + new string('错', 4000));
+        StringAssert.Contains(preview.Text, "crash=\"0x006847A2 Syringe.exe + 0x2847A2\"");
+        foreach (var name in new[] { "current.log", "previous.log" })
+            Assert.IsTrue(new FileInfo(Path.Combine(LogDirectory, name)).Length <= 16384);
+        Assert.IsTrue(preview.TryExport(Report));
+        Assert.IsTrue(new FileInfo(Report).Length <= 32768);
+        Assert.AreEqual(preview.Text, File.ReadAllText(Report));
+    }
+
+    [DataTestMethod]
+    [DataRow("NewRoomPassword=private&secret;tail")]
+    [DataRow("\"JoinRoomPassword\":\"private secret\"")]
+    [DataRow("RoomPassword=private&secret;tail")]
+    [DataRow("JOIN #room private&secret;tail")]
+    [DataRow("https://private:secret@example.invalid/room")]
+    [DataRow("Authorization: Bearer private&secret;tail")]
+    public void Record_StripsLaunchCredentialsEvenWithPunctuation(string detail)
+    {
+        var log = OpenLog();
+        log.Record(SupportEvent.GameLaunchFailed, new IOException("连接失败 " + detail));
+        var row = File.ReadAllLines(Path.Combine(LogDirectory, "current.log")).Single();
+        StringAssert.Contains(row, "连接失败");
+        foreach (string token in new[] { "private", "secret", "tail", "Password", "Bearer" })
+            Assert.IsFalse(row.Contains(token), row);
+        Assert.AreEqual(row + Environment.NewLine, log.CaptureReport().Text);
+    }
+
+    [TestMethod]
+    public void Match_InvalidEngineValuesKeepTheOutcomeAndDoNotTriggerRotation()
+    {
+        var log = OpenLog();
+        var match = log.BeginMatch(new MatchDiagnostics(true, MatchKind.Raid, "突袭", "raid", "传统", new[] { "指挥官" }));
+        Assert.IsNotNull(match);
+        match.Conclude(new MatchConclusion(SkirmishOutcome.Crashed, TimeSpan.FromSeconds(7), SawCompletion: 42,
+            ExitFrame: -1, SilentShutdownFault: false, MatchResult: null, CrashSummary: "password=hidden"));
+        match.ReturnToRoom(true);
+        Assert.IsFalse(File.Exists(Path.Combine(LogDirectory, "previous.log")));
+        var report = log.CaptureReport();
+        Assert.AreEqual(3, report.LineCount);
+        StringAssert.Contains(report.Text, "exitFrame=- durationMs=7000 SawCompletion=-");
+        Assert.IsFalse(report.Text.Contains("hidden"));
+    }
+
+    [TestMethod]
+    public void Match_CorrelatesConcurrentLaunchersAndDistinguishesShutdownFromCrash()
+    {
+        var log = OpenLog();
+        var room = log.BeginMatch(new MatchDiagnostics(true, MatchKind.Multiplayer, "围困之都", "zz", "传统",
+            new[] { "Alice", "Bob" }, "#room42", "上海一号", 3, 37));
+        var local = OpenLog().BeginMatch(new MatchDiagnostics(false, MatchKind.Skirmish, "雪原", "snow", "混战",
+            new[] { "玩家甲" }));
+        Assert.IsNotNull(room);
+        Assert.IsNotNull(local);
+        room.Started("0123456789abcdef0123456789abcdef01234567", new string('a', 64));
+        room.Conclude(new MatchConclusion(SkirmishOutcome.Exited, TimeSpan.FromMilliseconds(12345), 1,
+            336, true, "胜利", "0xDEADBEEF"));
+        room.ReturnToRoom(true);
+        local.Conclude(new MatchConclusion(SkirmishOutcome.Crashed, TimeSpan.FromSeconds(8), null,
+            null, false, null, "0x006847A2 gamemd.exe+0x2847A2"));
+        var rows = OpenLog().CaptureReport().Text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.AreEqual(6, rows.Length);
+        long Session(string row) => long.Parse(row.Split(" session=")[1].Split(' ')[0]);
+        Assert.IsTrue(Session(rows[1]) > Session(rows[0]));
+        foreach (int i in new[] { 2, 3, 4 }) Assert.AreEqual(Session(rows[0]), Session(rows[i]));
+        Assert.AreEqual(Session(rows[1]), Session(rows[5]));
+        StringAssert.Contains(rows[0], "engine=LC engineVersion=0.9.01.06 match=multiplayer");
+        StringAssert.Contains(rows[0], "map=\"围困之都\" mapId=\"zz\" mode=\"传统\" players=\"Alice,Bob\"");
+        StringAssert.Contains(rows[0], "room=\"#room42\" tunnel=\"上海一号\" protocol=V3 pingMs=37");
+        StringAssert.Contains(rows[1], "engine=CY engineVersion=8.37 match=skirmish");
+        StringAssert.EndsWith(rows[2], "mapSha1=01234567 ruleHash=aaaaaaaa");
+        StringAssert.Contains(rows[3], " GameExited ");
+        StringAssert.EndsWith(rows[3], "exitFrame=336 durationMs=12345 SawCompletion=1 silentC0000005=1 result=\"胜利\"");
+        StringAssert.EndsWith(rows[4], "return=restored");
+        StringAssert.Contains(rows[5], " GameCrashed ");
+        StringAssert.EndsWith(rows[5], "crash=\"0x006847A2 gamemd.exe+0x2847A2\"");
+    }
+
+    [TestMethod]
+    public void Record_RedactsFreeTextBeforeDiskAndAgainWhenCapturingAnEditedLog()
+    {
+        var log = new SupportLog(LogDirectory, "0.5.0-dev.1", "debug") { GameDirectory = @"C:\Users\Alice\Light Cone" };
+        var error = new IOException("打开 c:/USERS/alice/Light Cone/Maps/test.map 失败\r\n" +
+            @"D:\Users\Bob Smith\设置.ini --RoomPassword ""hidden word"" &token=key123");
+        log.Record(SupportEvent.GameLaunchFailed, error);
+        string current = Path.Combine(LogDirectory, "current.log");
+        string row = File.ReadAllLines(current).Single();
+        StringAssert.Contains(row, @"message=""打开 <GAME>/Maps/test.map 失败 <USER>\设置.ini");
+        foreach (string value in new[] { "alice", "Bob", "hidden", "word", "key123", "RoomPassword", "token=" })
+            Assert.IsFalse(row.Contains(value, StringComparison.OrdinalIgnoreCase), row);
+        File.WriteAllText(current, row.Replace("<GAME>", @"C:\Users\Alice\Light Cone")
+            .Replace("<USER>", "E:/users/Other").Replace("设置.ini", @"设置.ini 密码=不可见 PASS doNotShare"));
+        var preview = log.CaptureReport();
+        StringAssert.Contains(preview.Text, @"<GAME>/Maps/test.map 失败 <USER>\设置.ini");
+        foreach (string value in new[] { "Alice", "Other", "不可见", "doNotShare" })
+            Assert.IsFalse(preview.Text.Contains(value), preview.Text);
+        Assert.IsTrue(preview.TryExport(Report));
+        Assert.AreEqual(preview.Text, File.ReadAllText(Report));
+    }
+
+    [TestMethod]
+    public void Record_ArchivesLegacyRowsAndKeepsSemVerAndChannelAcrossRestart()
+    {
+        Directory.CreateDirectory(LogDirectory);
+        const string legacy = "2026-12-23T10:21:30.000Z 0.3.0 GameExited";
+        File.WriteAllText(Path.Combine(LogDirectory, "current.log"), legacy);
+        new SupportLog(LogDirectory, "0.5.0-dev.10+build.02", "developer").Record(SupportEvent.LauncherStarted);
+        new SupportLog(LogDirectory, "0.5.0", "player").Record(SupportEvent.LauncherExited);
+        Assert.AreEqual(legacy, File.ReadAllText(Path.Combine(LogDirectory, "previous.log")));
+        var lines = OpenLog().CaptureReport().Text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.AreEqual(3, lines.Length);
+        Assert.AreEqual(legacy, lines[0]);
+        StringAssert.EndsWith(lines[1], " 0.5.0-dev.10+build.02 LauncherStarted v=2 channel=developer");
+        StringAssert.EndsWith(lines[2], " 0.5.0 LauncherExited v=2 channel=player");
+    }
+
+    [TestMethod]
     [DoNotParallelize]
     public void ForCurrentUser_RespectsDisabledLocalLogging()
     {
@@ -76,13 +220,13 @@ public sealed class SupportLogTests
         var launchers = Enumerable.Range(0, 4).Select(_ => OpenLog()).ToArray();
         Parallel.ForEach(launchers, log =>
         {
-            for (int i = 0; i < 100; i++) log.Record(SupportEvent.LauncherStarted);
+            for (int i = 0; i < 75; i++) log.Record(SupportEvent.LauncherStarted);
         });
         var restarted = OpenLog();
         restarted.Record(SupportEvent.LauncherCrashed);
         var report = restarted.CaptureReport();
-        Assert.AreEqual(401, report.LineCount);
-        StringAssert.EndsWith(report.Text, " LauncherCrashed" + Environment.NewLine);
+        Assert.AreEqual(301, report.LineCount);
+        StringAssert.Contains(report.Text, " LauncherCrashed v=2 channel=");
         foreach (string file in new[] { "current.log", "previous.log" })
             Assert.IsTrue(new FileInfo(Path.Combine(LogDirectory, file)).Length <= 16384);
     }
@@ -106,7 +250,7 @@ public sealed class SupportLogTests
     }
 
     [TestMethod]
-    public void UpdateEvents_ReportOnlyKnownNamesAndCodes()
+    public void UpdateEvents_ReportOnlyKnownNamesAndStripCredentials()
     {
         var log = OpenLog();
         var failure = new IOException(@"https://example.org/update?token=123 C:\Users\Amy password=secret");
@@ -125,11 +269,16 @@ public sealed class SupportLogTests
         var lines = log.CaptureReport().Text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         CollectionAssert.AreEqual(new[]
         {
-            "UpdateCheckFailed IOException 0x80131620", "UpdateDownloadFailed IOException 0x80131620",
+            "UpdateCheckFailed", "UpdateDownloadFailed",
             "UpdateCancelled", "GameInstallStarted", "LauncherInstallStarted", "UpdateInterrupted",
-            "UpdateResumed", "UpdateInstalled", "UpdateInstallFailed IOException 0x80131620",
-            "UpdateRestartFailed IOException 0x80131620"
-        }, lines.Select(line => line.Split(' ', 3)[2]).ToArray());
+            "UpdateResumed", "UpdateInstalled", "UpdateInstallFailed",
+            "UpdateRestartFailed"
+        }, lines.Select(line => line.Split(' ')[2]).ToArray());
+        foreach (var row in lines.Where(line => line.Contains("Failed")))
+        {
+            StringAssert.Contains(row, "error=IOException hresult=0x80131620");
+            Assert.IsFalse(row.Contains("secret") || row.Contains("token=123") || row.Contains("Amy"), row);
+        }
     }
 
     [TestMethod]
@@ -149,7 +298,7 @@ public sealed class SupportLogTests
     }
 
     [TestMethod]
-    public void Export_AfterRestartIncludesFailureCodeButNoUserText()
+    public void Export_AfterRestartIncludesSingleLineMessageAndCodeWithoutExceptionData()
     {
         var failure = new FileNotFoundException("昵称=Amy\n聊天=hello 密码=123", @"C:\Users\Amy\map.ini");
         failure.Data["details"] = "PASS secret";
@@ -157,7 +306,7 @@ public sealed class SupportLogTests
 
         Assert.IsTrue(OpenLog().TryExport(Report));
         StringAssert.Matches(File.ReadAllText(Report), new(
-            @"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z 0\.3\.0 GameLaunchFailed FileNotFoundException 0x80070002\r?\n\z"));
+            @"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z 0\.3\.0 GameLaunchFailed v=2 channel=\w+ error=FileNotFoundException hresult=0x80070002 message=""昵称=Amy 聊天=hello ""\r?\n\z"));
     }
 
     [TestMethod]
@@ -179,8 +328,9 @@ public sealed class SupportLogTests
         {
             "LauncherStarted", "GameLaunchRequested", "GameStarted", "GameCrashed",
             "GameCrashedDuringShutdown", "GameOutcomeUnknown", "GameExited",
-            "HistorySaveFailed UnauthorizedAccessException 0x80070005", "LauncherExited"
-        }, File.ReadAllLines(Report).Select(line => line.Split(' ', 3)[2]).ToArray());
+            "HistorySaveFailed", "LauncherExited"
+        }, File.ReadAllLines(Report).Select(line => line.Split(' ')[2]).ToArray());
+        StringAssert.Contains(File.ReadAllText(Report), "error=UnauthorizedAccessException hresult=0x80070005");
     }
 
     [TestMethod]
@@ -200,7 +350,7 @@ public sealed class SupportLogTests
         Assert.IsTrue(restarted.TryExport(Report));
         var crashes = File.ReadAllLines(Report).Where(line => line.Contains("LauncherCrashed")).ToArray();
         Assert.AreEqual(1, crashes.Length);
-        StringAssert.EndsWith(crashes.Single(), "LauncherCrashed InvalidOperationException 0x80131509");
+        StringAssert.Contains(crashes.Single(), "error=InvalidOperationException hresult=0x80131509");
     }
 
     [TestMethod]
@@ -210,11 +360,12 @@ public sealed class SupportLogTests
         string current = Path.Combine(LogDirectory, "current.log");
         File.WriteAllText(current, "2026-12-23T10:");
         OpenLog().Record(SupportEvent.LauncherCrashed);
-        Assert.AreEqual("2026-12-23T10:", File.ReadAllText(current));
+        Assert.AreEqual("2026-12-23T10:", File.ReadAllText(Path.Combine(LogDirectory, "previous.log")));
+        StringAssert.Contains(File.ReadAllText(current), "LauncherCrashed");
         var restarted = OpenLog();
         Assert.IsTrue(restarted.TryConsumeCrashNotice());
         Assert.IsFalse(restarted.TryConsumeCrashNotice());
-        Assert.AreEqual(0, restarted.CaptureReport().LineCount);
+        Assert.AreEqual(1, restarted.CaptureReport().LineCount);
     }
 
     [TestMethod]
@@ -295,20 +446,19 @@ public sealed class SupportLogTests
     }
 
     [TestMethod]
-    public void Record_DoesNotAppendToOrRotateOverUnrelatedFiles()
+    public void Record_ArchivesUnrecognizedRowsAndContinuesAcrossRotations()
     {
         Directory.CreateDirectory(LogDirectory);
         string current = Path.Combine(LogDirectory, "current.log");
         string previous = Path.Combine(LogDirectory, "previous.log");
-        File.WriteAllText(current, "player notes");
-        OpenLog().Record(SupportEvent.LauncherStarted);
-        Assert.AreEqual("player notes", File.ReadAllText(current));
-
-        File.WriteAllText(previous, "another document");
-        const string row = "2026-12-23T10:21:30.000Z 0.3.0 GameExited\n";
-        File.WriteAllText(current, string.Concat(Enumerable.Repeat(row, 390)));
-        OpenLog().Record(SupportEvent.LauncherExited);
-        Assert.AreEqual("another document", File.ReadAllText(previous));
+        foreach (var text in new[] { "unexpected data", "more invalid data" })
+        {
+            File.WriteAllText(current, text);
+            OpenLog().Record(SupportEvent.LauncherStarted);
+            Assert.AreEqual(text, File.ReadAllText(previous));
+            StringAssert.Contains(File.ReadAllText(current), "LauncherStarted");
+            Assert.AreEqual(1, OpenLog().CaptureReport().LineCount);
+        }
     }
 
     [TestMethod]
@@ -322,7 +472,7 @@ public sealed class SupportLogTests
         var report = OpenLog().CaptureReport();
         Assert.AreEqual(2, report.LineCount);
         StringAssert.StartsWith(report.Text, first + Environment.NewLine);
-        StringAssert.EndsWith(report.Text, " 0.3.0 LauncherExited" + Environment.NewLine);
+        StringAssert.Contains(report.Text, " 0.3.0 LauncherExited v=2");
     }
 
     [TestMethod]
@@ -356,7 +506,7 @@ public sealed class SupportLogTests
         });
 
         Assert.IsTrue(log.TryExport(Report));
-        StringAssert.EndsWith(File.ReadAllLines(Report).Single(), "GameLaunchFailed Exception 0x80131500");
+        StringAssert.Contains(File.ReadAllLines(Report).Single(), "error=Exception hresult=0x80131500");
     }
 
     private sealed class SecretException : Exception
@@ -369,20 +519,20 @@ public sealed class SupportLogTests
     {
         var log = OpenLog();
         log.Record(SupportEvent.LauncherStarted);
-        for (int i = 0; i < 400; i++) log.Record(SupportEvent.GameLaunchRequested);
+        for (int i = 0; i < 280; i++) log.Record(SupportEvent.GameLaunchRequested);
         log.Record(SupportEvent.HistorySaveFailed);
         string firstReport = Path.Combine(_root, "first.txt");
         Assert.IsTrue(OpenLog().TryExport(firstReport));
-        Assert.AreEqual(402, File.ReadAllLines(firstReport).Length);
+        Assert.AreEqual(282, File.ReadAllLines(firstReport).Length);
 
-        for (int i = 0; i < 400; i++) log.Record(SupportEvent.GameStarted);
+        for (int i = 0; i < 280; i++) log.Record(SupportEvent.GameStarted);
         log.Record(SupportEvent.LauncherCrashed);
         Assert.IsTrue(OpenLog().TryExport(Report));
         Assert.IsTrue(new FileInfo(Report).Length <= 32768);
         var rows = File.ReadAllLines(Report);
-        Assert.IsFalse(rows.Any(row => row.EndsWith("LauncherStarted")));
-        Assert.IsTrue(rows.Any(row => row.EndsWith("HistorySaveFailed")));
-        StringAssert.EndsWith(rows.Last(), "LauncherCrashed");
+        Assert.IsFalse(rows.Any(row => row.Contains(" LauncherStarted ")));
+        Assert.IsTrue(rows.Any(row => row.Contains(" HistorySaveFailed ")));
+        StringAssert.Contains(rows.Last(), " LauncherCrashed ");
     }
 
     [TestMethod]
@@ -394,7 +544,7 @@ public sealed class SupportLogTests
         log.Record(SupportEvent.LauncherCrashed, error);
         Assert.IsTrue(log.TryExport(Report));
         StringAssert.Matches(File.ReadAllLines(Report).Single(), new(
-            @" LauncherCrashed InvalidOperationException 0x80131509 Core!06[0-9A-F]{6}\+[0-9A-F]{8}\z"));
+            @" LauncherCrashed v=2 channel=\w+ error=InvalidOperationException hresult=0x80131509 location=Core!06[0-9A-F]{6}\+[0-9A-F]{8} message="));
     }
 
     [TestMethod]
@@ -411,7 +561,7 @@ public sealed class SupportLogTests
 
         Assert.IsTrue(log.TryExport(Report));
         Assert.AreEqual(WatcherChangeTypes.Renamed, await published.Task.WaitAsync(TimeSpan.FromSeconds(5)));
-        StringAssert.EndsWith(File.ReadAllLines(Report).Single(), "GameLaunchFailed");
+        StringAssert.Contains(File.ReadAllLines(Report).Single(), " GameLaunchFailed v=2 ");
         CollectionAssert.AreEqual(new[] { Report }, Directory.GetFiles(_root));
     }
 

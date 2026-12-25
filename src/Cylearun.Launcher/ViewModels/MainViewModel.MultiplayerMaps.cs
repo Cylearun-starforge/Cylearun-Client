@@ -154,35 +154,58 @@ public sealed partial class MainViewModel
         // A later click must survive an older queued launch.
         var consume = ready != null && ReferenceEquals(config.GuestReady, ready);
         if (consume) _guestReady = null;
+        SupportMatch? session = null;
         V3LocalTunnelBridge? bridge = null;
         try
         {
             if (_cncnet.ActiveRoom is not { } current || current.Room.ChannelName != room.ChannelName ||
                 current.Room.HostName != room.HostName) return;
+            var tunnel = current.Tunnel;
+            var launchMap = current.IsHost || !current.UsesFullOptions ? SelectedMap : current.VerifiedMap;
+            session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, MatchKind.Multiplayer,
+                room.MapName, launchMap is { IsOfficial: true } && launchMap.DisplayName == room.MapName ? launchMap.Id : "-",
+                GameModeCatalog.CatalogId(room.GameMode),
+                current.Slots.Where(s => s.State == SlotState.Human).Select(s => s.DisplayName).ToArray(),
+                room.ChannelName, tunnel?.Name ?? room.TunnelName, tunnel?.Version ?? 0, tunnel?.PingMs ?? room.PingMs));
             bridge = _cncnet.TakeMatchBridge(config);
             RoomLaunchReadiness.RequireLaunch(current, config, config.GuestReady, ready, IsLocalGameRunning());
-            if (!CanPlayCurrentVersion()) return;
+            if (!CanPlayCurrentVersion())
+            {
+                session?.LaunchFailed();
+                return;
+            }
             Task game;
             using (var file = RoomMapFile.OpenForLaunch(RoomMaps, current.Room, room, ini))
             {
                 RoomLaunchReadiness.CheckCapacity(current.Room, file.Map, ini);
                 // Launch synchronously while the map is locked; observe the process after releasing it.
                 game = PlayMatchAsync(() => _launcherService.LaunchSkirmish(ini, Settings, file.Map),
-                    room.MapName, room.GameMode, LocalFaction(RoomSlots), network: true, bridge: bridge);
+                    room.MapName, room.GameMode, LocalFaction(RoomSlots), session, network: true, bridge: bridge);
                 bridge = null;
             }
             await game;
         }
-        catch (Exception ex) { LobbyError = ex.Message; }
+        catch (Exception ex)
+        {
+            session?.LaunchFailed(ex);
+            LobbyError = ex.Message;
+        }
         finally
         {
             bridge?.Dispose();
+            Exception? returnError = null;
             if (config.IsHost && !_lifetime.IsCancellationRequested)
             {
                 try { await _cncnet.FinishHostedMatchAsync(config.GameId); }
-                catch (Exception ex) { LobbyError = $"恢复房间失败。{ex.Message}"; }
+                catch (Exception ex)
+                {
+                    returnError = ex;
+                    LobbyError = $"恢复房间失败。{ex.Message}";
+                }
             }
             if (consume && !_lifetime.IsCancellationRequested) SyncRoom(_cncnet.ActiveRoom);
+            session?.ReturnToRoom(!_lifetime.IsCancellationRequested && _cncnet.ActiveRoom is { } active &&
+                active.Room.ChannelName == room.ChannelName && active.Room.HostName == room.HostName, returnError);
         }
     }
 

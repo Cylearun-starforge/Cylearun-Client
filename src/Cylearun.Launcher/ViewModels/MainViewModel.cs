@@ -669,6 +669,7 @@ public sealed partial class MainViewModel : ObservableObject
         EncodingInitializer.EnsureRegistered();
         _settingsService = settingsService ?? new SettingsService();
         Settings = _settingsService.Load();
+        if (LocalSupport != null) LocalSupport.GameDirectory = Settings.GameDirectory;
 #if DEVELOPER
         // A copied Debug profile can contain a custom executable for legacy save launches.
         var defaults = new LauncherSettings();
@@ -1058,6 +1059,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void RefreshMaps()
     {
+        if (LocalSupport != null) LocalSupport.GameDirectory = Settings.GameDirectory;
         bool lightCone = SettingsService.IsLightCone(Settings.GameDirectory);
         if (IsLightCone != lightCone || SkirmishSlots.Count == 0)
         {
@@ -1512,13 +1514,15 @@ public sealed partial class MainViewModel : ObservableObject
     private void LaunchGame(Func<LaunchResult> launch, string map, string mode, string faction)
     {
         if (!CanPlayCurrentVersion()) return;
-        LocalSupport?.Record(SupportEvent.GameLaunchRequested);
+        bool save = mode == "载入存档";
+        var session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, save ? MatchKind.Save : MatchKind.Campaign,
+            save ? "-" : map, "-", mode, new[] { Username }));
         LaunchResult result;
         try { result = launch(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
                                    or System.ComponentModel.Win32Exception or ArgumentException)
         {
-            LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
+            session?.LaunchFailed(ex);
             if (CurrentScreen == AppScreen.Campaign && ex is InvalidOperationException &&
                 CampaignSubPage is CampaignSubPage.MainStory or CampaignSubPage.Expansion or CampaignSubPage.Archives)
             {
@@ -1528,7 +1532,8 @@ public sealed partial class MainViewModel : ObservableObject
             else StatusMessage = "启动失败，请检查游戏文件是否完整、可写且未被占用。";
             return;
         }
-        LocalSupport?.Record(result.Launched ? SupportEvent.GameStarted : SupportEvent.GameLaunchFailed);
+        if (result.Launched) session?.Started();
+        else session?.LaunchFailed();
         StatusMessage = result.IsDryRun ? "当前客户端尚未内置游戏本体资源，请安装完整整合包后启动。" : result.Message;
         if (!result.Launched) return;
         try
@@ -1542,7 +1547,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
+            session?.HistorySaveFailed(ex);
             StatusMessage = "游戏已启动，作战记录保存失败";
         }
         if (Settings.CloseAfterLaunch) Application.Current.Shutdown();
