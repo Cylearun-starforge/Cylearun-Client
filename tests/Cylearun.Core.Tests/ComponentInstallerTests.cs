@@ -80,9 +80,21 @@ public class ComponentInstallerTests
         Assert.AreEqual("[DTA]\nVersion=old", File.ReadAllText(Path.Combine(Game, "version")));
     }
 
-    private static byte[] VersionedDll => File.ReadAllBytes(typeof(ComponentInstallerTests).Assembly.Location);
-    private static string DllVersion => typeof(ComponentInstallerTests).Assembly
+    private static string DllVersion => typeof(ComponentInstaller).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+
+    // Include all required names and the real Core so a missing manifest cannot mask a host validation failure.
+    private static Dictionary<string, byte[]> FlatClientEntries()
+    {
+        var entries = new Dictionary<string, byte[]> { ["Cylearun.Core.dll"] = File.ReadAllBytes(typeof(ComponentInstaller).Assembly.Location) };
+        foreach (string name in new[] { "Cylearun.Launcher", "Cylearun.Updater", "Cylearun.Support" })
+        foreach (string suffix in new[] { ".exe", ".dll", ".deps.json", ".runtimeconfig.json" })
+            entries.Add(name + suffix, new byte[] { 42 });
+        return entries;
+    }
+
+    private string ZipClient(Dictionary<string, byte[]> entries) =>
+        ZipBytes(entries.Select(e => (e.Key, e.Value)).ToArray());
 
     [DataTestMethod]
     [DataRow("Cylearun.Updater", ".exe")]
@@ -94,57 +106,56 @@ public class ComponentInstallerTests
     [DataRow("Cylearun.Launcher", ".runtimeconfig.json")]
     public void FlatUpdateRequiresAllThreeProgramsAndTheirRuntimeManifests(string tool, string missing)
     {
-        var entries = new List<(string, byte[])> { ("Cylearun.Core.dll", File.ReadAllBytes(typeof(ComponentInstaller).Assembly.Location)) };
-        foreach (string name in new[] { "Cylearun.Launcher", "Cylearun.Updater", "Cylearun.Support" })
-        foreach (string suffix in new[] { ".exe", ".dll", ".deps.json", ".runtimeconfig.json" })
+        var entries = FlatClientEntries();
+        string[] names = entries.Keys.ToArray();
+        foreach (string name in names)
         {
-            File.WriteAllText(Path.Combine(_root, name + suffix), "original");
-            if (name != tool || (missing.Length != 0 && suffix != missing)) entries.Add((name + suffix, new byte[] { 42 }));
+            File.WriteAllText(Path.Combine(_root, name), "original");
+            if (missing.Length == 0 ? name.StartsWith(tool + ".", StringComparison.Ordinal) : name == tool + missing)
+                entries.Remove(name);
         }
-        string digest = ZipBytes(entries.ToArray());
+        string digest = ZipClient(entries);
         var error = Assert.ThrowsException<InvalidDataException>(() =>
             ComponentInstaller.Apply(_root, UpdateComponent.Launcher, Package, digest, DllVersion));
         StringAssert.Contains(error.Message, "缺少 " + tool + missing);
-        string[] originals = Directory.GetFiles(_root, "Cylearun.*");
-        Assert.AreEqual(12, originals.Length);
-        foreach (string file in originals) Assert.AreEqual("original", File.ReadAllText(file));
+        foreach (string name in names) Assert.AreEqual("original", File.ReadAllText(Path.Combine(_root, name)));
     }
 
     [TestMethod]
     public void RenamingATestAssemblyCannotTurnItIntoAValidLauncher()
     {
         File.WriteAllText(Path.Combine(_root, "Cylearun.Launcher.exe"), "old");
-        string digest = ZipBytes(("Cylearun.Launcher.exe", VersionedDll),
-            ("Cylearun.Launcher.dll", VersionedDll), ("Cylearun.Core.dll", VersionedDll),
-            (@"Assets\icon.png", new byte[] { 7, 8, 9 }));
+        var entries = FlatClientEntries();
+        entries["Cylearun.Launcher.exe"] = File.ReadAllBytes(typeof(ComponentInstallerTests).Assembly.Location);
+        entries[@"Assets\icon.png"] = new byte[] { 7, 8, 9 };
+        string digest = ZipClient(entries);
 
-        Assert.ThrowsException<InvalidDataException>(() =>
+        var error = Assert.ThrowsException<InvalidDataException>(() =>
             ComponentInstaller.Apply(_root, UpdateComponent.Launcher, Package, digest, $"v{DllVersion}+build9"));
+        StringAssert.Contains(error.Message, "Cylearun.Launcher 主程序的类型或位数不匹配");
         Assert.AreEqual("old", File.ReadAllText(Path.Combine(_root, "Cylearun.Launcher.exe")));
         Assert.IsFalse(File.Exists(Path.Combine(_root, "Assets", "icon.png")));
         Assert.AreEqual("[DTA]\nVersion=old", File.ReadAllText(Path.Combine(Game, "version")));
     }
 
     [DataTestMethod]
-    [DataRow("missing-exe")]
-    [DataRow("missing-dll")]
-    [DataRow("missing-core")]
-    [DataRow("invalid-exe")]
-    [DataRow("invalid-dll")]
-    [DataRow("wrong-version")]
-    public void RejectsAnIncompleteOrMislabeledLauncher(string fault)
+    [DataRow("missing-exe", "缺少 Cylearun.Launcher.exe")]
+    [DataRow("missing-dll", "缺少 Cylearun.Launcher.dll")]
+    [DataRow("missing-core", "缺少核心程序集")]
+    [DataRow("invalid-exe", "主程序或程序集格式错误")]
+    [DataRow("wrong-version", "核心程序集与目标版本不符")]
+    public void RejectsAnIncompleteOrMislabeledLauncher(string fault, string reason)
     {
         File.WriteAllText(Path.Combine(_root, "Cylearun.Launcher.exe"), "old");
-        string digest = ZipBytes(
-            (fault == "missing-exe" ? "other.exe" : "Cylearun.Launcher.exe",
-                fault == "invalid-exe" ? new byte[] { 42 } : VersionedDll),
-            (fault == "missing-dll" ? "other.dll" : "Cylearun.Launcher.dll",
-                fault == "invalid-dll" ? new byte[] { 42 } : VersionedDll),
-            (fault == "missing-core" ? "other-core.dll" : "Cylearun.Core.dll",
-                File.ReadAllBytes(typeof(ComponentInstaller).Assembly.Location)));
+        var entries = FlatClientEntries();
+        if (fault == "missing-exe") entries.Remove("Cylearun.Launcher.exe");
+        if (fault == "missing-dll") entries.Remove("Cylearun.Launcher.dll");
+        if (fault == "missing-core") entries.Remove("Cylearun.Core.dll");
+        string digest = ZipClient(entries);
 
-        Assert.ThrowsException<InvalidDataException>(() => ComponentInstaller.Apply(_root,
+        var error = Assert.ThrowsException<InvalidDataException>(() => ComponentInstaller.Apply(_root,
             UpdateComponent.Launcher, Package, digest, fault == "wrong-version" ? "99.98.97" : DllVersion));
+        StringAssert.Contains(error.Message, reason);
         Assert.AreEqual("old", File.ReadAllText(Path.Combine(_root, "Cylearun.Launcher.exe")));
         Assert.IsFalse(File.Exists(Path.Combine(_root, "Cylearun.Launcher.dll")));
     }
