@@ -19,6 +19,22 @@ public sealed class RoomLaunchReadinessTests
     };
 
     [TestMethod]
+    public void BlockedGuestsAreNamedBeforeLaunchEvenIfAReadyFlagIsStale()
+    {
+        var seats = new[]
+        {
+            new PlayerSlot { State = SlotState.Human, Username = "Alice" },
+            new PlayerSlot { State = SlotState.Human, Username = "Bob", ReadyBlocker = RoomReadyBlocker.MissingMap, IsReady = true },
+            new PlayerSlot { State = SlotState.Human, Username = "Carol", ReadyBlocker = RoomReadyBlocker.RuleMismatch }
+        };
+        var error = Assert.ThrowsException<InvalidOperationException>(() => RoomLaunchReadiness.RequireGuests("Alice", seats));
+        StringAssert.Contains(error.Message, "Bob");
+        StringAssert.Contains(error.Message, "补齐地图");
+        StringAssert.Contains(error.Message, "Carol");
+        StringAssert.Contains(error.Message, "核对游戏本体和规则版本");
+    }
+
+    [TestMethod]
     public void GuestCannotLaunchWithoutLocalReadiness()
     {
         Assert.ThrowsException<InvalidOperationException>(() =>

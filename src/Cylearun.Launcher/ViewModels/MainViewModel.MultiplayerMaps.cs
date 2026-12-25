@@ -8,7 +8,11 @@ namespace Cylearun.Launcher.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    public string RoomBlockerPrompt => RoomReadinessProbe.DescribeBlockers(RoomSlots.Select(s => s.Model));
     public int RoomCombatants => RoomSlots.Count(s => s.IsOccupied && s.Model.FactionId != "observer");
+
+    private bool CanConfirmRoom() => !RoomSlots.Any(s => s.IsHuman && (IsRoomHost || s.Model.IsLocalPlayer) &&
+        s.Model.ReadyBlocker != RoomReadyBlocker.None);
 
     private void OnRulesChanged()
     {
@@ -22,8 +26,24 @@ public sealed partial class MainViewModel
     // Only the UI thread changes this. Network callbacks capture the click before queuing UI work.
     private volatile RoomLaunchReadiness? _guestReady;
 
-    private GameMapInfo? ResolveRoomMap(MultiplayerRoomInfo room)
+    private Task UpdateReadinessMapsAsync() => _cncnet.RefreshReadinessMapsAsync(Settings.GameDirectory, RoomMaps);
+
+    private async Task RefreshGuestMapsAsync()
     {
+        if (ActiveRoomSession is not { IsHost: false, UsesFullOptions: true } || _skirmishRunning) return;
+        var directory = Settings.GameDirectory;
+        var channel = MultiplayerRoomChannel;
+        var maps = await Task.Run(() => _mapService.LoadCustomMaps(directory));
+        if (_lifetime.IsCancellationRequested || directory != Settings.GameDirectory ||
+            channel != MultiplayerRoomChannel || IsRoomHost) return;
+        _customMaps = maps;
+        await UpdateReadinessMapsAsync();
+    }
+
+    private GameMapInfo? ResolveRoomMap(CnCNetRoomSession session)
+    {
+        if (session is { IsHost: false, UsesFullOptions: true }) return session.VerifiedMap;
+        var room = session.Room;
         try
         {
             using var file = RoomMapFile.OpenForRoom(RoomMaps, room);
@@ -50,7 +70,7 @@ public sealed partial class MainViewModel
             return _cncnet.BroadcastRoomStateAsync(slots, room.MapName, EffectiveOptions(current.Map, true));
         }
         using var file = RoomMapFile.OpenSelected(RoomMaps, SelectedMap, OptGameMode);
-        return _cncnet.BroadcastRoomStateAsync(slots, file.Map.DisplayName, EffectiveOptions(file.Map, true), file.Sha1);
+        return _cncnet.BroadcastRoomStateAsync(slots, file.PublicName, EffectiveOptions(file.Map, true), file.Sha1);
     }
 
     private async Task StartHostedMatchAsync()
@@ -117,7 +137,8 @@ public sealed partial class MainViewModel
             if (ReferenceEquals(ready, _guestReady))
             {
                 _guestReady = snapshot?.IsReady == true ? ready?.AfterRoomChange(snapshot) : null;
-                if (ready != null && _guestReady == null && snapshot is { IsHost: false })
+                if (ready != null && _guestReady == null && snapshot is { IsHost: false } &&
+                    !snapshot.Slots.Any(s => s.IsLocalPlayer && s.ReadyBlocker != RoomReadyBlocker.None))
                     LobbyError = "地图、规则、中继或席位已更新，请确认后重新准备。";
             }
             SyncRoom(_cncnet.ActiveRoom);

@@ -596,6 +596,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ICommand CancelJoinPasswordCommand { get; }
     public ICommand LeaveMultiplayerRoomCommand { get; }
     public ICommand SendRoomChatCommand { get; }
+    public ICommand RefreshCustomMapsCommand { get; }
     public ICommand ToggleRoomReadyCommand { get; }
     public ICommand ToggleRoomLockCommand { get; }
     public ICommand AddRoomAiSlotCommand { get; }
@@ -800,11 +801,12 @@ public sealed partial class MainViewModel : ObservableObject
         CancelJoinPasswordCommand = new RelayCommand(CancelPassword);
         LeaveMultiplayerRoomCommand = LobbyCommand(() => _cncnet.LeaveActiveRoomAsync(_lifetime.Token));
         SendRoomChatCommand = LobbyCommand(() => SendChatAsync(true));
-        ToggleRoomReadyCommand = LobbyCommand(ToggleRoomReadyAsync);
+        RefreshCustomMapsCommand = LobbyCommand(RefreshGuestMapsAsync);
+        ToggleRoomReadyCommand = LobbyCommand(ToggleRoomReadyAsync, CanConfirmRoom);
         ToggleRoomLockCommand = LobbyCommand(_cncnet.ToggleLockAsync);
         AddRoomAiSlotCommand = LobbyCommand(AddRoomAiAsync);
         StartMultiplayerMatchCommand = LobbyCommand(() => IsRoomHost
-            ? StartHostedMatchAsync() : ToggleRoomReadyAsync());
+            ? StartHostedMatchAsync() : ToggleRoomReadyAsync(), CanConfirmRoom);
         QuickMatchCommand = LobbyCommand(QuickMatchAsync);
         OpenLaddersCommand = new RelayCommand(() => StatusMessage = "天梯排位赛季服务即将开放");
         OpenUpdatePageCommand = new RelayCommand(OpenUpdatePage);
@@ -1095,7 +1097,8 @@ public sealed partial class MainViewModel : ObservableObject
                 return new ChoiceOption<string?>(mode, label ?? mode);
             }).ToArray();
             OnPropertyChanged(nameof(GameModeChoices));
-            if (_cncnet.ActiveRoom is { } session) SelectedMap = ResolveRoomMap(session.Room);
+            _ = UpdateReadinessMapsAsync();
+            if (_cncnet.ActiveRoom is { } session) SelectedMap = ResolveRoomMap(session);
             else
             {
                 if (!GameModeOptions.Contains(OptGameMode))
@@ -1216,16 +1219,16 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception ex) { LobbyError = ex.Message; }
     }
 
-    private ICommand LobbyCommand(Func<Task> operation)
+    private ICommand LobbyCommand(Func<Task> operation, Func<bool>? canExecute = null)
     {
         bool busy = false;
         return new RelayCommand(async () =>
         {
-            if (busy) return;
+            if (busy || canExecute?.Invoke() == false) return;
             busy = true;
             try { await RunLobbyAsync(operation); }
             finally { busy = false; CommandManager.InvalidateRequerySuggested(); }
-        }, () => !busy);
+        }, () => !busy && canExecute?.Invoke() != false);
     }
 
     private void AppendChat(string channel, string line)
@@ -1288,7 +1291,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_cncnet.ActiveLobbyChannel != CurrentChannel)
             _cncnet.SetActiveLobbyChannel(CurrentChannel);
         await _cncnet.CreateRoomAsync(string.IsNullOrWhiteSpace(NewRoomName) ? $"{ActiveIrcNick} 的房间" : NewRoomName.Trim(),
-            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, map.Map.DisplayName, map.Sha1, options, _lifetime.Token);
+            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, map.PublicName, map.Sha1, options, _lifetime.Token);
         NewRoomPassword = "";
         IsCreateRoomOpen = false;
     }
@@ -1359,7 +1362,7 @@ public sealed partial class MainViewModel : ObservableObject
             try
             {
                 SelectedTunnel = AvailableTunnels.FirstOrDefault(t => t.EndpointKey == session.Room.TunnelAddress);
-                if (previewSlots == null) SelectedMap = ResolveRoomMap(session.Room);
+                if (previewSlots == null) SelectedMap = ResolveRoomMap(session);
                 if (!session.IsHost)
                     MatchOptions = session.MatchOptions is { } published ? published with { } :
                         new GameMatchOptions { GameMode = session.Room.GameMode };
@@ -1396,8 +1399,9 @@ public sealed partial class MainViewModel : ObservableObject
                 : s.IsBot && s.SlotIndex == editing.SlotIndex)) : null;
             if (EditingSlot == null) IsSideSelectOpen = false;
         }
+        CommandManager.InvalidateRequerySuggested();
         foreach (var name in new[] { nameof(ActiveRoomSession), nameof(IsInMultiplayerRoom), nameof(IsRoomHost),
-            nameof(IsRoomReady), nameof(IsRoomLocked), nameof(MultiplayerRoomTitle), nameof(MultiplayerRoomChannel),
+            nameof(IsRoomReady), nameof(RoomBlockerPrompt), nameof(IsRoomLocked), nameof(MultiplayerRoomTitle), nameof(MultiplayerRoomChannel),
             nameof(MultiplayerRoomTunnelSummary), nameof(RoomActionText), nameof(RoomLockText),
             nameof(OccupiedRoomSeats), nameof(RoomCapacity), nameof(CanAddRoomAi), nameof(CanAssignSpawn), nameof(LocalSpawnSlot) })
             OnPropertyChanged(name);
@@ -1485,16 +1489,17 @@ public sealed partial class MainViewModel : ObservableObject
         ActiveLobbyChatLines.Add("<Atlas> 我来补位。");
     }
 
-    public void ShowPreviewRoomForScreenshot()
+    public void ShowPreviewRoomForScreenshot(bool isHost = true, RoomReadyBlocker blocker = RoomReadyBlocker.None)
     {
         if (!SuppressAutoConnect || SelectedRoom == null) return;
-        SyncRoom(new CnCNetRoomSession { Room = SelectedRoom, IsHost = true }, new[]
+        SyncRoom(new CnCNetRoomSession { Room = SelectedRoom, IsHost = isHost }, new[]
         {
-            new PlayerSlot { State = SlotState.Human, Username = ActiveIrcNick, IsHost = true, IsLocalPlayer = true, PingMs = 28 },
-            new PlayerSlot { State = SlotState.Human, Username = "Nova", ColorIndex = 2, IsReady = true, PingMs = 42 },
+            new PlayerSlot { State = SlotState.Human, Username = ActiveIrcNick, IsHost = true, IsLocalPlayer = isHost, PingMs = 28 },
+            new PlayerSlot { State = SlotState.Human, Username = "Nova", ColorIndex = 2, IsLocalPlayer = !isHost,
+                ReadyBlocker = blocker, IsReady = blocker == RoomReadyBlocker.None, PingMs = 42 },
             new PlayerSlot { State = SlotState.Bot, IsReady = true, ColorIndex = 4 }
         });
-        RoomChatLines.Add("<Nova> 已准备，等待开始。");
+        if (blocker == RoomReadyBlocker.None) RoomChatLines.Add("<Nova> 已准备，等待开始。");
         RoomChatLines.Add("<CY_Orion> 再等一位指挥官。");
     }
 
