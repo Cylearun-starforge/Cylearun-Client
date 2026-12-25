@@ -13,8 +13,7 @@ public partial class App
     {
         try
         {
-            var version = typeof(App).Assembly.GetName().Version ?? new Version(0, 0);
-            Support = SupportLog.ForCurrentUser(version);
+            Support = SupportLog.ForCurrentUser(typeof(App).Assembly);
             if (Support == null) return;
             DispatcherUnhandledException += (_, args) =>
             {

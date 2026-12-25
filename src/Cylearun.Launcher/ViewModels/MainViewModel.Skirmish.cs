@@ -46,43 +46,48 @@ public sealed partial class MainViewModel
     private Task PlaySkirmishAsync(bool raid = false)
     {
         if (_skirmishRunning || !CanPlayCurrentVersion()) return Task.CompletedTask;
-        return PlayMatchAsync(() => PrepareSkirmish(preview: false, raid),
-            (raid ? RaidMap : SelectedMap)?.DisplayName ?? "", raid ? "突袭演练" : GameModeCatalog.CatalogId(OptGameMode),
-            LocalFaction(raid ? RaidSlots : SkirmishSlots), raid: raid);
+        var map = raid ? RaidMap : SelectedMap;
+        var slots = raid ? RaidSlots : SkirmishSlots;
+        var mode = GameModeCatalog.CatalogId(raid ? GameMatchOptions.TraditionalMode : OptGameMode);
+        var session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, raid ? MatchKind.Raid : MatchKind.Skirmish,
+            map == null ? "" : RoomMapFile.PublicNameOf(map), map?.IsOfficial == true ? map.Id : "-", mode,
+            slots.Where(s => s.IsHuman).Select(s => s.Model.DisplayName).ToArray()));
+        return PlayMatchAsync(() => PrepareSkirmish(preview: false, raid), map?.DisplayName ?? "",
+            raid ? "突袭演练" : mode, LocalFaction(slots), session, raid: raid);
     }
 
     private async Task PlayMatchAsync(Func<LaunchResult> launchMatch, string mapName, string mode,
-        string faction, bool raid = false, bool network = false, IDisposable? bridge = null)
+        string faction, SupportMatch? session, bool raid = false, bool network = false, IDisposable? bridge = null)
     {
         _skirmishRunning = true;
         bool closeLauncher = false;
         try
         {
             var started = DateTimeOffset.Now;
-            LocalSupport?.Record(SupportEvent.GameLaunchRequested);
             var launch = launchMatch();
             if (!launch.Launched || launch.Completion == null)
             {
-                LocalSupport?.Record(SupportEvent.GameLaunchFailed);
+                session?.LaunchFailed();
                 ReportMatchFailure(network, "游戏未能启动，请检查《虚幻》整合包。");
                 return;
             }
-            LocalSupport?.Record(SupportEvent.GameStarted);
-            closeLauncher = await CompleteMatchAsync(launch.Completion, mapName, mode, faction, started, raid, network);
+            session?.Started(launch.MapSha1, launch.RuleHash);
+            closeLauncher = await CompleteMatchAsync(launch.Completion, mapName, mode, faction, started, raid, network, session);
+            if (!network) session?.ReturnToRoom(!closeLauncher);
         }
         catch (InvalidOperationException ex)
         {
-            LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
+            session?.LaunchFailed(ex);
             ReportMatchFailure(network, ex.Message);
         }
         catch (FileNotFoundException ex)
         {
-            LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
+            session?.LaunchFailed(ex);
             ReportMatchFailure(network, "游戏文件或所选地图缺失，请检查《虚幻》整合包。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException)
         {
-            LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
+            session?.LaunchFailed(ex);
             ReportMatchFailure(network, "启动失败，请检查游戏文件是否完整、可写且未被占用。");
         }
         finally
@@ -103,7 +108,7 @@ public sealed partial class MainViewModel
     // Only request launcher shutdown after a successful local settlement. Network
     // games keep the room open, and failures need the launcher to display them.
     public async Task<bool> CompleteMatchAsync(Task<MatchConclusion> completion, string mapName, string mode,
-        string faction, DateTimeOffset started, bool raid = false, bool network = false)
+        string faction, DateTimeOffset started, bool raid = false, bool network = false, SupportMatch? session = null)
     {
         var window = Application.Current.MainWindow;
         bool closeLauncher = false;
@@ -112,7 +117,7 @@ public sealed partial class MainViewModel
         {
             var conclusion = await completion;
             var record = conclusion.ToRecord(mapName, mode, faction, started);
-            bool saved = ReportMatch(conclusion, record, raid, network);
+            bool saved = ReportMatch(conclusion, record, raid, network, session);
             closeLauncher = saved && !network && Settings.CloseAfterLaunch;
             return closeLauncher;
         }
@@ -126,12 +131,9 @@ public sealed partial class MainViewModel
         }
     }
 
-    private bool ReportMatch(MatchConclusion conclusion, MatchRecordEntry? record, bool raid, bool network)
+    private bool ReportMatch(MatchConclusion conclusion, MatchRecordEntry? record, bool raid, bool network, SupportMatch? session)
     {
-        if (conclusion.SilentShutdownFault)
-            LocalSupport?.Record(SupportEvent.GameCrashedDuringShutdown);
-        else
-            LocalSupport?.RecordOutcome(conclusion.Outcome);
+        session?.Conclude(conclusion);
         if (record == null)
         {
             ReportMatchFailure(network, conclusion.Outcome switch
@@ -151,7 +153,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
+            session?.HistorySaveFailed(ex);
             StatusMessage = "已返回房间，作战记录保存失败。";
             return false;
         }

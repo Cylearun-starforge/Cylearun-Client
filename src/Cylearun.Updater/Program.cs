@@ -23,7 +23,7 @@ internal static class Program
             MessageBox.Show("请从《虚幻》启动器的游戏设置中检查更新。", "虚幻更新程序");
             return 1;
         }
-        var support = SupportLog.ForCurrentUser(typeof(Program).Assembly.GetName().Version ?? new Version(0, 0));
+        var support = SupportLog.ForCurrentUser(typeof(Program).Assembly);
         using var http = new HttpClient();
         ComponentUpdateService updates;
         ComponentUpdate? pending = null;

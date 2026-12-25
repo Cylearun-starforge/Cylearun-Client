@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Input;
 using Cylearun.Core.Services;
@@ -41,7 +42,7 @@ public partial class SupportWindow : Window
     {
         foreach (string row in text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Reverse())
         {
-            var fields = row.TrimEnd('\r').Split(' ', 4);
+            var fields = row.TrimEnd('\r').Split(' ', 7);
             if (fields.Length < 3 || !Enum.TryParse<SupportEvent>(fields[2], out var kind)) continue;
             string? title = kind switch
             {
@@ -49,6 +50,8 @@ public partial class SupportWindow : Window
                 SupportEvent.GameLaunchFailed => "游戏启动失败",
                 SupportEvent.GameCrashed => "游戏异常退出",
                 SupportEvent.GameCrashedDuringShutdown => "游戏在退出时发生异常",
+                SupportEvent.RoomReturn when fields.Length == 7 && fields[6].StartsWith("return=failed ", StringComparison.Ordinal)
+                    => "联机对局结束后回房失败",
                 SupportEvent.HistorySaveFailed => "作战记录保存失败",
                 SupportEvent.UpdateCheckFailed => "更新检查失败",
                 SupportEvent.UpdateDownloadFailed => "更新包下载失败",
@@ -59,6 +62,8 @@ public partial class SupportWindow : Window
             };
             if (title == null) continue;
             Incident.Text = title;
+            if (fields.Length == 7 && fields[5].StartsWith("session=", StringComparison.Ordinal))
+                ShowMatch(text, fields[5][8..]);
             if (DateTimeOffset.TryParseExact(fields[0], "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var when))
                 IncidentTime.Text = $"本机时间  {when.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
@@ -66,6 +71,26 @@ public partial class SupportWindow : Window
         }
         IncidentLabel.Visibility = Visibility.Collapsed;
         Incident.Text = "现有日志中未记录到异常";
+    }
+
+    private void ShowMatch(string text, string id)
+    {
+        // A rotation can leave the outcome in the report after its launch metadata has expired.
+        MatchInfo.Text = $"对局 {id}";
+        MatchInfo.Visibility = Visibility.Visible;
+        var start = Regex.Match(text, @"(?m)^\S+ (\S+) GameLaunchRequested v=2 channel=(\w+) session=" + id +
+            @" engine=(LC|CY) engineVersion=(\S+) match=(\w+) ");
+        if (!start.Success) return;
+        var mode = start.Groups[5].Value switch
+        {
+            "multiplayer" => "联机房间",
+            "skirmish" => "单机遭遇战",
+            "raid" => "突袭演练",
+            "campaign" => "战役",
+            _ => "载入存档"
+        };
+        var edition = start.Groups[2].Value switch { "developer" => "开发者版", "debug" => "调试版", _ => "玩家版" };
+        MatchInfo.Text += $"   ·   {mode}   ·   {start.Groups[3]} {start.Groups[4]}   ·   {edition} {start.Groups[1]}";
     }
 
     private void Dismiss(object sender, RoutedEventArgs e) => Close();

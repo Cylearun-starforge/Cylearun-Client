@@ -7,7 +7,7 @@ public sealed record InstalledVersions(string Launcher, string Game)
 {
     public static InstalledVersions Read(string installRoot)
     {
-        string launcher = "", game = "";
+        string launcher = "";
         try
         {
             var dll = Path.Combine(installRoot, "Cylearun.Launcher.dll");
@@ -15,13 +15,18 @@ public sealed record InstalledVersions(string Launcher, string Game)
                 launcher = FileVersionInfo.GetVersionInfo(dll).ProductVersion?.Split('+')[0].TrimStart('v', 'V') ?? "";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
+        return new InstalledVersions(launcher, ReadGame(Path.Combine(installRoot, "Game")));
+    }
+
+    internal static string ReadGame(string gameDirectory)
+    {
         try
         {
-            var version = new FileInfo(Path.Combine(installRoot, "Game", "version"));
+            var version = new FileInfo(Path.Combine(gameDirectory, "version"));
             if (version.Exists && version.Length <= 1024 * 1024 && !version.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                game = IniDocument.LoadFile(version.FullName, new[] { "DTA" }).GetValue("DTA", "Version");
+                return IniDocument.LoadFile(version.FullName, new[] { "DTA" }).GetValue("DTA", "Version");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return new InstalledVersions(launcher, game);
+        return "";
     }
 }
