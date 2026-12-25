@@ -97,6 +97,10 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
         channel.SignedCatalog[^1] ^= 1;
         File.WriteAllText(Path.Combine(output, "DeveloperStale.txt"), Observe(_ => { }));
         channel.SignedCatalog[^1] ^= 1;
+        foreach (string file in new[] { "Cylearun.Updater.exe", "Cylearun.Updater.dll", "Cylearun.Core.dll",
+            "Cylearun.Updater.runtimeconfig.json" }) File.WriteAllText(Path.Combine(root, file), "test");
+        File.WriteAllText(Path.Combine(root, "Cylearun.Updater.deps.json"),
+            @"{""runtimeTarget"":{""name"":""test""},""targets"":{""test"":{}}}");
         File.WriteAllLines(Path.Combine(output, "DeveloperRestart.txt"), new[]
         {
             AfterDownload(_ => { }),
@@ -116,6 +120,8 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
                 {
                     if (args.PropertyName != nameof(client.UpdateStatusText) || !client.UpdateStatusText.Contains("5 秒后")) return;
                     countdown = true;
+                    File.WriteAllText(Path.Combine(output, "DeveloperShadow.txt"),
+                        File.Exists(Path.Combine(root, ".updates", "runner", "Cylearun.Updater.exe")).ToString());
                     client.CloseUpdateCenterCommand.Execute(null);
                 };
                 CheckAtStartup(client);

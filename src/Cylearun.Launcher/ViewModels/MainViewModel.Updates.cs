@@ -155,6 +155,10 @@ public sealed partial class MainViewModel
     {
         UpdateStatusText = "正在核对本机更新包并准备重启…";
         var start = await Task.Run(() => _updates!.PrepareUpdater(offer, revision), token);
+#if DEVELOPER
+        // Check idle state and window focus after the potentially slow runtime copy.
+        if (_automaticUpdate && !await PrepareDeveloperRestartAsync(token)) return;
+#endif
         token.ThrowIfCancellationRequested();
         if (IsInMultiplayerRoom || _skirmishRunning)
         {
@@ -251,9 +255,6 @@ public sealed partial class MainViewModel
             await _updates.StageAsync(offer, new Progress<int>(value => DownloadPercent = value), pending.Token);
             downloaded = true;
             pending.Token.ThrowIfCancellationRequested();
-#if DEVELOPER
-            if (automatic && !await PrepareDeveloperRestartAsync(pending.Token)) return;
-#endif
             await StartUpdaterAsync(offer, _revision, pending.Token);
         }
         catch (OperationCanceledException)

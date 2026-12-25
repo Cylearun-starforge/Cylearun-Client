@@ -22,6 +22,12 @@ public class UpdateTests
     }
 
     [TestMethod]
+    public void AutomaticRestartCountdownBeginsOnlyWhenTheShadowUpdaterIsReady()
+    {
+        Assert.AreEqual("True", File.ReadAllText(Path.Combine(Output, "DeveloperShadow.txt")));
+    }
+
+    [TestMethod]
     public void OnlyAnIdleHomeStartsTheFiveSecondCountdownAndClosingThePanelCancelsIt()
     {
         CollectionAssert.AreEqual(new[]
