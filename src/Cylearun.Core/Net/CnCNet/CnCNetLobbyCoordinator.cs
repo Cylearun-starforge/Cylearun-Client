@@ -1452,13 +1452,16 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                     humans.Values.Select(s => (s.V3TunnelPlayerId, (ushort)s.RemotePort)));
                 next.Start();
             }
+            var map = LocalMap ?? new GameMapInfo { DisplayName = launch.Map, IsLightCone = session.IsLightCone };
             var config = new NetworkMatchSessionConfig
             {
+                PlayerNames = Array.AsReadOnly(humans.Keys.ToArray()),
+                TunnelName = tunnel.Name, TunnelVersion = tunnel.Version, TunnelPingMs = tunnel.PingMs,
+                OfficialMapId = map.IsOfficial && map.Id.Length != 0 && map.DisplayName == launch.Map ? map.Id : "-",
                 LocalPlayerName = CurrentNick, IsHost = session.IsHost, GameId = launch.Id, GuestReady = launch.LocalReady,
                 LocalPort = local.RemotePort, TunnelIp = v3 ? "127.0.0.1" : ip.ToString(),
                 TunnelPort = next?.LocalBridgePort ?? tunnel.Port
             };
-            var map = LocalMap ?? new GameMapInfo { DisplayName = launch.Map, IsLightCone = session.IsLightCone };
             if ((session.UsesFullOptions ? RoomMapFile.PublicNameOf(map) : map.DisplayName) != launch.Map)
                 throw new InvalidOperationException("房间地图已变更，请重新开始。");
             var ini = SpawnIniBuilder.BuildMatchIni(session.Slots, launch.Options, map,

@@ -30,13 +30,16 @@ public sealed partial class MainViewModel
 
     private async Task RefreshGuestMapsAsync()
     {
-        if (ActiveRoomSession is not { IsHost: false, UsesFullOptions: true } || _skirmishRunning) return;
+        if (ActiveRoomSession is not { IsHost: false, UsesFullOptions: true } session || _skirmishRunning) return;
         var directory = Settings.GameDirectory;
-        var channel = MultiplayerRoomChannel;
-        var maps = await Task.Run(() => _mapService.LoadCustomMaps(directory));
-        if (_lifetime.IsCancellationRequested || directory != Settings.GameDirectory ||
-            channel != MultiplayerRoomChannel || IsRoomHost) return;
-        _customMaps = maps;
+        var generation = ++_mapRefreshGeneration;
+        var catalog = await Task.Run(() => LoadMapCatalog(directory), _lifetime.Token);
+        if (_lifetime.IsCancellationRequested || _skirmishRunning || directory != Settings.GameDirectory ||
+            generation != _mapRefreshGeneration || ActiveRoomSession is not { IsHost: false, UsesFullOptions: true } current ||
+            current.Room.ChannelName != session.Room.ChannelName || current.Room.HostName != session.Room.HostName) return;
+        ApplyMapCatalog(catalog);
+        RefreshQuickMatchMaps();
+        ApplyMapFilter();
         await UpdateReadinessMapsAsync();
     }
 
@@ -133,6 +136,8 @@ public sealed partial class MainViewModel
         var ready = _guestReady;
         OnUi(() =>
         {
+            // A leave invalidates an in-flight catalog read even on rejoining the same channel.
+            if (snapshot == null) _mapRefreshGeneration++;
             // Even when the latest state is A again, a queued A → B → A or leave → rejoin cancels the old click.
             if (ReferenceEquals(ready, _guestReady))
             {
@@ -160,13 +165,7 @@ public sealed partial class MainViewModel
         {
             if (_cncnet.ActiveRoom is not { } current || current.Room.ChannelName != room.ChannelName ||
                 current.Room.HostName != room.HostName) return;
-            var tunnel = current.Tunnel;
-            var launchMap = current.IsHost || !current.UsesFullOptions ? SelectedMap : current.VerifiedMap;
-            session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, MatchKind.Multiplayer,
-                room.MapName, launchMap is { IsOfficial: true } && launchMap.DisplayName == room.MapName ? launchMap.Id : "-",
-                GameModeCatalog.CatalogId(room.GameMode),
-                current.Slots.Where(s => s.State == SlotState.Human).Select(s => s.DisplayName).ToArray(),
-                room.ChannelName, tunnel?.Name ?? room.TunnelName, tunnel?.Version ?? 0, tunnel?.PingMs ?? room.PingMs));
+            session = LocalSupport?.BeginMatch(MatchDiagnostics.ForMultiplayer(IsLightCone, room, config));
             bridge = _cncnet.TakeMatchBridge(config);
             RoomLaunchReadiness.RequireLaunch(current, config, config.GuestReady, ready, IsLocalGameRunning());
             if (!CanPlayCurrentVersion())
@@ -180,7 +179,7 @@ public sealed partial class MainViewModel
                 RoomLaunchReadiness.CheckCapacity(current.Room, file.Map, ini);
                 // Launch synchronously while the map is locked; observe the process after releasing it.
                 game = PlayMatchAsync(() => _launcherService.LaunchSkirmish(ini, Settings, file.Map),
-                    room.MapName, room.GameMode, LocalFaction(RoomSlots), session, network: true, bridge: bridge);
+                    new MatchContext(MatchKind.Multiplayer, room.MapName, room.GameMode, LocalFaction(RoomSlots), session), bridge);
                 bridge = null;
             }
             await game;

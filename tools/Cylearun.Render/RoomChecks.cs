@@ -18,24 +18,15 @@ internal static partial class Program
         var guest = new PlayerSlot { State = SlotState.Human, Username = "Nova", PingMs = 999,
             ReadyBlocker = RoomReadyBlocker.TunnelUnavailable };
         var row = new PlayerSlotRow { DataContext = new PlayerSlotViewModel(guest, 1, _ => { }) { IsRoomSlot = true } };
-        Rect Bounds(FrameworkElement part) => part.TransformToAncestor(row).TransformBounds(new Rect(part.RenderSize));
-        using var fit = File.CreateText(Path.Combine(output, "RoomBadgeFit.txt"));
-        foreach (int width in new[] { 683, 340 })
-        {
-            row.Width = width;
-            Arrange(row);
-            var parts = VisibleParts(row).ToArray();
-            var card = Bounds(parts.Single(p => AutomationProperties.GetAutomationId(p) == "NameCard"));
-            var badge = Bounds(parts.OfType<TextBlock>().Single(p => p.Text == "中继不可用"));
-            var ping = Bounds(parts.OfType<TextBlock>().Single(p => p.Text == "999ms"));
-            bool fits = badge.Width > 0 && ping.Width > 0 && badge.Right <= ping.Left &&
-                card.Contains(badge) && card.Contains(ping);
-            fit.WriteLine($"{width} {fits}");
-        }
+        var path = Path.Combine(output, "PlayerSlotRow.RoomGuest");
+        Measure(row, path);
+        row.Width = 340;
+        Measure(row, path + ".340");
     }
 
     private static void InspectRoomReadiness(MultiplayerLobbyView room, MainViewModel vm, string output)
     {
+        InspectGuestMapRepair(output);
         InspectRoomBadgeFit(output);
         bool ActionEnabled()
         {

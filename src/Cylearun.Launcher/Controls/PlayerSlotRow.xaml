@@ -120,7 +120,8 @@
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
-                        <TextBlock Text="{Binding PingText}" Margin="22,0,0,0" Foreground="#DEF3FF"/>
+                        <TextBlock AutomationProperties.AutomationId="RoomPing" Text="{Binding PingText}"
+                                   Margin="22,0,0,0" Foreground="#DEF3FF"/>
                     </StackPanel>
                 </Canvas>
                 <Canvas Visibility="{Binding IsBot, Converter={StaticResource BoolToVis}}">

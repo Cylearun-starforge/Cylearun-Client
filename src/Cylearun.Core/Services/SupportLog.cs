@@ -62,7 +62,7 @@ public sealed class SupportLog
 
     // Keep timestamp, version and event in the same columns as the original format.
     private static readonly Regex StructuredLine = new(
-        @"\A" + Timestamp + " " + SemVer + $" (?:{Events}) v=2 channel=(?:player|developer|debug)" +
+        @"\A" + Timestamp + " (?<version>" + SemVer + $") (?<event>{Events}) v=2 channel=(?<channel>player|developer|debug)" +
         SupportMatch.Pattern +
         $"(?: error=(?:{Errors})" + @" hresult=0x[0-9A-F]{8}(?: location=(?:Core|Launcher|Updater|Support)![0-9A-F]{8}\+[0-9A-F]{8})? message=" + SupportRedactor.Quoted + @")?\z",
         RegexOptions.Compiled);
@@ -303,6 +303,15 @@ public sealed class SupportLog
         SkirmishOutcome.CrashedDuringShutdown => SupportEvent.GameCrashedDuringShutdown,
         _ => SupportEvent.GameOutcomeUnknown
     };
+
+    internal static SupportMatchSummary? ParseLaunch(string row, string sessionId)
+    {
+        var fields = StructuredLine.Match(row).Groups;
+        if (fields["event"].Value != nameof(SupportEvent.GameLaunchRequested) || fields["id"].Value != sessionId ||
+            !Enum.TryParse<MatchKind>(fields["kind"].Value, true, out var kind)) return null;
+        return new(fields["version"].Value, fields["channel"].Value, fields["engine"].Value,
+            fields["engineVersion"].Value, kind);
+    }
 
     public SupportReport CaptureReport()
     {

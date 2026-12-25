@@ -503,7 +503,7 @@ public sealed partial class MainViewModel : ObservableObject
         set { Settings.CnCNetNickname = value; OnPropertyChanged(); SaveSettings(); }
     }
 
-    private readonly CnCNetLobbyCoordinator _cncnet = new();
+    private readonly CnCNetLobbyCoordinator _cncnet;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherTimer _roomTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
@@ -660,8 +660,10 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Func<bool> _hasGameProcess;
 
     public MainViewModel(bool offline = false, ComponentUpdateService? updates = null, SupportLog? support = null,
-        SettingsService? settingsService = null, Func<bool>? hasGameProcess = null, MatchHistoryService? history = null)
+        SettingsService? settingsService = null, Func<bool>? hasGameProcess = null, MatchHistoryService? history = null,
+        CnCNetLobbyCoordinator? lobby = null)
     {
+        _cncnet = lobby ?? new CnCNetLobbyCoordinator();
         if (history != null) _history = history;
         _hasGameProcess = hasGameProcess ?? HasRunningGameProcess;
         LocalSupport = support;
@@ -1073,32 +1075,13 @@ public sealed partial class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(BygoneFactions));
             OnPropertyChanged(nameof(FutureFactions));
         }
-        IReadOnlyList<GameMapInfo> loaded;
-        try
-        {
-            loaded = _mapService.LoadSkirmishMaps(Settings.GameDirectory);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            loaded = Array.Empty<GameMapInfo>();
-        }
-        _previewMapsOnly = loaded.Count == 0;
-        if (_previewMapsOnly)
-            loaded = _mapService.LoadMaps(new[] { Path.Combine(AppContext.BaseDirectory, "Assets", "DefaultMaps") });
+        _mapRefreshGeneration++;
         var previousFile = SelectedMap?.FilePath;
-        _customMaps = _previewMapsOnly ? Array.Empty<GameMapInfo>() : _mapService.LoadCustomMaps(Settings.GameDirectory);
+        var catalog = LoadMapCatalog(Settings.GameDirectory);
         _syncingRoom = true;
         try
         {
-            AllMaps.Clear();
-            foreach (var m in loaded) AllMaps.Add(m);
-            GameModeOptions = GameModeCatalog.Candidates(AllMaps);
-            GameModeChoices = GameModeOptions.Select(mode =>
-            {
-                var label = AllMaps.Select(m => m.GetMode(mode)?.UIName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
-                return new ChoiceOption<string?>(mode, label ?? mode);
-            }).ToArray();
-            OnPropertyChanged(nameof(GameModeChoices));
+            ApplyMapCatalog(catalog);
             _ = UpdateReadinessMapsAsync();
             if (_cncnet.ActiveRoom is { } session) SelectedMap = ResolveRoomMap(session);
             else
@@ -1118,6 +1101,40 @@ public sealed partial class MainViewModel : ObservableObject
         if (IsRaidRoomOpen) RefreshRaid();
         if (CampaignSubPage == CampaignSubPage.FanMissions) RefreshFanMissionAvailability();
         else if (CampaignSubPage != CampaignSubPage.Hub) RefreshInstalledCampaigns();
+    }
+
+    private int _mapRefreshGeneration;
+    private sealed record MapCatalog(IReadOnlyList<GameMapInfo> Official, IReadOnlyList<GameMapInfo> Custom, bool PreviewOnly);
+
+    private MapCatalog LoadMapCatalog(string directory)
+    {
+        IReadOnlyList<GameMapInfo> loaded;
+        try
+        {
+            loaded = _mapService.LoadSkirmishMaps(directory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            loaded = Array.Empty<GameMapInfo>();
+        }
+        if (loaded.Count != 0) return new(loaded, _mapService.LoadCustomMaps(directory), false);
+        var previews = _mapService.LoadMaps(new[] { Path.Combine(AppContext.BaseDirectory, "Assets", "DefaultMaps") });
+        return new(previews, Array.Empty<GameMapInfo>(), true);
+    }
+
+    private void ApplyMapCatalog(MapCatalog catalog)
+    {
+        _previewMapsOnly = catalog.PreviewOnly;
+        _customMaps = catalog.Custom;
+        AllMaps.Clear();
+        foreach (var m in catalog.Official) AllMaps.Add(m);
+        GameModeOptions = GameModeCatalog.Candidates(AllMaps);
+        GameModeChoices = GameModeOptions.Select(mode =>
+        {
+            var label = AllMaps.Select(m => m.GetMode(mode)?.UIName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+            return new ChoiceOption<string?>(mode, label ?? mode);
+        }).ToArray();
+        OnPropertyChanged(nameof(GameModeChoices));
     }
 
     public void RefreshSaveGames()

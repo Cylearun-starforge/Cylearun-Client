@@ -739,7 +739,9 @@ public sealed class RoomMapLobbyTests
         await _guest.ToggleReadyAsync();
         await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY"));
         NetworkMatchSessionConfig? queued = null;
-        _host.MatchLaunchReady += (_, config, _) => queued = config;
+        MultiplayerRoomInfo? launchRoom = null;
+        int ping = _host.ActiveRoom!.Tunnel!.PingMs;
+        _host.MatchLaunchReady += (_, config, room) => (queued, launchRoom) = (config, room);
         var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _host.RoomStateChanged += s =>
         {
@@ -761,6 +763,19 @@ public sealed class RoomMapLobbyTests
         Assert.IsNotNull(relay);
         Assert.IsFalse(redundantStart);
         Assert.IsTrue(_host.ActiveRoom.Slots.Any(p => p.Username == "Carol"));
+
+        // The UI processes the launch after Carol has joined the next roster.
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var log = new SupportLog(folder.FullName, "0.5.0-dev.1", "developer");
+            log.BeginMatch(MatchDiagnostics.ForMultiplayer(true, launchRoom!, queued));
+            var report = log.CaptureReport().Text;
+            StringAssert.Contains(report, "players=\"Alice,Bob\"");
+            StringAssert.Contains(report, $"tunnel=\"Local\" protocol=V3 pingMs={ping}");
+            Assert.IsFalse(report.Contains("Carol"));
+        }
+        finally { folder.Delete(true); }
     }
 
     [TestMethod]

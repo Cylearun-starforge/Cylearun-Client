@@ -7,6 +7,11 @@ using Cylearun.Core.Services;
 
 namespace Cylearun.Launcher.ViewModels;
 
+public sealed record MatchContext(MatchKind Kind, string MapName, string Mode, string Faction, SupportMatch? Session = null)
+{
+    public DateTimeOffset Started { get; } = DateTimeOffset.Now;
+}
+
 public sealed partial class MainViewModel
 {
     private bool _skirmishRunning;
@@ -49,46 +54,46 @@ public sealed partial class MainViewModel
         var map = raid ? RaidMap : SelectedMap;
         var slots = raid ? RaidSlots : SkirmishSlots;
         var mode = GameModeCatalog.CatalogId(raid ? GameMatchOptions.TraditionalMode : OptGameMode);
-        var session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, raid ? MatchKind.Raid : MatchKind.Skirmish,
+        var kind = raid ? MatchKind.Raid : MatchKind.Skirmish;
+        var session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, kind,
             map == null ? "" : RoomMapFile.PublicNameOf(map), map?.IsOfficial == true ? map.Id : "-", mode,
             slots.Where(s => s.IsHuman).Select(s => s.Model.DisplayName).ToArray()));
-        return PlayMatchAsync(() => PrepareSkirmish(preview: false, raid), map?.DisplayName ?? "",
-            raid ? "突袭演练" : mode, LocalFaction(slots), session, raid: raid);
+        var match = new MatchContext(kind, map?.DisplayName ?? "", raid ? "突袭演练" : mode, LocalFaction(slots), session);
+        return PlayMatchAsync(() => PrepareSkirmish(preview: false, raid), match);
     }
 
-    private async Task PlayMatchAsync(Func<LaunchResult> launchMatch, string mapName, string mode,
-        string faction, SupportMatch? session, bool raid = false, bool network = false, IDisposable? bridge = null)
+    private async Task PlayMatchAsync(Func<LaunchResult> launchMatch, MatchContext match, IDisposable? bridge = null)
     {
+        var session = match.Session;
         _skirmishRunning = true;
         bool closeLauncher = false;
         try
         {
-            var started = DateTimeOffset.Now;
             var launch = launchMatch();
             if (!launch.Launched || launch.Completion == null)
             {
                 session?.LaunchFailed();
-                ReportMatchFailure(network, "游戏未能启动，请检查《虚幻》整合包。");
+                ReportMatchFailure(match.Kind, "游戏未能启动，请检查《虚幻》整合包。");
                 return;
             }
             session?.Started(launch.MapSha1, launch.RuleHash);
-            closeLauncher = await CompleteMatchAsync(launch.Completion, mapName, mode, faction, started, raid, network, session);
-            if (!network) session?.ReturnToRoom(!closeLauncher);
+            closeLauncher = await CompleteMatchAsync(launch.Completion, match);
+            if (match.Kind != MatchKind.Multiplayer) session?.ReturnToRoom(!closeLauncher);
         }
         catch (InvalidOperationException ex)
         {
             session?.LaunchFailed(ex);
-            ReportMatchFailure(network, ex.Message);
+            ReportMatchFailure(match.Kind, ex.Message);
         }
         catch (FileNotFoundException ex)
         {
             session?.LaunchFailed(ex);
-            ReportMatchFailure(network, "游戏文件或所选地图缺失，请检查《虚幻》整合包。");
+            ReportMatchFailure(match.Kind, "游戏文件或所选地图缺失，请检查《虚幻》整合包。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException)
         {
             session?.LaunchFailed(ex);
-            ReportMatchFailure(network, "启动失败，请检查游戏文件是否完整、可写且未被占用。");
+            ReportMatchFailure(match.Kind, "启动失败，请检查游戏文件是否完整、可写且未被占用。");
         }
         finally
         {
@@ -99,16 +104,15 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void ReportMatchFailure(bool network, string message)
+    private void ReportMatchFailure(MatchKind kind, string message)
     {
         StatusMessage = message;
-        if (network) LobbyError = message;
+        if (kind == MatchKind.Multiplayer) LobbyError = message;
     }
 
     // Only request launcher shutdown after a successful local settlement. Network
     // games keep the room open, and failures need the launcher to display them.
-    public async Task<bool> CompleteMatchAsync(Task<MatchConclusion> completion, string mapName, string mode,
-        string faction, DateTimeOffset started, bool raid = false, bool network = false, SupportMatch? session = null)
+    public async Task<bool> CompleteMatchAsync(Task<MatchConclusion> completion, MatchContext match)
     {
         var window = Application.Current.MainWindow;
         bool closeLauncher = false;
@@ -116,9 +120,8 @@ public sealed partial class MainViewModel
         try
         {
             var conclusion = await completion;
-            var record = conclusion.ToRecord(mapName, mode, faction, started);
-            bool saved = ReportMatch(conclusion, record, raid, network, session);
-            closeLauncher = saved && !network && Settings.CloseAfterLaunch;
+            bool saved = ReportMatch(conclusion, match);
+            closeLauncher = saved && match.Kind != MatchKind.Multiplayer && Settings.CloseAfterLaunch;
             return closeLauncher;
         }
         finally
@@ -131,20 +134,25 @@ public sealed partial class MainViewModel
         }
     }
 
-    private bool ReportMatch(MatchConclusion conclusion, MatchRecordEntry? record, bool raid, bool network, SupportMatch? session)
+    private bool ReportMatch(MatchConclusion conclusion, MatchContext match)
     {
-        session?.Conclude(conclusion);
+        match.Session?.Conclude(conclusion);
+        var record = conclusion.ToRecord(match.MapName, match.Mode, match.Faction, match.Started);
         if (record == null)
         {
-            ReportMatchFailure(network, conclusion.Outcome switch
+            ReportMatchFailure(match.Kind, conclusion.Outcome switch
             {
                 SkirmishOutcome.Crashed => "游戏异常退出。已保留本局设置，可以重新开始。",
                 _ => "游戏已退出，未能确认本局结果。"
             });
             return false;
         }
-        StatusMessage = network ? "联机对局已结束。" :
-            raid ? "已返回突袭演练房间。" : "已返回遭遇战，可以再次开始。";
+        StatusMessage = match.Kind switch
+        {
+            MatchKind.Multiplayer => "联机对局已结束。",
+            MatchKind.Raid => "已返回突袭演练房间。",
+            _ => "已返回遭遇战，可以再次开始。"
+        };
         try
         {
             _history.Add(record);
@@ -153,7 +161,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            session?.HistorySaveFailed(ex);
+            match.Session?.HistorySaveFailed(ex);
             StatusMessage = "已返回房间，作战记录保存失败。";
             return false;
         }

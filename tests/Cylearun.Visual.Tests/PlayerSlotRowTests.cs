@@ -9,9 +9,48 @@ namespace Cylearun.Visual.Tests;
 public class PlayerSlotRowTests : VerifyBase
 {
     [TestMethod]
-    public void LongestBlockerAndPingStayWithinTheNameCardAtBothRoomWidths() =>
-        CollectionAssert.AreEqual(new[] { "683 True", "340 True" },
-            File.ReadAllLines(Path.Combine(Output, "RoomBadgeFit.txt")));
+    public void GuestRefreshAfterOfficialMapRepairLetsTheHostReceiveReadyWithoutRestart()
+    {
+        var lines = File.ReadAllLines(Path.Combine(Output, "GuestMapRepair.txt"));
+        CollectionAssert.AreEqual(new[]
+        {
+            "MapMismatch False READY 0 2 0 2", "None False READY 0 2 0 0", "Island 2", "None True READY 1 2 0 0"
+        }, lines, string.Join(Environment.NewLine, lines));
+    }
+
+    [TestMethod]
+    public void LongestBlockerAndPingStayWithinTheNameCardAtBothRoomWidths()
+    {
+        var design = Read("RoomGuest");
+        foreach (int width in new[] { 683, 340 })
+        {
+            var layout = width == 683 ? design : Read("RoomGuest", ".340");
+            Assert.AreEqual(width, layout.Width, 0.001);
+            double scale = width / 683d;
+            Assert.AreEqual(121 * scale, layout.Height, 0.001);
+            Box Part(string id)
+            {
+                var box = layout.Parts[id];
+                var normalized = new Box(box.X / scale, box.Y / scale, box.Width / scale, box.Height / scale);
+                var expected = design.Parts[id];
+                Assert.AreEqual(expected.X, normalized.X, 0.001, id);
+                Assert.AreEqual(expected.Y, normalized.Y, 0.001, id);
+                Assert.AreEqual(expected.Width, normalized.Width, 0.001, id);
+                Assert.AreEqual(expected.Height, normalized.Height, 0.001, id);
+                return normalized;
+            }
+            var card = Part("NameCard");
+            var badge = Part("RoomReadiness");
+            var ping = Part("RoomPing");
+            Assert.IsTrue(badge.X + badge.Width <= ping.X);
+            foreach (var part in new[] { badge, ping })
+            {
+                Assert.IsTrue(part.Width > 0 && part.Height > 0);
+                Assert.IsTrue(part.X >= card.X && part.X + part.Width <= card.X + card.Width);
+                Assert.IsTrue(part.Y >= card.Y && part.Y + part.Height <= card.Y + card.Height);
+            }
+        }
+    }
 
     [TestMethod]
     public void ReadOnlyGuestSeatShowsBlockerAndAdviceUntilTheIssueClears()
@@ -154,6 +193,11 @@ public class PlayerSlotRowTests : VerifyBase
             ImageSnapshot.Verify(TestContext, Path.Combine(Output, name + ".png"));
     }
 
+    [TestMethod]
+    public async Task RoomGuestLayoutMatchesDesign() =>
+        await VerifyFile(Path.Combine(Output, "PlayerSlotRow.RoomGuest.json"))
+            .UseDirectory("Snapshots").UseFileName("PlayerSlotRow.RoomGuest").DisableDiff();
+
     private record Box(double X, double Y, double Width, double Height);
     private record Layout(double Width, double Height, Dictionary<string, Box> Parts);
 
@@ -164,6 +208,7 @@ public class PlayerSlotRowTests : VerifyBase
     [DataRow("Human")]
     [DataRow("Bot")]
     [DataRow("Empty")]
+    [DataRow("RoomGuest")]
     public void FramesKeepPsdOverhang(string state)
     {
         var design = Read(state);
