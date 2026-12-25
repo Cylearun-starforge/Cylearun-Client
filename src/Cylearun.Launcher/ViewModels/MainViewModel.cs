@@ -659,8 +659,9 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Func<bool> _hasGameProcess;
 
     public MainViewModel(bool offline = false, ComponentUpdateService? updates = null, SupportLog? support = null,
-        SettingsService? settingsService = null, Func<bool>? hasGameProcess = null)
+        SettingsService? settingsService = null, Func<bool>? hasGameProcess = null, MatchHistoryService? history = null)
     {
+        if (history != null) _history = history;
         _hasGameProcess = hasGameProcess ?? HasRunningGameProcess;
         LocalSupport = support;
         SuppressAutoConnect = offline;
