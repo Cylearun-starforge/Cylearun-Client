@@ -18,6 +18,7 @@ public sealed class CnCNetRoomSession
     internal int PreviousGame { get; set; }
     public GameMapInfo? VerifiedMap { get; internal set; }
     internal RoomReadyBlocker LocalBlocker { get; set; }
+    internal RoomReadyBlocker ReportedBlocker { get; set; }
     internal string ReadySuffix => UsesFullOptions ? $" {RulesRevision} {PreviousGame} {(byte)LocalBlocker}" : "";
 
     internal bool TryReadStatus(string payload, out bool ready, out RoomReadyBlocker blocker)
@@ -653,8 +654,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 owner.RulesRevision != snapshot.RulesRevision || owner.PreviousGame != snapshot.PreviousGame) return;
             var local = owner.Slots.FirstOrDefault(s => s.IsLocalPlayer);
             if (local == null) return;
-            bool changed = owner.LocalBlocker != blocker;
-            if (!changed && owner.VerifiedMap == map) return;
+            bool report = owner.ReportedBlocker != blocker;
+            if (!report && owner.LocalBlocker == blocker && owner.VerifiedMap == map) return;
             owner.VerifiedMap = map;
             owner.LocalBlocker = local.ReadyBlocker = blocker;
             if (blocker != RoomReadyBlocker.None)
@@ -663,7 +664,11 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 local.IsReady = false;
             }
             snapshot = owner.Snapshot();
-            if (changed) notify = SendReadyAsync(snapshot);
+            if (report)
+            {
+                owner.ReportedBlocker = blocker;
+                notify = SendReadyAsync(snapshot);
+            }
         }
         RoomStateChanged?.Invoke(snapshot);
         await notify.ConfigureAwait(false);
@@ -686,6 +691,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     public async Task SetGuestReadyAsync(RoomLaunchReadiness? ready)
     {
         CnCNetRoomSession session;
+        Task notice;
         lock (gate)
         {
             var current = active ?? throw new InvalidOperationException("No room.");
@@ -704,9 +710,10 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             current.LocalReady = ready;
             foreach (var slot in current.Slots.Where(x => x.IsLocalPlayer)) slot.IsReady = current.IsReady;
             session = current.Snapshot();
+            notice = SendReadyAsync(session);
         }
         RoomStateChanged?.Invoke(session);
-        try { await SendReadyAsync(session).ConfigureAwait(false); }
+        try { await notice.ConfigureAwait(false); }
         catch
         {
             lock (gate)
@@ -1086,7 +1093,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
 
         CnCNetRoomSession session;
         LaunchData? launch = null;
-        bool cancelReady = false;
+        Task? cancelReadyNotice = null;
         bool probeGuest = false;
         bool syncSeats = false;
         bool rejectedSeat = false;
@@ -1177,12 +1184,18 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                     ResolveTunnel(active.Room, tunnels);
                     // The host can revoke but never grant local readiness. A → B → A may
                     // have been coalesced into a single snapshot for the original map.
-                    cancelReady = active.LocalReady != null && (!active.LocalReady.Matches(active) ||
+                    bool cancelReady = active.LocalReady != null && (!active.LocalReady.Matches(active) ||
                         ((launchId == 0 || active.UsesFullOptions) && !slots.Any(s => s.IsLocalPlayer && s.IsReady)));
-                    if (cancelReady) active.LocalReady = null;
+                    if (cancelReady)
+                    {
+                        active.LocalReady = null;
+                        cancelReadyNotice = SendReadyAsync(active);
+                    }
                     foreach (var s in slots.Where(s => s.IsLocalPlayer))
                     {
                         s.IsReady = active.IsReady;
+                        // A host edit may have overtaken a report for the previous revision.
+                        if (probeGuest) active.ReportedBlocker = s.ReadyBlocker;
                         if (readinessCatalog != null) s.ReadyBlocker = active.LocalBlocker;
                     }
                     if (state.LaunchId > 0 && active.MatchOptions != null)
@@ -1229,7 +1242,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         RoomStateChanged?.Invoke(session);
         if (syncSeats) await SendStateAsync(session).ConfigureAwait(false);
         if (probeGuest) _ = ObserveAsync(ProbeGuestAsync());
-        if (cancelReady) await SendReadyAsync(session).ConfigureAwait(false);
+        if (cancelReadyNotice != null) await cancelReadyNotice.ConfigureAwait(false);
         if (launch == null) return;
         try
         {
@@ -1327,6 +1340,9 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 !names.SetEquals(active.Slots.Where(s => s.State == SlotState.Human).Select(s => s.Username)))
                 throw new InvalidOperationException("房间成员已变更，请确认后重新开始。");
             RoomLaunchReadiness.RequireGuests(CurrentNick, active.Slots);
+            if (active.UsesFullOptions && (active.Tunnel == null || launch.Tunnel == null ||
+                active.Tunnel.Version != launch.Tunnel.Version || !IgnoreCase.Equals(active.Tunnel.EndpointKey, launch.Tunnel.EndpointKey)))
+                throw new InvalidOperationException("房间中继已失效，请刷新中继列表或更换中继后重新开始。");
         }
     }
 
@@ -1337,8 +1353,6 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         var session = RequireRoom(true);
         if (session.UsesFullOptions && (options != session.MatchOptions || map?.DisplayName != session.Room.MapName))
             throw new InvalidOperationException("地图或对局规则与房间快照不一致，请重新同步后开始。");
-        var tunnel = session.Tunnel ?? Tunnels.FirstOrDefault(t => t.Version == 3 && t.PingMs > 0)
-            ?? throw new InvalidOperationException("No reachable V3 tunnel.");
         if (slots.Count > 8) throw new ArgumentOutOfRangeException(nameof(slots));
         session.Slots = slots.Select(s => s.Copy()).ToArray();
         var humans = session.Slots.Where(s => s.State == SlotState.Human).ToArray();
@@ -1347,6 +1361,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             names.Length > session.Room.MaxPlayers || names.Any(n => n.Any(c => char.IsControl(c) || c == ';')))
             throw new InvalidOperationException("Use unique IRC nicknames for all human players.");
         ValidateHostedLaunch(session, ct);
+        var tunnel = session.Tunnel ?? Tunnels.FirstOrDefault(t => t.Version == 3 && t.PingMs > 0)
+            ?? throw new InvalidOperationException("No reachable V3 tunnel.");
         foreach (var human in humans) human.IsReady = !IgnoreCase.Equals(human.Username, CurrentNick);
         session.Tunnel = tunnel;
         session.Room.TunnelAddress = tunnel.EndpointKey;

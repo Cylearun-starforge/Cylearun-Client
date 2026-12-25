@@ -309,6 +309,46 @@ public sealed class RoomMapLobbyTests
     }
 
     [TestMethod]
+    public async Task AStatusOvertakenByANewerSnapshotIsReportedForTheCurrentRevision()
+    {
+        using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+        await _guest.RefreshReadinessMapsAsync("", Array.Empty<GameMapInfo>());
+        await PrepareRulesRoom(new());
+        var late = await ReadGuestNotice(input, "LCREADY");
+        StringAssert.EndsWith(late, "LCREADY 0 2 0 1\u0001");
+        await _host.BroadcastRoomStateAsync(_host.ActiveRoom!.Slots, "世仇", new GameMatchOptions(), NewMap);
+        await RelayGuestNotice(late);
+        Assert.AreEqual(RoomReadyBlocker.None, _host.ActiveRoom.Slots.Single(s => s.Username == "Bob").ReadyBlocker);
+        await DeliverState(await ReadNotice("LCMP"));
+        var current = await ReadGuestNotice(input, "LCREADY");
+        StringAssert.EndsWith(current, "LCREADY 0 3 0 1\u0001");
+        await RelayGuestNotice(current);
+        Assert.AreEqual(RoomReadyBlocker.MissingMap, _host.ActiveRoom.Slots.Single(s => s.Username == "Bob").ReadyBlocker);
+    }
+
+    [TestMethod]
+    public async Task HostCannotSilentlySwitchToADifferentRelayAtLaunch()
+    {
+        var options = new GameMatchOptions();
+        await PrepareRulesRoom(options);
+        using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+        await _guest.ToggleReadyAsync();
+        await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY 1"));
+        using var other = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        _directory.Entry = $"{other.Client.LocalEndPoint};Test;XX;Local;0;0;8;1;0;0;3;0";
+        var refresh = _host.RefreshTunnelsAsync(ct: Token);
+        var ping = await other.ReceiveAsync(Token);
+        await other.SendAsync(ping.Buffer, ping.RemoteEndPoint, Token);
+        await refresh;
+        Assert.IsNull(_host.ActiveRoom!.Tunnel);
+        var error = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+            _host.LaunchHostedMatchAsync(_host.ActiveRoom.Slots, options, new GameMapInfo { DisplayName = "冰天雪地" }, ct: Token));
+        StringAssert.Contains(error.Message, "中继");
+        await _host.ChangeTunnelAsync(_host.Tunnels.Single());
+        Assert.IsFalse(_host.ActiveRoom.Slots.Single(s => s.Username == "Bob").IsReady);
+    }
+
+    [TestMethod]
     public async Task TunnelRefreshRevokesReadinessAndRestoringTheRelayRequiresANewReadyClick()
     {
         var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
