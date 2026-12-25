@@ -97,7 +97,7 @@
                     </Canvas>
                     <StackPanel Canvas.Left="24" Canvas.Top="63" Orientation="Horizontal" TextElement.FontSize="19"
                                 Visibility="{Binding IsRoomSlot, Converter={StaticResource BoolToVis}}">
-                        <TextBlock>
+                        <TextBlock AutomationProperties.AutomationId="RoomReadiness" ToolTipService.ShowOnDisabled="True">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Setter Property="Text" Value="未准备"/>
@@ -106,6 +106,11 @@
                                         <DataTrigger Binding="{Binding Model.IsReady}" Value="True">
                                             <Setter Property="Text" Value="已准备"/>
                                             <Setter Property="Foreground" Value="#73F3BB"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsReadyBlocked}" Value="True">
+                                            <Setter Property="Text" Value="{Binding ReadyBlockerBadge}"/>
+                                            <Setter Property="ToolTip" Value="{Binding ReadyBlockerHint}"/>
+                                            <Setter Property="Foreground" Value="#FF9985"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding IsHost}" Value="True">
                                             <Setter Property="Text" Value="房主"/>
