@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.RegularExpressions;
+using Cylearun.Core.Ini;
 
 namespace Cylearun.Core.Services;
 
@@ -8,50 +10,90 @@ internal sealed class SkirmishLogs
     private readonly SkirmishLog? _engine;
     private readonly SkirmishLog? _syringe;
     private readonly HashSet<string>? _previousCrashes;
+    private readonly MatchStatistics _statistics;
 
-    public SkirmishLogs(string gameDirectory)
+    public SkirmishLogs(string gameDirectory, IniDocument spawn)
     {
+        _statistics = new MatchStatistics(gameDirectory, spawn);
         _debugDirectory = Path.Combine(gameDirectory, "debug");
         _engine = SkirmishLog.Capture(Path.Combine(_debugDirectory, "debug.log"));
         _syringe = SkirmishLog.Capture(Path.Combine(gameDirectory, "syringe.log"));
         _previousCrashes = CrashReports();
     }
 
-    public SkirmishOutcome ReadOutcome()
+    public MatchConclusion ReadOutcome(int wrapperExitCode, TimeSpan duration)
     {
-        // Syringe prints "Exiting on success" even after a fatal child exception.
         string engine = _engine?.ReadNewText() ?? "";
         string syringe = _syringe?.ReadNewText() ?? "";
-        if (engine.Contains("Exception handler fired!") ||
-            (_previousCrashes != null && CrashReports()?.Except(_previousCrashes).Any() == true))
-            return SkirmishOutcome.Crashed;
-
+        var saw = LastNumber(engine, "SawCompletion=", out int result);
+        if (saw is not (0 or 1)) saw = null;
+        var frame = LastNumber(engine, "Processing EXIT event on frame ", out int exit);
+        int disconnect = engine.LastIndexOf("Disconnect_Gracefully", StringComparison.Ordinal);
         int loopEnd = engine.LastIndexOf("Game loop finished.", StringComparison.Ordinal);
-        const string childExit = "SyringeDebugger::Run: Done with exit code ";
-        int fault = syringe.LastIndexOf(childExit + "C000", StringComparison.Ordinal);
-        if (fault < 0)
-            return loopEnd >= 0 ? SkirmishOutcome.Exited : SkirmishOutcome.Unknown;
+        bool cy = loopEnd >= 0 && engine.LastIndexOf("Closing log file on request 111", StringComparison.Ordinal) > loopEnd;
+        bool lc = saw != null && frame != null && result < exit && exit < disconnect && disconnect < loopEnd;
 
-        // Only the observed shutdown sequence identifies the phase of the crash.
-        bool closedAfterLoop = loopEnd >= 0 &&
-            engine.LastIndexOf("Closing log file on request 111", StringComparison.Ordinal) > loopEnd;
-        bool accessViolation = syringe.AsSpan(fault).StartsWith(childExit + "C0000005 (3221225477).", StringComparison.Ordinal);
-        bool wrapperReturned = syringe.LastIndexOf("WinMain: Exiting on success.", StringComparison.Ordinal) > fault;
-        return (closedAfterLoop || CompletedLightConeExit(engine, loopEnd)) && accessViolation && wrapperReturned
-            ? SkirmishOutcome.CrashedDuringShutdown
-            : SkirmishOutcome.Crashed;
+        // Syringe prints "Exiting on success" even after a fatal child exception.
+        var (fault, accessViolation) = ChildExit(syringe);
+        bool shutdown = (cy || lc) && accessViolation;
+        var report = _previousCrashes == null ? null : CrashReports()?.Except(_previousCrashes).MaxBy(path => path);
+        if (wrapperExitCode != 0 || report != null || engine.Contains("Exception handler fired!") || (fault && !shutdown))
+        {
+            var snapshot = report == null ? null : SkirmishLog.Capture(report)?.Tail;
+            return new(SkirmishOutcome.Crashed, duration, saw, frame, false, null,
+                SummarizeCrash(snapshot) ?? SummarizeCrash(engine) ?? SummarizeCrash(syringe));
+        }
+        if (loopEnd < 0) return new(SkirmishOutcome.Unknown, duration, saw, frame, false, null);
+        return new(SkirmishOutcome.Exited, duration, saw, frame, shutdown, saw == 0 ? "主动退出" : _statistics.Result());
     }
 
-    // LC 0.9.01.06 can stop after resetting the message list, before the CY log-close marker.
-    private static bool CompletedLightConeExit(string engine, int loopEnd)
+    private static (bool Fault, bool AccessViolation) ChildExit(string syringe)
     {
-        if (loopEnd < 0) return false;
-        int result = engine.LastIndexOf("SawCompletion=", StringComparison.Ordinal);
-        int exit = engine.LastIndexOf("Processing EXIT event on frame ", StringComparison.Ordinal);
-        int disconnect = engine.LastIndexOf("Disconnect_Gracefully", StringComparison.Ordinal);
-        return result >= 0 && engine.AsSpan(result).StartsWith("SawCompletion=1", StringComparison.Ordinal)
-            && result < exit && exit < disconnect && disconnect < loopEnd
-            && engine.LastIndexOf("MessageListClass::Init(Width:", StringComparison.Ordinal) > loopEnd;
+        const string marker = "SyringeDebugger::Run: Done with exit code ";
+        int exit = syringe.LastIndexOf(marker, StringComparison.Ordinal);
+        if (exit < 0) return (false, false);
+        var code = syringe.AsSpan(exit + marker.Length);
+        if (code.StartsWith("0 (0).", StringComparison.Ordinal)) return (false, false);
+        if (syringe.LastIndexOf("WinMain: Exiting on success.", StringComparison.Ordinal) < exit)
+            return (true, false);
+
+        // LC may report 1 directly after the fatal exception. Earlier first-chance
+        // exceptions are routinely handled, so only inspect the preceding line.
+        if (code.StartsWith("1 (1).", StringComparison.Ordinal))
+        {
+            int line = syringe.LastIndexOf('\n', exit);
+            if (line < 0) return (true, false);
+            var previous = syringe.AsSpan(0, line).TrimEnd();
+            return (true, previous[(previous.LastIndexOf('\n') + 1)..].Contains(
+                "SyringeDebugger::HandleException: Exception (Code: 0xC0000005 at ", StringComparison.Ordinal));
+        }
+        return (true, code.StartsWith("C0000005 (3221225477).", StringComparison.Ordinal));
+    }
+
+    // Keep only the address and a module basename/offset, never a path or free-form log text.
+    private static string? SummarizeCrash(string? tail)
+    {
+        if (string.IsNullOrEmpty(tail)) return null;
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        var address = Regex.Match(tail,
+            @"\b(?:EIP\s*[:=]|(?:Exception|Code:)\s+(?:0x)?[0-9a-f]{8}\s+at|instruction at)\s*(?:0x)?([0-9a-f]{8})\b",
+            options | RegexOptions.RightToLeft);
+        if (!address.Success) return null;
+        // Only an adjacent module can describe this instruction. Later stack frames are callers.
+        var module = Regex.Match(tail[(address.Index + address.Length)..],
+            @"\A[ \t]*(?:\r?\n[ \t]*)?(?:in |module[:=][ \t]*)?[\[(]?(?:[a-z]:[\\/][^\r\n]*[\\/])?" +
+            @"([a-z0-9_.-]{1,64}\.(?:exe|dll|yrp)[ \t]{0,4}\+[ \t]{0,4}(?:0x)?[0-9a-f]{1,8}\b)", options);
+        return "0x" + address.Groups[1].Value + (module.Success ? " " + module.Groups[1].Value : "");
+    }
+
+    private static int? LastNumber(string text, string marker, out int index)
+    {
+        index = text.LastIndexOf(marker, StringComparison.Ordinal);
+        if (index < 0) return null;
+        var tail = text.AsSpan(index + marker.Length);
+        int length = 0;
+        while (length < tail.Length && tail[length] is >= '0' and <= '9') length++;
+        return int.TryParse(tail[..length], out int number) ? number : null;
     }
 
     private HashSet<string>? CrashReports()

@@ -54,14 +54,8 @@ public sealed partial class MainViewModel
     private async Task PlayMatchAsync(Func<LaunchResult> launchMatch, string mapName, string mode,
         string faction, bool raid = false, bool network = false, IDisposable? bridge = null)
     {
-        void ReportFailure(string message)
-        {
-            StatusMessage = message;
-            if (network) LobbyError = message;
-        }
-
         _skirmishRunning = true;
-        var window = Application.Current.MainWindow;
+        bool closeLauncher = false;
         try
         {
             var started = DateTimeOffset.Now;
@@ -70,77 +64,96 @@ public sealed partial class MainViewModel
             if (!launch.Launched || launch.Completion == null)
             {
                 LocalSupport?.Record(SupportEvent.GameLaunchFailed);
-                ReportFailure("游戏未能启动，请检查《虚幻》整合包。");
+                ReportMatchFailure(network, "游戏未能启动，请检查《虚幻》整合包。");
                 return;
             }
             LocalSupport?.Record(SupportEvent.GameStarted);
-            // The in-process V3 bridge must survive until the game exits.
-            if (!network && Settings.CloseAfterLaunch)
-            {
-                Application.Current.Shutdown();
-                return;
-            }
-
-            window.Hide();
-            var outcome = await launch.Completion;
-            LocalSupport?.RecordOutcome(outcome);
-            if (outcome == SkirmishOutcome.CrashedDuringShutdown)
-            {
-                StatusMessage = "对局已结束。游戏在退出时发生异常，本局未计入作战记录。";
-                return;
-            }
-            if (outcome != SkirmishOutcome.Exited)
-            {
-                ReportFailure(outcome switch
-                {
-                    SkirmishOutcome.Crashed => "游戏异常退出。已保留本局设置，可以重新开始。",
-                    _ => "游戏已退出，未能确认本局结果。"
-                });
-                return;
-            }
-            StatusMessage = network ? "联机对局已结束。" :
-                raid ? "已返回突袭演练房间。" : "已返回遭遇战，可以再次开始。";
-            try
-            {
-                _history.Add(new MatchRecordEntry
-                {
-                    MapName = mapName, Mode = mode,
-                    FactionName = faction, Result = "已退出",
-                    TimestampIso = started.ToString("O")
-                });
-                RefreshRecords();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
-                StatusMessage = "已返回房间，作战记录保存失败。";
-            }
+            closeLauncher = await CompleteMatchAsync(launch.Completion, mapName, mode, faction, started, raid, network);
         }
         catch (InvalidOperationException ex)
         {
             LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
-            ReportFailure(ex.Message);
+            ReportMatchFailure(network, ex.Message);
         }
         catch (FileNotFoundException ex)
         {
             LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
-            ReportFailure("游戏文件或所选地图缺失，请检查《虚幻》整合包。");
+            ReportMatchFailure(network, "游戏文件或所选地图缺失，请检查《虚幻》整合包。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException)
         {
             LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
-            ReportFailure("启动失败，请检查游戏文件是否完整、可写且未被占用。");
+            ReportMatchFailure(network, "启动失败，请检查游戏文件是否完整、可写且未被占用。");
         }
         finally
         {
             bridge?.Dispose();
             _skirmishRunning = false;
-            if (!window.IsVisible && !window.Dispatcher.HasShutdownStarted)
+            if (closeLauncher) Application.Current.Shutdown();
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private void ReportMatchFailure(bool network, string message)
+    {
+        StatusMessage = message;
+        if (network) LobbyError = message;
+    }
+
+    // Only request launcher shutdown after a successful local settlement. Network
+    // games keep the room open, and failures need the launcher to display them.
+    public async Task<bool> CompleteMatchAsync(Task<MatchConclusion> completion, string mapName, string mode,
+        string faction, DateTimeOffset started, bool raid = false, bool network = false)
+    {
+        var window = Application.Current.MainWindow;
+        bool closeLauncher = false;
+        window.Hide();
+        try
+        {
+            var conclusion = await completion;
+            var record = conclusion.ToRecord(mapName, mode, faction, started);
+            bool saved = ReportMatch(conclusion, record, raid, network);
+            closeLauncher = saved && !network && Settings.CloseAfterLaunch;
+            return closeLauncher;
+        }
+        finally
+        {
+            if (!closeLauncher && !window.IsVisible && !window.Dispatcher.HasShutdownStarted)
             {
                 window.Show();
-                window.Activate();
+                if (window.ShowActivated) window.Activate();
             }
-            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private bool ReportMatch(MatchConclusion conclusion, MatchRecordEntry? record, bool raid, bool network)
+    {
+        if (conclusion.SilentShutdownFault)
+            LocalSupport?.Record(SupportEvent.GameCrashedDuringShutdown);
+        else
+            LocalSupport?.RecordOutcome(conclusion.Outcome);
+        if (record == null)
+        {
+            ReportMatchFailure(network, conclusion.Outcome switch
+            {
+                SkirmishOutcome.Crashed => "游戏异常退出。已保留本局设置，可以重新开始。",
+                _ => "游戏已退出，未能确认本局结果。"
+            });
+            return false;
+        }
+        StatusMessage = network ? "联机对局已结束。" :
+            raid ? "已返回突袭演练房间。" : "已返回遭遇战，可以再次开始。";
+        try
+        {
+            _history.Add(record);
+            RefreshRecords();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
+            StatusMessage = "已返回房间，作战记录保存失败。";
+            return false;
         }
     }
 }
