@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Cylearun.Core.Net.CnCNet;
 
 namespace Cylearun.Core.Services;
 
@@ -9,10 +8,12 @@ public enum MatchKind { Skirmish, Multiplayer, Raid, Campaign, Save }
 public sealed record MatchDiagnostics(bool LightCone, MatchKind Kind, string Map, string MapId, string Mode,
     IReadOnlyList<string> Players, string Room = "", string Tunnel = "", int Protocol = 0, int PingMs = -1)
 {
-    internal string Fields(SupportRedactor redactor)
+    internal const string VersionPattern = @"(?:-|[vV]?[0-9][0-9A-Za-z.+_-]{0,63})";
+
+    internal string Fields(SupportRedactor redactor, string version)
     {
         string Text(string value) => redactor.Quote(value, 256);
-        var version = CnCNetProtocol.RoomVersion(LightCone).Replace("LC-", "");
+        if (!Regex.IsMatch(version, @"\A" + VersionPattern + @"\z")) version = "-";
         var fields = $" engine={(LightCone ? "LC" : "CY")} engineVersion={version} match={Kind.ToString().ToLowerInvariant()}" +
             $" map={Text(Map)} mapId={Text(MapId)} mode={Text(Mode)} players={Text(string.Join(',', Players))}";
         if (Kind == MatchKind.Multiplayer)
@@ -28,7 +29,7 @@ public sealed class SupportMatch
     private const string Text = SupportRedactor.Quoted;
     private const string Crash = @"0x[0-9A-Fa-f]{8}(?: [A-Za-z0-9_.-]{1,64}\.(?i:exe|dll|yrp) {0,4}\+ {0,4}(?:0[xX])?[0-9A-Fa-f]{1,8})?";
     internal const string Pattern = @"(?: session=(?<id>[1-9][0-9]{0,16})(?:" +
-        @" engine=(?:LC|CY) engineVersion=[0-9.]+ match=(?:skirmish|multiplayer|raid|campaign|save)" +
+        @" engine=(?:LC|CY) engineVersion=" + MatchDiagnostics.VersionPattern + " match=(?:skirmish|multiplayer|raid|campaign|save)" +
         " map=" + Text + " mapId=" + Text + " mode=" + Text + " players=" + Text +
         "(?: room=" + Text + " tunnel=" + Text + @" protocol=(?:V[23]|-) pingMs=-?[0-9]+)?" +
         @"| mapSha1=(?:[a-fA-F0-9]{8}|-) ruleHash=(?:[a-fA-F0-9]{8}|-)" +

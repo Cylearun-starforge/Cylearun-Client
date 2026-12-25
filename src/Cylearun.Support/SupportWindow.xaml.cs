@@ -79,7 +79,7 @@ public partial class SupportWindow : Window
         MatchInfo.Text = $"对局 {id}";
         MatchInfo.Visibility = Visibility.Visible;
         var start = Regex.Match(text, @"(?m)^\S+ (\S+) GameLaunchRequested v=2 channel=(\w+) session=" + id +
-            @" engine=(LC|CY) engineVersion=([0-9.]+) match=(\w+) ");
+            @" engine=(LC|CY) engineVersion=(\S+) match=(\w+) ");
         if (!start.Success) return;
         var mode = start.Groups[5].Value switch
         {

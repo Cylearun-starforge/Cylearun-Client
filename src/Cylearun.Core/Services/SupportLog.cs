@@ -79,7 +79,15 @@ public sealed class SupportLog
     private readonly string _channel;
     private SupportRedactor _redactor = new();
     internal SupportRedactor Redactor => _redactor;
-    public string? GameDirectory { set => _redactor = new SupportRedactor(value); }
+    private string? _gameDirectory;
+    public string? GameDirectory
+    {
+        set
+        {
+            _gameDirectory = value;
+            _redactor = new SupportRedactor(value);
+        }
+    }
     private bool _crashRecorded;
     private string Current => Path.Combine(_directory, "current.log");
     private string Previous => Path.Combine(_directory, "previous.log");
@@ -146,6 +154,9 @@ public sealed class SupportLog
 
     public SupportMatch? BeginMatch(MatchDiagnostics match)
     {
+        var directory = _gameDirectory;
+        string version = "-";
+        if (!string.IsNullOrWhiteSpace(directory)) TryIO(() => version = InstalledVersions.ReadGame(directory));
         SupportMatch? session = null;
         WithLogLock(() =>
         {
@@ -160,7 +171,7 @@ public sealed class SupportLog
                             id = Math.Max(id, prior + 1);
                 });
             session = new SupportMatch(this, id);
-            Append(SupportEvent.GameLaunchRequested, $" session={id}" + match.Fields(_redactor), null);
+            Append(SupportEvent.GameLaunchRequested, $" session={id}" + match.Fields(_redactor, version), null);
         });
         return session;
     }

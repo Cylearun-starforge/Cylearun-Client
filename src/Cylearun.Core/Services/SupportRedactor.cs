@@ -13,10 +13,13 @@ internal sealed class SupportRedactor
     private static readonly Regex UserInfo = Pattern(@"(?<=://)[^\s/@]+@");
     // An untrusted password may itself contain quotes, spaces, & or ;. Stop at the first
     // credential in this free-text value. Other structured values are checked independently.
+    private const string CredentialPrefix =
+        @"(?:(?:(?:join|new)[-_ ]?)?room|join|custom|channel|irc|user|access|refresh|auth|api|client|session)[-_ ]?";
     private static readonly Regex Credentials = Pattern(
-        @"(?<![a-z0-9])[-/""']*(?:(?:(?:(?:join|new)[-_ ]?)?room|join|channel|irc|user|access|refresh|auth|api|client|session)?[-_ ]?" +
-        @"(?:password|passwd|passphrase|pass|pwd|key|token|secret|credentials?)|authorization|bearer|cookie|房间密码|密码|口令|凭据)" +
-        @"[""']?(?:\s*[:=：]|\s+).*|\bJOIN\s+#\S+\s+.+|(?<![\w.+-])[\w.+-]+@[\w.-]+:\s*.+");
+        @"(?<![a-z0-9])[-/""']*(?:(?:" + CredentialPrefix + @")?(?:password|passwd|passphrase|pass|pwd|token|secret|credentials?)" +
+        @"|" + CredentialPrefix + @"key|key(?=\s*=|[""']\s*:)|authorization|bearer|cookie|房间密码|密码|口令|凭据)" +
+        @"[""']?(?:\s*[:=：]|\s+).*|\bJOIN\s+#\S+\s+.+" +
+        @"|\bMODE\s+#\S+\s+[-+a-z]*k[-+a-z]*\s+.+|(?<![\w.+-])[\w.+-]+@[\w.-]+:\s*.+");
     private static readonly Regex[] Profiles = new[]
     {
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),

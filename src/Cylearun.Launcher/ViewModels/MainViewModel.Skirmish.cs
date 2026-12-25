@@ -50,7 +50,7 @@ public sealed partial class MainViewModel
         var slots = raid ? RaidSlots : SkirmishSlots;
         var mode = GameModeCatalog.CatalogId(raid ? GameMatchOptions.TraditionalMode : OptGameMode);
         var session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, raid ? MatchKind.Raid : MatchKind.Skirmish,
-            map?.IsOfficial == false ? "自定义地图" : map?.DisplayName ?? "", map?.IsOfficial == true ? map.Id : "-", mode,
+            map == null ? "" : RoomMapFile.PublicNameOf(map), map?.IsOfficial == true ? map.Id : "-", mode,
             slots.Where(s => s.IsHuman).Select(s => s.Model.DisplayName).ToArray()));
         return PlayMatchAsync(() => PrepareSkirmish(preview: false, raid), map?.DisplayName ?? "",
             raid ? "突袭演练" : mode, LocalFaction(slots), session, raid: raid);

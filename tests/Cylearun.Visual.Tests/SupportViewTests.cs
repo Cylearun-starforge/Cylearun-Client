@@ -7,6 +7,19 @@ namespace Cylearun.Visual.Tests;
 public class SupportViewTests
 {
     [TestMethod]
+    public void FailedCustomLaunchesDistinguishMapsWithoutUsingLocalFileNames()
+    {
+        var rows = File.ReadAllLines(Path.Combine(Output, "FailedCustomMaps.txt")).Skip(2).ToArray();
+        Assert.AreEqual(4, rows.Length);
+        StringAssert.Contains(rows[1], " GameLaunchFailed ");
+        StringAssert.Contains(rows[3], " GameLaunchFailed ");
+        string text = string.Join("\n", rows);
+        StringAssert.Contains(text, "map=\"自定义地图 0D47D2F4\"");
+        StringAssert.Contains(text, "map=\"自定义地图 6D620A68\"");
+        Assert.IsFalse(text.Contains("private-"));
+    }
+
+    [TestMethod]
     public void MissingGameStillReportsOneCorrelatedLaunchAttempt()
     {
         var rows = File.ReadAllLines(Path.Combine(Output, "FailedMatch.txt"));
@@ -40,7 +53,9 @@ public class SupportViewTests
         var rows = File.ReadAllLines(Path.Combine(Output, "StructuredReport.txt"));
         Assert.AreEqual(5, rows.Length);
         Assert.AreEqual("2026-12-23T16:31:20.100Z 0.3.0 LauncherExited", rows[0]);
-        StringAssert.Contains(rows[1], "match=multiplayer");
+        StringAssert.Contains(rows[1], "engineVersion=v0.4.2.01.Develop match=multiplayer");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(Output, "MatchInfo.txt")),
+            "联机房间   ·   LC v0.4.2.01.Develop   ·   开发者版 0.5.0-dev.1");
         StringAssert.Contains(rows[2], "mapSha1=12ae9564");
         StringAssert.Contains(rows[3], "0x006847A2 gamemd.exe+0x2847A2");
         StringAssert.Contains(rows[4], @"读取 <GAME>\Maps\siege.map 失败，无法写入 <USER>\Cache\room.ini。");

@@ -19,7 +19,7 @@ public sealed class RoomMapFile : IDisposable
     // Custom DisplayName may be the private filename. Group same-title revisions
     // by the authored name, using the file digest only for unnamed maps. The
     // full SHA-1 still decides whether a candidate is safe to launch.
-    internal static string PublicNameOf(GameMapInfo map)
+    public static string PublicNameOf(GameMapInfo map)
     {
         if (map.IsOfficial) return map.DisplayName;
         var digest = map.AuthoredTitleSha256 ?? map.SourceSha256;

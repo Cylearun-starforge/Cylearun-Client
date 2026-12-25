@@ -18,6 +18,59 @@ public sealed class SupportLogTests
     public void Cleanup() => Directory.Delete(_root, recursive: true);
 
     [TestMethod]
+    public void Match_ReadsEachInstalledGameVersionAndRejectsFreeText()
+    {
+        var game = Directory.CreateDirectory(Path.Combine(_root, "External Engine")).FullName;
+        var log = OpenLog();
+        log.GameDirectory = game;
+        var match = new MatchDiagnostics(true, MatchKind.Raid, "冰原", "ice", "传统", new[] { "Nova" });
+        foreach (var version in new[] { "v0.4.2.01.Develop", "v0.4.2.05.D", @"C:\Users\Alice\password=example" })
+        {
+            File.WriteAllText(Path.Combine(game, "version"), "[DTA]\nVersion=" + version + "\n[FileVersions]\nVersion=bad");
+            log.BeginMatch(match);
+        }
+        var rows = File.ReadAllLines(Path.Combine(LogDirectory, "current.log"));
+        Assert.AreEqual(3, rows.Length);
+        StringAssert.Contains(rows[0], "engine=LC engineVersion=v0.4.2.01.Develop match=raid");
+        StringAssert.Contains(rows[1], "engine=LC engineVersion=v0.4.2.05.D match=raid");
+        StringAssert.Contains(rows[2], "engine=LC engineVersion=- match=raid");
+        Assert.IsFalse(rows[2].Contains("Alice") || rows[2].Contains("example"));
+        Assert.AreEqual(3, OpenLog().CaptureReport().LineCount);
+    }
+
+    [TestMethod]
+    public void Record_PreservesDuplicateKeyErrorButStripsRoomKeyParameters()
+    {
+        const string message = "An item with the same key has already been added. Key: Map";
+        var log = OpenLog();
+        log.Record(SupportEvent.GameLaunchFailed, new ArgumentException(message));
+        log.Record(SupportEvent.GameLaunchFailed, new ArgumentException("连接失败 --roomKey example"));
+        var preview = log.CaptureReport();
+        StringAssert.Contains(preview.Text, message);
+        Assert.IsFalse(preview.Text.Contains("example"));
+    }
+
+    [DataTestMethod]
+    [DataRow("customPassword=example")]
+    [DataRow("MODE #room +ntkl example 8")]
+    public void Record_FiltersRoomKeysOnDiskAndEditedExportWithoutHidingDictionaryErrors(string credentials)
+    {
+        const string message = "The given key 'Map' was not present in the dictionary.";
+        var log = OpenLog();
+        log.Record(SupportEvent.GameLaunchFailed, new IOException("连接失败 " + credentials));
+        log.Record(SupportEvent.GameLaunchFailed, new IOException(message));
+        var file = Path.Combine(LogDirectory, "current.log");
+        var rows = File.ReadAllLines(file);
+        Assert.IsFalse(rows[0].Contains("example"), rows[0]);
+        StringAssert.Contains(rows[1], message);
+        File.WriteAllText(file, rows[1].Replace(message, "连接失败 " + credentials));
+        var report = log.CaptureReport();
+        Assert.IsTrue(report.TryExport(Report));
+        StringAssert.EndsWith(report.Text, "message=\"连接失败 \"" + Environment.NewLine);
+        Assert.IsFalse(File.ReadAllText(Report).Contains("example"));
+    }
+
+    [TestMethod]
     public void Rotation_ArchivesTheLastWholeRowsOfAnOversizedDamagedLogAndResumes()
     {
         Directory.CreateDirectory(LogDirectory);
@@ -111,10 +164,10 @@ public sealed class SupportLogTests
         Assert.IsTrue(Session(rows[1]) > Session(rows[0]));
         foreach (int i in new[] { 2, 3, 4 }) Assert.AreEqual(Session(rows[0]), Session(rows[i]));
         Assert.AreEqual(Session(rows[1]), Session(rows[5]));
-        StringAssert.Contains(rows[0], "engine=LC engineVersion=0.9.01.06 match=multiplayer");
+        StringAssert.Contains(rows[0], "engine=LC engineVersion=- match=multiplayer");
         StringAssert.Contains(rows[0], "map=\"围困之都\" mapId=\"zz\" mode=\"传统\" players=\"Alice,Bob\"");
         StringAssert.Contains(rows[0], "room=\"#room42\" tunnel=\"上海一号\" protocol=V3 pingMs=37");
-        StringAssert.Contains(rows[1], "engine=CY engineVersion=8.37 match=skirmish");
+        StringAssert.Contains(rows[1], "engine=CY engineVersion=- match=skirmish");
         StringAssert.EndsWith(rows[2], "mapSha1=01234567 ruleHash=aaaaaaaa");
         StringAssert.Contains(rows[3], " GameExited ");
         StringAssert.EndsWith(rows[3], "exitFrame=336 durationMs=12345 SawCompletion=1 silentC0000005=1 result=\"胜利\"");

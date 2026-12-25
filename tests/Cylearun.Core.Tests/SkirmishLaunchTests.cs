@@ -436,6 +436,9 @@ class Fixture {
         var ini = SpawnIniBuilder.BuildMatchIni(slots, options, map, networkSession: new() { LocalPlayerName = "Host" });
         var launched = _launcher.LaunchSkirmish(ini, Settings, map);
         await launched.Completion!;
+        // Independent hashes of the unmodified Roads bytes and the CRLF dialog/header/preview/radar overlay.
+        Assert.AreEqual("adfcfd70d82e9c3b3df911cb9fa87fb20ecc1708", launched.MapSha1);
+        Assert.AreEqual("9ed3e27772c59bfecd09987e3c4a240f1021cd995d05c24a0801dbc87fb5c96f", launched.RuleHash);
         var file = IniDocument.LoadFile(InGame("spawnmap.ini"));
         Assert.AreEqual("0,0,0,0", file.GetValue("Preview", "Size"));
         Assert.AreEqual("yes", file.GetValue("Basic", "FreeRadar"));
