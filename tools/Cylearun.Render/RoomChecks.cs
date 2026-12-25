@@ -12,8 +12,57 @@ namespace Cylearun.Render;
 
 internal static partial class Program
 {
+    private static void InspectRoomReadiness(MultiplayerLobbyView room, MainViewModel vm, string output)
+    {
+        bool ActionEnabled()
+        {
+            // Let WPF requery commands after the snapshot replaces the seats.
+            room.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            return VisibleParts(room).OfType<Button>().Single(b => b.Command == vm.StartMultiplayerMatchCommand).IsEnabled;
+        }
+
+        using var actions = File.CreateText(Path.Combine(output, "RoomReadyActions.txt"));
+        using var report = File.CreateText(Path.Combine(output, "RoomReadiness.txt"));
+        foreach (bool host in new[] { true, false })
+        {
+            vm.ShowPreviewRoomForScreenshot(host, RoomReadyBlocker.MissingMap);
+            Arrange(room);
+            var visible = VisibleParts(room).ToArray();
+            var prompt = visible.OfType<TextBlock>().SingleOrDefault(t => AutomationProperties.GetAutomationId(t) == "RoomBlockerPrompt");
+            report.WriteLine(prompt?.Text);
+            if (!host)
+            {
+                var buttons = visible.OfType<Button>().Where(b => b.IsEnabled);
+                report.WriteLine(buttons.SingleOrDefault(b => b.Command == vm.RefreshCustomMapsCommand)?.Content);
+                report.WriteLine(buttons.SingleOrDefault(b => b.Command == vm.RefreshRoomsCommand)?.Content);
+            }
+            var blocked = ActionEnabled();
+            vm.ShowPreviewRoomForScreenshot(host);
+            Arrange(room);
+            actions.WriteLine($"{(host ? "开始" : "准备")} {blocked} {ActionEnabled()}");
+        }
+        // Guest preview has read-only seats. The explanation must still be available on hover.
+        var guest = vm.RoomSlots[1];
+        using var badges = File.CreateText(Path.Combine(output, "RoomBadges.txt"));
+        foreach (var blocker in new[] { RoomReadyBlocker.MissingMap, RoomReadyBlocker.MapMismatch,
+            RoomReadyBlocker.RuleMismatch, RoomReadyBlocker.TunnelUnavailable, RoomReadyBlocker.None })
+        {
+            guest.Model.ReadyBlocker = blocker;
+            guest.NotifyAll();
+            Arrange(room);
+            var status = VisibleParts(room).OfType<TextBlock>().SingleOrDefault(t =>
+                t.DataContext == guest && AutomationProperties.GetAutomationId(t) == "RoomReadiness");
+            var hint = status != null && (status.IsEnabled || ToolTipService.GetShowOnDisabled(status)) ? status.ToolTip : null;
+            badges.WriteLine($"{status?.Text}|{hint}");
+        }
+        vm.ShowPreviewRoomForScreenshot();
+        Arrange(room);
+        report.WriteLine(VisibleParts(room).Count(t => AutomationProperties.GetAutomationId(t) == "RoomBlockerPrompt"));
+    }
+
     private static void InspectRoomFactions(MultiplayerLobbyView room, MainViewModel vm, string output)
     {
+        InspectRoomReadiness(room, vm, output);
         var guest = SlotControls<Button>(room, "FactionCard").ElementAtOrDefault(1);
         guest?.Command.Execute(null);
         using var report = File.CreateText(Path.Combine(output, "RoomFactions.txt"));
@@ -117,6 +166,9 @@ internal static partial class Program
             return FormattableString.Invariant($"{rect.X:0.##},{rect.Y:0.##},{rect.Width:0.##},{rect.Height:0.##}");
         }
 
+        File.WriteAllLines(Path.Combine(output, "RoomHostRefresh.txt"),
+            visible.OfType<Button>().Where(button => button.IsEnabled && button.Command == vm.RefreshRoomsCommand)
+                .Select(button => button.Content as string ?? ""));
         File.WriteAllLines(Path.Combine(output, "RoomLayout.txt"),
             visible.Where(element => AutomationProperties.GetAutomationId(element) == "Avatar").Select(Bounds)
                 .Concat(visible.OfType<Image>().Where(image => image.Source != null &&
@@ -168,6 +220,18 @@ internal static partial class Program
         viewport.DataContext = vm;
         Arrange(viewport, new Size(1920, 1080));
         Capture(viewport, Path.Combine(output, "RoomFull.png"));
+
+        vm.RoomSlots[2].Model.ReadyBlocker = RoomReadyBlocker.TunnelUnavailable;
+        viewport.DataContext = null;
+        viewport.DataContext = vm;
+        Arrange(viewport, new Size(1920, 1080));
+        Capture(viewport, Path.Combine(output, "RoomFullBlocked.png"));
+
+        vm.RoomChatLines.Clear();
+        vm.ShowPreviewRoomForScreenshot(isHost: false, blocker: RoomReadyBlocker.MissingMap);
+        vm.SelectedMap = null;
+        Arrange(viewport, new Size(1920, 1080));
+        Capture(viewport, Path.Combine(output, "RoomGuestBlocked.png"));
         window.Close();
     }
 }

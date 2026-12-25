@@ -8,6 +8,17 @@ namespace Cylearun.Visual.Tests;
 [TestClass]
 public class PlayerSlotRowTests : VerifyBase
 {
+    [TestMethod]
+    public void ReadOnlyGuestSeatShowsBlockerAndAdviceUntilTheIssueClears()
+    {
+        var badges = File.ReadAllLines(Path.Combine(Output, "RoomBadges.txt"));
+        StringAssert.StartsWith(badges[0], "缺少地图|缺少地图，请补齐地图后刷新");
+        StringAssert.StartsWith(badges[1], "地图不符|地图内容不一致，请安装相同地图后刷新");
+        StringAssert.StartsWith(badges[2], "规则不符|规则不一致，请核对游戏本体和规则版本");
+        StringAssert.StartsWith(badges[3], "中继不可用|中继不可用，请刷新中继列表");
+        Assert.AreEqual("未准备|", badges[4]);
+    }
+
     [DataTestMethod]
     [DataRow("Bot")]
     [DataRow("Human")]
