@@ -60,56 +60,18 @@
                 </StackPanel>
             </controls:AlphaImageButton>
 
-            <!-- Checkboxes Grid (10 main options) -->
-            <Border Canvas.Left="1070" Canvas.Top="606" Width="460" Height="390"
-                    Background="#88051320" BorderBrush="#4439BEF1" BorderThickness="1" Padding="16,12">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="215"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                        <CheckBox Content="随机工具箱" IsChecked="{Binding OptCrate}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="快速游戏" IsChecked="{Binding OptFastGame}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="永久小地图" IsEnabled="False" Opacity="0.52" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="允许游戏内结盟" IsChecked="{Binding OptAllyInGame}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <CheckBox Content="盟友基地旁建设" IsChecked="{Binding OptBuildOnAlly}" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        <StackPanel IsEnabled="False" Opacity="0.52">
-                            <CheckBox Content="自动维修" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                            <CheckBox Content="多位工程师" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                            <CheckBox Content="恢复战争迷雾" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                            <CheckBox Content="隐藏初始位置" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                            <CheckBox Content="启用昼夜更替" Style="{StaticResource SciFiCheckBoxStyle}"/>
-                        </StackPanel>
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="1" Margin="8,2,0,0">
-                        <TextBlock Text="初始资金" FontFamily="{DynamicResource FontBodyZh}" FontSize="15" Foreground="#9BD8EA"/>
-                        <ComboBox ItemsSource="{Binding CreditOptions}" SelectedItem="{Binding OptCredits}"
-                                  Style="{StaticResource SciFiComboBoxStyle}" Margin="0,2,0,10"/>
-
-                        <TextBlock Text="初始单位数" FontFamily="{DynamicResource FontBodyZh}" FontSize="15" Foreground="#9BD8EA"/>
-                        <ComboBox ItemsSource="{Binding UnitOptions}" SelectedItem="{Binding OptUnitCount}"
-                                  Style="{StaticResource SciFiComboBoxStyle}" Margin="0,2,0,10"/>
-
-                        <TextBlock Text="游戏速度" FontFamily="{DynamicResource FontBodyZh}" FontSize="15" Foreground="#9BD8EA"/>
-                        <ComboBox ItemsSource="{Binding SkirmishSpeeds}" SelectedValuePath="Key"
-                                  SelectedValue="{Binding OptFps}"
-                                  Style="{StaticResource SciFiComboBoxStyle}" Margin="0,2,0,10">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate><TextBlock Text="{Binding Value}"/></DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <StackPanel IsEnabled="False" Opacity="0.52">
-                            <TextBlock Text="战场时间" FontFamily="{DynamicResource FontBodyZh}" FontSize="15" Foreground="#9BD8EA"/>
-                            <ComboBox Style="{StaticResource SciFiComboBoxStyle}" SelectedIndex="0" Margin="0,2,0,10">
-                                <ComboBoxItem Content="地图默认"/>
-                            </ComboBox>
-                            <CheckBox Content="极端天气" Style="{StaticResource SciFiCheckBoxStyle}" Margin="0,6,0,0"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Grid>
-            </Border>
+            <views:MatchRulesView Canvas.Left="1070" Canvas.Top="606"/>
+            <StackPanel Canvas.Left="786" Canvas.Top="760" Width="260">
+                <TextBlock Text="本地规则预设" Foreground="#9BD8EA" FontSize="18" Margin="0,0,0,12"/>
+                <UniformGrid Columns="2">
+                    <Button Content="保存" Command="{Binding SaveRulesCommand}" Height="50" Margin="0,0,5,0"
+                            ToolTip="保存当前规则，覆盖本机同版本的预设" Style="{StaticResource HudPillButtonStyle}"/>
+                    <Button Content="载入" Command="{Binding LoadRulesCommand}" Height="50" Margin="5,0,0,0"
+                            ToolTip="载入规则，保留所选地图和模式" Style="{StaticResource HudPillButtonStyle}"/>
+                </UniformGrid>
+                <Button Content="恢复默认规则" Command="{Binding ResetRulesCommand}" Height="50" Margin="0,10,0,0"
+                        Style="{StaticResource HudPillButtonStyle}"/>
+            </StackPanel>
 
             <!-- ==================== RIGHT COLUMN ==================== -->
             <!-- 更换地图 CHANGE MAP -->
@@ -131,7 +93,7 @@
                 <StackPanel>
                     <TextBlock Text="当前模式    ›" FontFamily="{DynamicResource FontBodyZh}" FontSize="18" Foreground="#9CE2F5" Margin="0,0,0,6"/>
                     <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                        <TextBlock Text="标准对决 · 传统" FontFamily="{DynamicResource FontTitleZh}" FontSize="21" Foreground="White"/>
+                        <TextBlock Text="{Binding CurrentModeTitle}" FontFamily="{DynamicResource FontTitleZh}" FontSize="21" Foreground="White"/>
                     </Viewbox>
                 </StackPanel>
             </Button>
@@ -150,7 +112,7 @@
             </controls:AlphaImageButton>
 
             <!-- 返回主菜单 BACK -->
-            <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
+            <controls:AlphaImageButton Canvas.Left="1640" Canvas.Top="942" Width="230" Height="86" Style="{StaticResource TacticalBackButtonStyle}"
                     Command="{Binding BackToHomeCommand}">
                 <StackPanel>
                     <TextBlock Text="返回主菜单" FontFamily="{DynamicResource FontTitleZh}" FontSize="28" Foreground="White" HorizontalAlignment="Center"/>
@@ -173,10 +135,10 @@
                     <ItemsControl ItemsSource="{Binding ModeCards}" x:Name="Modes">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Button IsEnabled="{Binding Playable}" Click="ChooseMode" Height="104" Margin="0,0,12,12"
+                                <Button Click="ChooseMode" Height="90" Margin="0,0,12,10"
                                         Style="{StaticResource HudPillButtonStyle}" HorizontalContentAlignment="Stretch">
                                     <DockPanel Width="440">
-                                        <TextBlock Text="›" DockPanel.Dock="Right" FontSize="42" VerticalAlignment="Center" Foreground="#89EDFF" Visibility="{Binding Playable, Converter={StaticResource BoolToVis}}"/>
+                                        <TextBlock Text="›" DockPanel.Dock="Right" FontSize="42" VerticalAlignment="Center" Foreground="#89EDFF"/>
                                         <StackPanel>
                                             <TextBlock Text="{Binding Name}" FontFamily="{DynamicResource FontTitleZh}" FontSize="27" TextTrimming="CharacterEllipsis" Foreground="#EDFAFF"/>
                                             <TextBlock Text="{Binding Summary}" FontSize="17" Foreground="#7ED1FF" Margin="0,7,0,0"/>
@@ -193,9 +155,9 @@
                     <Image Source="{Binding Source='Game/map_preview_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
                 </Grid>
                 <StackPanel Canvas.Left="780" Canvas.Top="646" Width="886">
-                    <TextBlock Text="标准对决 · 传统" Foreground="White" FontFamily="{DynamicResource FontTitleZh}" FontSize="35"/>
-                    <TextBlock Text="部署基地，采集资源，组建部队。在战场上击败敌方电脑。" FontSize="23" Margin="0,16,0,0"/>
-                    <TextBlock Text="可设置阵营、队伍、出生点、初始资金与游戏速度。至少保留一名敌对电脑。" TextWrapping="Wrap" FontSize="20" Foreground="#A2CEE2" Margin="0,14,0,0"/>
+                    <TextBlock Text="{Binding CurrentModeTitle}" Foreground="White" FontFamily="{DynamicResource FontTitleZh}" FontSize="35"/>
+                    <TextBlock Text="{Binding CurrentModeHint}" FontSize="23" Margin="0,16,0,0"/>
+                    <TextBlock Text="可设置阵营、出生点、初始资金与游戏速度。至少保留一名敌对电脑。" TextWrapping="Wrap" FontSize="20" Foreground="#A2CEE2" Margin="0,14,0,0"/>
                     <Border Height="1" Background="#505CA5CC" Margin="0,34"/>
                     <Button Content="选择战区地图" Style="{StaticResource HudPillButtonStyle}" HorizontalAlignment="Left" Click="ChooseMode" Height="64" Width="252" FontSize="24"/>
                 </StackPanel>

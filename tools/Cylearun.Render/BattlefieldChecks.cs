@@ -68,7 +68,8 @@ internal static partial class Program
         InspectCrowdedTerrain(output);
         InspectRaid(output);
         InspectCampaignIndex(output);
-        var vm = new MainViewModel(offline: true);
+        // This fixture checks the write error against an isolated directory even during a playtest.
+        var vm = new MainViewModel(offline: true, hasGameProcess: () => false);
         try
         {
             vm.SelectedMap = new GameMapInfo

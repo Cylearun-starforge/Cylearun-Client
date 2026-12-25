@@ -21,9 +21,23 @@ public class MultiplayerRoomTests
             File.ReadAllLines(Path.Combine(Output, "RoomFactions.txt")));
 
     [TestMethod]
+    public void GuestSkipsOccupiedStartsAndCannotTakeAnotherPlayersColor() =>
+        Assert.AreEqual("2,4,1", File.ReadAllText(Path.Combine(Output, "GuestSelection.txt")));
+
+    [TestMethod]
+    public void HostCanKickAnotherHumanAndRemoveTheComputerButNotKickThemselves() =>
+        CollectionAssert.AreEquivalent(new[] { "移出房间", "移除电脑" },
+            File.ReadAllLines(Path.Combine(Output, "RoomSeatActions.txt")));
+
+    [TestMethod]
     public void HostCanSetLaunchOptionsAndOnlyRoomChatIsActive() =>
         CollectionAssert.AreEqual(new[] { "25000,5,30", "True,False,False,False", "聊天 True", "大厅聊天 False" },
             File.ReadAllLines(Path.Combine(Output, "RoomOptions.txt")));
+
+    [TestMethod]
+    public void HostCanOpenAllRulesAdjustLightingAndReturnToTheRoom() =>
+        CollectionAssert.AreEqual(new[] { "打开 True", "返回 False 18:00" },
+            File.ReadAllLines(Path.Combine(Output, "AllRoomRules.txt")));
 
     [TestMethod]
     public void BattlefieldIntelligenceAssignsStartsToTheHostAndLeavesSkirmishAlone() =>

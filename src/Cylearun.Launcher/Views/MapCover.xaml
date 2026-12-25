@@ -10,7 +10,7 @@
                 <Image x:Name="TerrainFallback" Visibility="Collapsed" Source="{Binding Preview, Converter={StaticResource Terrain}}" Stretch="Uniform" Opacity="0.72"/>
                 <Image x:Name="Cover" Source="{Binding CoverImagePath, Converter={StaticResource AssetImg}}"
                        Stretch="Uniform" AutomationProperties.Name="{Binding DisplayName}"/>
-                <TextBlock x:Name="Fallback" Visibility="Collapsed" Text="{Binding DisplayName}"
+                <TextBlock x:Name="Fallback" Visibility="Collapsed" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" MaxWidth="530"
                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16" Foreground="White" Background="#D5061421"
                            FontFamily="{DynamicResource FontTitleZh}" FontSize="32"/>
                 <Border Margin="13,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -28,6 +28,14 @@
             </Grid>
         </Viewbox>
         <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding NeedsCoverTitle}" Value="True">
+                <Setter TargetName="Fallback" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="Fallback" Property="HorizontalAlignment" Value="Right"/>
+                <Setter TargetName="Fallback" Property="Margin" Value="0,0,14,12"/>
+                <Setter TargetName="Fallback" Property="Padding" Value="12,3"/>
+                <Setter TargetName="Fallback" Property="MaxWidth" Value="360"/>
+                <Setter TargetName="Fallback" Property="FontSize" Value="19"/>
+            </DataTrigger>
             <Trigger SourceName="Cover" Property="Source" Value="{x:Null}">
                 <Setter TargetName="TerrainFallback" Property="Visibility" Value="Visible"/>
                 <Setter TargetName="Fallback" Property="Visibility" Value="Visible"/>

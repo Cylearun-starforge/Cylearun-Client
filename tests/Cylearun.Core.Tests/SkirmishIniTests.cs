@@ -98,6 +98,10 @@ public sealed class SkirmishIniTests
     private static readonly GameMapInfo Map = new()
     {
         DisplayName = "围困之都",
+        ModeDefinitions = new[] { new Services.GameModeDefinition
+        {
+            Id = "标准对决-传统", ForcedSpawnIniOptions = new Dictionary<string, string> { ["GameMode"] = "1" }
+        } },
         MaxPlayers = 4,
         SpawnPoints = new MapWaypointMarker[]
         {

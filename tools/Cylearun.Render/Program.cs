@@ -89,6 +89,7 @@ internal static partial class Program
         InspectDeveloperDiagnostics(args[0]);
 #endif
         InspectLightConeFactions(args[0]);
+        InspectMapModes(args[0]);
         InspectMapPreview(args[0]);
         InspectBattlefield(args[0]);
         InspectMandatoryUpdate(args[0]);

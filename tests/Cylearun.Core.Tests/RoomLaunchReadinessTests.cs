@@ -120,6 +120,58 @@ public sealed class RoomLaunchReadinessTests
     }
 
     [TestMethod]
+    public void SpectatorsNeedARoomSeatButNeverTakeAMapStart()
+    {
+        var room = Guest().Room;
+        var map = new GameMapInfo { MaxPlayers = 2,
+            SpawnPoints = new[] { new MapWaypointMarker { Index = 1 }, new MapWaypointMarker { Index = 2 } } };
+        var slots = new PlayerSlot[]
+        {
+            new() { State = SlotState.Human, FactionId = "observer", SpawnLocation = 1 },
+            new() { State = SlotState.Human, SpawnLocation = 1 },
+            new() { State = SlotState.Bot, SpawnLocation = 2 }
+        };
+        var ini = IniDocument.Parse("[Settings]\nPlayerCount=2\nAIPlayers=1\n[IsSpectator]\nMulti1=True\n" +
+            "[SpawnLocations]\nMulti1=90\nMulti2=0\nMulti3=1");
+        RoomLaunchReadiness.CheckCapacity(room, map, slots);
+        RoomLaunchReadiness.CheckCapacity(room, map, ini);
+        room.MaxPlayers = 2;
+        Assert.ThrowsException<InvalidOperationException>(() => RoomLaunchReadiness.CheckCapacity(room, map, slots));
+        Assert.ThrowsException<InvalidOperationException>(() => RoomLaunchReadiness.CheckCapacity(room, map, ini));
+        room.MaxPlayers = 4;
+        slots[2].FactionId = "observer";
+        ini.SetValue("IsSpectator", "Multi3", "True");
+        ini.SetValue("SpawnLocations", "Multi3", 90);
+        Assert.ThrowsException<InvalidOperationException>(() => RoomLaunchReadiness.CheckCapacity(room, map, slots));
+        Assert.ThrowsException<InvalidOperationException>(() => RoomLaunchReadiness.CheckCapacity(room, map, ini));
+        Assert.ThrowsException<InvalidOperationException>(() => RoomLaunchReadiness.CheckCapacity(room, map, slots[..2]));
+        ini.SetValue("Settings", "AIPlayers", 0);
+        Assert.ThrowsException<InvalidOperationException>(() => RoomLaunchReadiness.CheckCapacity(room, map, ini));
+        ini.SetValue("IsSpectator", "Multi1", "False");
+        Assert.ThrowsException<InvalidOperationException>(() => RoomLaunchReadiness.CheckCapacity(room, map, ini));
+    }
+
+    [TestMethod]
+    public void ObserversCannotCountAsTheOpposingTeam()
+    {
+        var room = Guest().Room;
+        var map = new GameMapInfo { MaxPlayers = 2 };
+        var slots = new PlayerSlot[]
+        {
+            new() { State = SlotState.Human, FactionId = "observer", Team = PlayerTeam.B },
+            new() { State = SlotState.Human, Team = PlayerTeam.A },
+            new() { State = SlotState.Bot, Team = PlayerTeam.A }
+        };
+        Assert.ThrowsException<InvalidOperationException>(() => RoomLaunchReadiness.CheckCapacity(room, map, slots));
+        map = new GameMapInfo { MaxPlayers = 2, ModeDefinitions = new[] { new GameModeDefinition { Id = "自由混战", ForceNoTeams = true } } };
+        room.GameMode = "自由混战";
+        RoomLaunchReadiness.CheckCapacity(room, map, slots);
+        room.GameMode = "小队对决";
+        slots[2].Team = PlayerTeam.None;
+        RoomLaunchReadiness.CheckCapacity(room, map, slots);
+    }
+
+    [TestMethod]
     public void ALocalGameBlocksEvenAnApprovedLaunch()
     {
         var guest = Guest();

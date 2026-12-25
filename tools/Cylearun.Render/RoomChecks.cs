@@ -48,6 +48,22 @@ internal static partial class Program
             $"聊天 {visible.OfType<ListBox>().Any(box => box.ItemsSource == vm.RoomChatLines)}",
             $"大厅聊天 {visible.OfType<ListBox>().Any(box => box.ItemsSource == vm.ActiveLobbyChatLines)}"
         });
+        void Click(string label)
+        {
+            VisibleParts(room).OfType<Button>().Single(b => b.Content as string == label)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Arrange(room);
+        }
+        using var report = File.CreateText(Path.Combine(output, "AllRoomRules.txt"));
+        Click("全部规则");
+        report.WriteLine($"打开 {vm.ShowRoomRules}");
+        var time = VisibleParts(room).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == "战场时间");
+        if (time.IsEnabled) time.SelectedValue = "18:00";
+        Arrange(room);
+        if (Environment.GetEnvironmentVariable("CYLEARUN_VERIFY_PNG") == "1")
+            Capture(room, Path.Combine(output, "AllRoomRules.png"));
+        Click("返回房间");
+        report.WriteLine($"返回 {vm.ShowRoomRules} {vm.OptBattleTime}");
     }
 
     private static void InspectRoomMaps(MultiplayerLobbyView room, MainViewModel vm, string output)

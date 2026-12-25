@@ -14,6 +14,10 @@ public class LightConeTests
     }
 
     [TestMethod]
+    public void LightConeUsesTheBundledLobbyDefaults() =>
+        Assert.AreEqual("30,15000,True", File.ReadAllText(Path.Combine(Output, "LightConeDefaults.txt")));
+
+    [TestMethod]
     public void RandomSelectionDescribesTheSixPlayableSides()
     {
         var description = File.ReadAllText(Path.Combine(Output, "LightConeRandom.txt"));
@@ -63,11 +67,20 @@ public class LightConeTests
     }
 
     [TestMethod]
-    public void UnavailableFactionsAreRejectedAndOnlyHumanRoomSeatsCanObserve()
+    public void SavedRuleSelectionsSurviveRestart() =>
+        Assert.AreEqual("7,18:00,True,False,True", File.ReadAllText(Path.Combine(Output, "RestoredRules.txt")));
+
+    [TestMethod]
+    public void LobbyOptionsChangeRealMatchSettings() =>
+        CollectionAssert.AreEqual(new[] { "True,True,False", "0,1,2,3,4,5,6,7,8,9,10" },
+            File.ReadAllLines(Path.Combine(Output, "LocalRules.txt")));
+
+    [TestMethod]
+    public void HumanPlayersCanObserveButComputerSeatsCannot()
     {
         CollectionAssert.AreEqual(new[]
         {
-            "random", "False,random", "盟军,回声,苏联,俄罗斯,军团,教会,观察者", "True,observer", "False,random"
+            "random", "True,observer", "盟军,回声,苏联,俄罗斯,军团,教会,观察者", "True,observer", "False,random"
         }, File.ReadAllLines(Path.Combine(Output, "LightConeChoices.txt")));
     }
 }

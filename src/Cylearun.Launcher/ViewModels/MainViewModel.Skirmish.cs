@@ -13,12 +13,13 @@ public sealed partial class MainViewModel
     private bool _previewMapsOnly;
     public IReadOnlyList<ChoiceOption<int>> SkirmishSpeeds { get; } = new ChoiceOption<int>[]
     {
-        new(30, "正常 (30 FPS)"), new(60, "快速 (60 FPS)"), new(120, "不限速")
+        new(120, "不限速"), new(60, "快速 (60 FPS)"), new(30, "正常 (30 FPS)"),
+        new(20, "20 FPS"), new(15, "15 FPS"), new(12, "12 FPS"), new(10, "10 FPS")
     };
 
     private string? SkirmishCapacityWarning(GameMapInfo map, bool choosingMap = false)
     {
-        int players = SkirmishSlots.Count(s => s.IsOccupied);
+        int players = SkirmishSlots.Count(s => s.IsOccupied && s.Model.FactionId != "observer");
         if (players <= map.MaxPlayers) return null;
         string action = choosingMap ? "返回房间移除" : "移除";
         return $"「{map.DisplayName}」最多支持 {map.MaxPlayers} 人，当前有 {players} 人。" +
@@ -36,7 +37,9 @@ public sealed partial class MainViewModel
             throw new InvalidOperationException(warning);
 
         var ini = SpawnIniBuilder.BuildSkirmishIni(slots.Select(s => s.Model).ToList(),
-            MatchOptions, map, randomSeed: preview ? 42 : null);
+            raid ? MatchOptions with { GameMode = GameMatchOptions.TraditionalMode } :
+                map == null ? MatchOptions : EffectiveOptions(map, network: false),
+            map, randomSeed: preview ? 42 : null);
         return _launcherService.LaunchSkirmish(ini, Settings, map, dryRunOnly: preview);
     }
 
@@ -44,7 +47,7 @@ public sealed partial class MainViewModel
     {
         if (_skirmishRunning || !CanPlayCurrentVersion()) return Task.CompletedTask;
         return PlayMatchAsync(() => PrepareSkirmish(preview: false, raid),
-            (raid ? RaidMap : SelectedMap)?.DisplayName ?? "", raid ? "突袭演练" : "标准对决-传统",
+            (raid ? RaidMap : SelectedMap)?.DisplayName ?? "", raid ? "突袭演练" : GameModeCatalog.CatalogId(OptGameMode),
             LocalFaction(raid ? RaidSlots : SkirmishSlots), raid: raid);
     }
 

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
-using System.Text;
 using Cylearun.Core.Ini;
 using Cylearun.Core.Models;
 
@@ -52,8 +51,11 @@ public sealed partial class YrGameLauncherService
             };
 
         ValidateSkirmishFiles(command, selectedMap);
-        WriteSkirmishMap(selectedMap, Path.Combine(command.WorkingDirectory, "spawnmap.ini"),
-            spawnIni.GetBool("Settings", "AlliesAllowed"));
+        if (spawnIni.IsNetworkMatch) SpawnIniBuilder.WriteMapIdentity(spawnIni, selectedMap);
+        var rules = spawnIni.MatchRules ?? new GameMatchOptions { AllyInGame = spawnIni.GetBool("Settings", "AlliesAllowed") };
+        var overlays = MatchRuleFiles.Load(command.WorkingDirectory, selectedMap, rules, spawnIni.IsNetworkMatch);
+        var mapBytes = overlays.Apply(ReadVerifiedMap(selectedMap));
+        File.WriteAllBytes(Path.Combine(command.WorkingDirectory, "spawnmap.ini"), mapBytes);
         spawnIni.SaveFile(spawnPath);
         if (settings.SyncVideoSettingsToRa2MdIni)
             UpdateGameSettings(command.WorkingDirectory, settings, isCylearun: true);
@@ -107,21 +109,6 @@ public sealed partial class YrGameLauncherService
         if (!SHA256.HashData(map).AsSpan().SequenceEqual(source.SourceSha256))
             throw new InvalidOperationException(changed);
         return map;
-    }
-
-    private static void WriteSkirmishMap(GameMapInfo source, string destination, bool alliesAllowed)
-    {
-        ReadOnlySpan<byte> map = ReadVerifiedMap(source);
-        // Bundled maps use mixed encodings and can contain repeated keys.
-        using var output = File.Create(destination);
-        if (alliesAllowed)
-        {
-            const string overlay = "[MultiplayerDialogSettings]\r\nAllyChangeAllowed=yes\r\nAlliesAllowed=yes\r\n\r\n";
-            output.Write(Encoding.ASCII.GetBytes(overlay));
-            if (map.StartsWith(Encoding.UTF8.Preamble))
-                map = map[Encoding.UTF8.Preamble.Length..];
-        }
-        output.Write(map);
     }
 
     private static void ValidateSkirmishFiles(LaunchCommandInfo command, [NotNull] GameMapInfo? selectedMap)

@@ -94,6 +94,14 @@ internal static partial class Program
 
     private static void InspectRoomSeats(MainViewModel vm, string output)
     {
+        var guestSeats = new System.Collections.Generic.List<PlayerSlotViewModel>();
+        var host = new PlayerSlot { State = SlotState.Human, IsHost = true, ColorIndex = 1, SpawnLocation = 1 };
+        var guest = new PlayerSlot { State = SlotState.Human, IsLocalPlayer = true, ColorIndex = 4 };
+        guestSeats.Add(new PlayerSlotViewModel(host, 0, _ => { }) { IsRoomSlot = true, CanEdit = false });
+        guestSeats.Add(new PlayerSlotViewModel(guest, 1, _ => { }) { IsRoomSlot = true, LocalSlots = guestSeats });
+        guestSeats[1].CycleSpawnCommand.Execute(null);
+        guestSeats[1].ColorIndex = 1;
+        File.WriteAllText(Path.Combine(output, "GuestSelection.txt"), $"{guest.SpawnLocation},{guest.ColorIndex},{host.ColorIndex}");
         vm.SelectedMap = new GameMapInfo
         {
             DisplayName = "围困之都", CoverImagePath = "DefaultMaps/围困之都.png", MaxPlayers = 4,
@@ -134,7 +142,7 @@ internal static partial class Program
         File.WriteAllLines(Path.Combine(output, "RoomGuest.txt"),
             VisibleParts(room).OfType<ComboBox>().Where(box => box.IsEnabled)
                 .Select(AutomationProperties.GetAutomationId)
-                .Concat(VisibleParts(room).OfType<CheckBox>().Select(AutomationProperties.GetName))
+                .Concat(VisibleParts(room).OfType<CheckBox>().Where(box => box.IsEnabled).Select(AutomationProperties.GetName))
                 .Concat(VisibleParts(room).OfType<Button>().Where(b => b.IsEnabled && b.DataContext is PlayerSlotViewModel slot &&
                     (b.Command == slot.CycleSpawnCommand || b.Command == slot.CycleFactionCommand ||
                      b.Command == slot.OpenSideSelectCommand || b.Command == slot.CycleStateCommand ||
@@ -143,7 +151,9 @@ internal static partial class Program
         bool guestCanRemove = RemovalActions(room).Any();
         room.DataContext = vm;
         Arrange(room);
-        RemovalActions(room).SingleOrDefault()?.Command.Execute(null);
+        var actions = RemovalActions(room).ToList();
+        File.WriteAllLines(Path.Combine(output, "RoomSeatActions.txt"), actions.Select(a => a.Header?.ToString() ?? ""));
+        actions.SingleOrDefault(a => a.Header is "移除电脑")?.Command.Execute(null);
         Arrange(room);
         File.WriteAllText(Path.Combine(output, "RoomRemoveBot.txt"),
             $"{guestCanRemove},{vm.RoomSlots[2].State},{vm.RoomSlots[1].DisplayName}");

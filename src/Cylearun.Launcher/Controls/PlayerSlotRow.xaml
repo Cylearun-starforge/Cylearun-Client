@@ -172,12 +172,12 @@
                         Visibility="{Binding HasTeam, Converter={StaticResource InvBoolToVis}}">
                     <TextBlock Text="-" Foreground="#88C8DC" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
-                <ComboBox Style="{StaticResource SlotTeamPicker}"/>
+                <ComboBox Style="{StaticResource SlotTeamPicker}" IsEnabled="{Binding TeamsAllowed}"/>
             </Grid>
 
             <Canvas Canvas.Left="621" Canvas.Top="15">
                 <Button AutomationProperties.AutomationId="Spawn" Width="52" Height="50" Style="{StaticResource SlotButton}" Command="{Binding CycleSpawnCommand}"
-                        IsEnabled="{Binding IsOccupied}" ToolTip="出生点">
+                        IsEnabled="{Binding CanPickSpawn}" ToolTip="出生点">
                     <Grid>
                         <Border Margin="9" Background="#BF04101A"/>
                         <Image Source="{Binding Source='Game/right_selector_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill"/>
@@ -208,11 +208,11 @@
                                 <Setter Property="IsEnabled" Value="False"/>
                                 <Setter Property="Command" Value="{x:Null}"/>
                             </DataTrigger>
-                            <DataTrigger Binding="{Binding CanRemoveBot}" Value="True">
+                            <DataTrigger Binding="{Binding HasAvatarMenu}" Value="True">
                                 <Setter Property="IsEnabled" Value="True"/>
                                 <Setter Property="Command" Value="{x:Null}"/>
-                                <Setter Property="AutomationProperties.Name" Value="电脑席位菜单"/>
-                                <Setter Property="ToolTip" Value="点击或右键点击头像，可移除电脑"/>
+                                <Setter Property="AutomationProperties.Name" Value="{Binding AvatarAction}"/>
+                                <Setter Property="ToolTip" Value="{Binding AvatarHint}"/>
                                 <Setter Property="ToolTipService.InitialShowDelay" Value="200"/>
                                 <Setter Property="ContextMenu">
                                     <Setter.Value>
@@ -225,7 +225,7 @@
                                                     </Border>
                                                 </ControlTemplate>
                                             </ContextMenu.Template>
-                                            <MenuItem Header="移除电脑" Command="{Binding RemoveCommand}" Padding="14,9"
+                                            <MenuItem Header="{Binding AvatarAction}" Command="{Binding RemoveCommand}" Padding="14,9"
                                                       Foreground="#FFD7BF" FontFamily="{DynamicResource FontBodyZh}" FontSize="18">
                                                 <MenuItem.Template>
                                                     <ControlTemplate TargetType="MenuItem">

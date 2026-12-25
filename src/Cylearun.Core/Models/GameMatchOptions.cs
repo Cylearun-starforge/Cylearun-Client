@@ -5,11 +5,17 @@ public sealed record ChoiceOption<T>(T Key, string Value)
     public override string ToString() => Value;
 }
 
-public sealed class GameMatchOptions
+public sealed record GameMatchOptions
 {
     internal GameMatchOptions Copy() => (GameMatchOptions)MemberwiseClone();
 
-    // 11 checkbox options matching 自定义游戏.psd
+    // Only published rule inputs participate in a room snapshot.
+    public string RuleHash { get; set; } = "";
+    public bool McvRedeploy { get; set; } = true;
+    public bool Superweapons { get; set; }
+    public bool NavalCombat { get; set; } = true;
+    public bool BrutalAi { get; set; }
+    public int TechLevel { get; set; } = 10;
     public bool Crate { get; set; }
     public bool FastGame { get; set; } = true;
     public bool FreeRadar { get; set; }
@@ -41,7 +47,7 @@ public sealed class GameMatchOptions
         new[] { 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000 };
 
     public static readonly IReadOnlyList<int> UnitCountCandidates =
-        new[] { 0, 1, 3, 5, 8, 10 };
+        Enumerable.Range(0, 11).ToArray();
 
     public static readonly IReadOnlyList<ChoiceOption<int>> FpsCandidates = new[]
     {
@@ -52,19 +58,10 @@ public sealed class GameMatchOptions
 
     public static readonly IReadOnlyList<ChoiceOption<string>> BattleTimeCandidates = new[]
     {
-        new ChoiceOption<string>("10:00", "默认 (10:00)"),
+        new ChoiceOption<string>("10:00", "地图默认"),
         new ChoiceOption<string>("06:00", "黎明 (06:00)"),
         new ChoiceOption<string>("12:00", "正午 (12:00)"),
         new ChoiceOption<string>("18:00", "黄昏 (18:00)"),
         new ChoiceOption<string>("00:00", "午夜 (00:00)")
-    };
-
-    public static readonly IReadOnlyList<string> GameModeCandidates = new[]
-    {
-        TraditionalMode,
-        "极速经济[高矿]",
-        "钢铁洪流[无超武]",
-        "生死对决[决战]",
-        "团队协作[联防]"
     };
 }

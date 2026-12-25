@@ -27,6 +27,7 @@ public class UpdateTests
 
     [DataTestMethod]
     [DataRow("DeveloperBusy.txt")]
+    [DataRow("DeveloperInGame.txt")]
     [DataRow("DeveloperStale.txt")]
     public void BusySessionsAndInvalidNewSignaturesNeverStartAnAutomaticDownload(string result)
     {

@@ -247,7 +247,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<PlayerSlotViewModel> SkirmishSlots { get; } = new();
     public ObservableCollection<GameMapInfo> AllMaps { get; } = new();
     public ObservableCollection<GameMapInfo> FilteredMaps { get; } = new();
-    public GameMatchOptions MatchOptions { get; } = new();
+    public GameMatchOptions MatchOptions { get; private set; } = new();
 
     private GameMapInfo? _selectedMap;
     public GameMapInfo? SelectedMap
@@ -257,6 +257,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (SetProperty(ref _selectedMap, value))
             {
+                _cncnet.LocalMap = value;
                 int maxSpawns = value?.MaxPlayers ?? 8;
                 if (!IsInMultiplayerRoom)
                 {
@@ -273,49 +274,44 @@ public sealed partial class MainViewModel : ObservableObject
                     OnPropertyChanged(nameof(CanAddRoomAi));
                 }
                 foreach (var s in SkirmishSlots) s.MaxSpawnLocations = maxSpawns;
+                RefreshRules();
                 BroadcastOptions(mapChanged: true);
                 OnPropertyChanged(nameof(CanAddSkirmishSlot));
             }
         }
     }
 
-    public bool CanAddSkirmishSlot => SkirmishSlots.Count < (SelectedMap?.MaxPlayers ?? 8);
+    public bool CanAddSkirmishSlot => SkirmishSlots.Count < Math.Min(8,
+        (SelectedMap?.MaxPlayers ?? 8) + SkirmishSlots.Count(s => s.IsObserver));
 
-    // Match Option Bindable Proxies
-    public bool OptCrate { get => MatchOptions.Crate; set { MatchOptions.Crate = value; OnPropertyChanged(); } }
-    public bool OptFastGame { get => MatchOptions.FastGame; set { MatchOptions.FastGame = value; OnPropertyChanged(); } }
-    public bool OptFreeRadar { get => MatchOptions.FreeRadar; set { MatchOptions.FreeRadar = value; OnPropertyChanged(); } }
-    public bool OptAllyInGame { get => MatchOptions.AllyInGame; set { MatchOptions.AllyInGame = value; OnPropertyChanged(); } }
-    public bool OptBuildOnAlly { get => MatchOptions.BuildOnAlly; set { MatchOptions.BuildOnAlly = value; OnPropertyChanged(); } }
-    public bool OptAutoRepair { get => MatchOptions.AutoRepair; set { MatchOptions.AutoRepair = value; OnPropertyChanged(); } }
-    public bool OptMultiEngineer { get => MatchOptions.MultiEngineer; set { MatchOptions.MultiEngineer = value; OnPropertyChanged(); } }
-    public bool OptWarFog { get => MatchOptions.WarFog; set { MatchOptions.WarFog = value; OnPropertyChanged(); } }
-    public bool OptHideLocation { get => MatchOptions.HideLocation; set { MatchOptions.HideLocation = value; OnPropertyChanged(); } }
-    public bool OptDayNight { get => MatchOptions.DayNight; set { MatchOptions.DayNight = value; OnPropertyChanged(); } }
-    public bool OptExtremeWeather { get => MatchOptions.ExtremeWeather; set { MatchOptions.ExtremeWeather = value; OnPropertyChanged(); } }
-
-    public int OptCredits { get => MatchOptions.Credits; set { MatchOptions.Credits = value; OnPropertyChanged(); } }
-    public int OptUnitCount { get => MatchOptions.UnitCount; set { MatchOptions.UnitCount = value; OnPropertyChanged(); } }
-    public int OptFps { get => MatchOptions.Fps; set { MatchOptions.Fps = value; OnPropertyChanged(); } }
-    public string OptBattleTime { get => MatchOptions.BattleTime; set { MatchOptions.BattleTime = value; OnPropertyChanged(); } }
+    // Rule bindings and room snapshots are shared by both lobby views.
     public string OptGameMode
     {
-        get => MatchOptions.GameMode;
+        get => GameModeCatalog.DisplayName(MatchOptions.GameMode);
         set
         {
-            if (IsLightCone && value != GameMatchOptions.TraditionalMode) return;
-            MatchOptions.GameMode = value;
-            OnPropertyChanged();
-            BroadcastOptions();
+            if (_syncingRoom || !CanEditRules || string.IsNullOrEmpty(value)) return;
+            string mode = GameModeCatalog.DisplayName(value);
+            if (mode == OptGameMode || !GameModeOptions.Contains(mode)) return;
+            bool Fits(GameMapInfo map) => map.SupportsMode(mode) &&
+                (IsInMultiplayerRoom ? map.IsOfficial && RoomCombatants <= map.MaxPlayers : SkirmishCapacityWarning(map) == null);
+            var map = SelectedMap != null && Fits(SelectedMap) ? SelectedMap : AllMaps.FirstOrDefault(Fits);
+            if (map == null)
+            {
+                StatusMessage = "该模式没有能容纳当前参战人数的地图，请先减少参战人数。";
+                OnPropertyChanged();
+                return;
+            }
+            CommitMapChoice(map, mode);
         }
     }
 
-    public IReadOnlyList<int> CreditOptions => GameMatchOptions.CreditCandidates;
-    public IReadOnlyList<int> UnitOptions => GameMatchOptions.UnitCountCandidates;
+    // A locked catalog value may be outside the choices offered to players.
+    public IReadOnlyList<int> CreditOptions => AllowCreditsChanges ? GameMatchOptions.CreditCandidates : new[] { OptCredits };
+    public IReadOnlyList<int> UnitOptions => AllowUnitCountChanges ? GameMatchOptions.UnitCountCandidates : new[] { OptUnitCount };
     public IReadOnlyList<ChoiceOption<int>> FpsOptions => GameMatchOptions.FpsCandidates;
     public IReadOnlyList<ChoiceOption<string>> BattleTimeOptions => GameMatchOptions.BattleTimeCandidates;
-    private static readonly string[] LightConeModes = { GameMatchOptions.TraditionalMode };
-    public IReadOnlyList<string> GameModeOptions => IsLightCone ? LightConeModes : GameMatchOptions.GameModeCandidates;
+    public IReadOnlyList<string> GameModeOptions { get; private set; } = Array.Empty<string>();
 
     // Skirmish Overlays
     private bool _isSideSelectOpen;
@@ -350,8 +346,15 @@ public sealed partial class MainViewModel : ObservableObject
         get => _isMapSelectOpen;
         set
         {
-            if (!SetProperty(ref _isMapSelectOpen, value) || !value) return;
-            ShowUnofficialMaps = !IsInMultiplayerRoom && SelectedMap?.IsOfficial == false;
+            if (!SetProperty(ref _isMapSelectOpen, value)) return;
+            if (!value)
+            {
+                _pendingMode = null;
+                OnPropertyChanged(nameof(BrowserModeTitle));
+                return;
+            }
+            OnPropertyChanged(nameof(CanBrowseCustomMaps));
+            ShowUnofficialMaps = CanBrowseCustomMaps && SelectedMap?.IsOfficial == false;
             MapBrowserSelected = SelectedMap;
             ApplyMapFilter();
         }
@@ -385,7 +388,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private bool _isSatelliteOpen;
     public bool IsSatelliteOpen { get => _isSatelliteOpen; set => SetProperty(ref _isSatelliteOpen, value); }
-    public bool CanAssignSpawn => !IsInMultiplayerRoom || IsRoomHost;
+    public bool CanAssignSpawn => LocalSpawnSlot is { IsObserver: false, CanEdit: true };
     public PlayerSlotViewModel? LocalSpawnSlot => IsInMultiplayerRoom
         ? RoomSlots.FirstOrDefault(s => s.IsHuman && s.Model.IsLocalPlayer)
         : SkirmishSlots.FirstOrDefault(s => s.IsHost);
@@ -509,7 +512,7 @@ public sealed partial class MainViewModel : ObservableObject
     private volatile bool _roomsDirty;
     private bool _syncingRoom;
     private GameMapInfo? _previousMap;
-    private string _previousMode = "";
+    private GameMatchOptions? _previousRules;
     private string _disconnectReason = "";
     public bool SuppressAutoConnect { get; set; }
 
@@ -560,6 +563,7 @@ public sealed partial class MainViewModel : ObservableObject
         get => _selectedTunnel;
         set
         {
+            if (!_syncingRoom && IsRoomHost && !RoomIdle) return;
             if (!SetProperty(ref _selectedTunnel, value) || value == null || !IsRoomHost || _syncingRoom) return;
             _ = RunLobbyAsync(() => _cncnet.ChangeTunnelAsync(value));
         }
@@ -576,11 +580,13 @@ public sealed partial class MainViewModel : ObservableObject
     public string MultiplayerRoomChannel => ActiveRoomSession?.Room.ChannelName ?? "";
     public string MultiplayerRoomTunnelSummary => SelectedTunnel?.DisplayText ?? ActiveRoomSession?.Tunnel?.DisplayText
         ?? ActiveRoomSession?.Room.TunnelAddress ?? "";
-    public string RoomActionText => IsRoomHost ? "开始联机游戏" : IsRoomReady ? "取消准备" : "准备就绪";
+    public string RoomActionText => IsRoomHost ? "开始联机游戏" :
+        ActiveRoomSession?.HasPendingSeat == true ? "等待确认" : IsRoomReady ? "取消准备" : "准备就绪";
     public string RoomLockText => IsRoomLocked ? "解除锁定" : "锁定房间";
     public int OccupiedRoomSeats => RoomSlots.Count(s => s.IsOccupied);
     public int RoomCapacity => Math.Min(ActiveRoomSession?.Room.MaxPlayers ?? 8, SelectedMap?.MaxPlayers ?? 8);
-    public bool CanAddRoomAi => IsRoomHost && OccupiedRoomSeats < RoomCapacity;
+    public bool CanAddRoomAi => IsRoomHost && RoomIdle && OccupiedRoomSeats < (ActiveRoomSession?.Room.MaxPlayers ?? 8)
+        && RoomCombatants < RoomCapacity;
     public string? RoomCover => AllMaps.FirstOrDefault(m => m.DisplayName == SelectedRoom?.MapName)?.CoverImagePath;
 
     public ICommand ToggleLauncherFullscreenCommand { get; }
@@ -650,10 +656,12 @@ public sealed partial class MainViewModel : ObservableObject
     public ICommand OpenCollectionTabCommand { get; }
 
     internal SupportLog? LocalSupport { get; }
+    private readonly Func<bool> _hasGameProcess;
 
     public MainViewModel(bool offline = false, ComponentUpdateService? updates = null, SupportLog? support = null,
-        SettingsService? settingsService = null)
+        SettingsService? settingsService = null, Func<bool>? hasGameProcess = null)
     {
+        _hasGameProcess = hasGameProcess ?? HasRunningGameProcess;
         LocalSupport = support;
         SuppressAutoConnect = offline;
         EncodingInitializer.EnsureRegistered();
@@ -669,6 +677,9 @@ public sealed partial class MainViewModel : ObservableObject
         _toastTimer.Tick += (_, _) => StatusMessage = "";
 
         // Initialize commands
+        SaveRulesCommand = new RelayCommand(SaveRules, () => CanEditRules);
+        LoadRulesCommand = new RelayCommand(LoadRules, () => CanEditRules && SavedRules != null);
+        ResetRulesCommand = new RelayCommand(() => ApplyRules(DefaultRules()), () => CanEditRules);
         NavigateCommand = new RelayCommand(p => NavigateTo(p?.ToString()));
         BackToHomeCommand = new RelayCommand(() =>
         {
@@ -696,9 +707,9 @@ public sealed partial class MainViewModel : ObservableObject
             if (!HasVisibleMap() || MapBrowserSelected is not { } map) return;
             if (IsInMultiplayerRoom)
             {
-                if (OccupiedRoomSeats > map.MaxPlayers)
+                if (RoomCombatants > map.MaxPlayers)
                 {
-                    StatusMessage = $"「{map.DisplayName}」最多支持 {map.MaxPlayers} 人，房间已有 {OccupiedRoomSeats} 人。请减少人数或选择更大的地图。";
+                    StatusMessage = $"「{map.DisplayName}」最多支持 {map.MaxPlayers} 人，房间已有 {RoomCombatants} 人参战。请减少人数或选择更大的地图。";
                     return;
                 }
             }
@@ -707,7 +718,17 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusMessage = warning;
                 return;
             }
-            SelectedMap = map;
+            try
+            {
+                using var verified = IsInMultiplayerRoom && !map.IsOfficial
+                    ? RoomMapFile.OpenSelected(RoomMaps, map, BrowserMode) : null;
+                CommitMapChoice(map, BrowserMode);
+            }
+            catch (InvalidOperationException ex)
+            {
+                CustomMapStatus = StatusMessage = ex.Message;
+                return;
+            }
             StatusMessage = "";
             IsMapSelectOpen = false;
         }, HasVisibleMap);
@@ -828,7 +849,6 @@ public sealed partial class MainViewModel : ObservableObject
                 CurrentScreen = AppScreen.DifficultActivity;
                 break;
             case "MultiplayerLobby":
-                if (SelectedMap?.IsOfficial == false && !IsInMultiplayerRoom) SelectedMap = AllMaps.FirstOrDefault();
                 CurrentScreen = AppScreen.MultiplayerLobby;
                 ApplyRoomFilter();
                 break;
@@ -852,6 +872,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void CloseAllOverlays()
     {
+        ShowRoomRules = false;
         IsUserProfileOpen = false;
         IsCollectionOpen = false;
         IsSettingsOpen = false;
@@ -885,7 +906,8 @@ public sealed partial class MainViewModel : ObservableObject
             SpawnLocation = 1,
             Team = PlayerTeam.A,
             IsHost = true
-        }, 0, OpenSideSelectForSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = SkirmishSlots });
+        }, 0, OpenSideSelectForSlot, onMutated: RefreshSeatLimits)
+        { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = SkirmishSlots });
 
         SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
         {
@@ -974,6 +996,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             IsSkirmish = true,
             LightCone = IsLightCone,
+            TeamsAllowed = AllowTeams,
             LocalSlots = SkirmishSlots,
             MaxSpawnLocations = SelectedMap?.MaxPlayers ?? 8
         });
@@ -999,13 +1022,14 @@ public sealed partial class MainViewModel : ObservableObject
         IsSideSelectOpen = true;
     }
 
-    private bool CanObserve() => IsRoomHost && EditingSlot is { IsRoomSlot: true, IsHuman: true } slot &&
-        RoomSlots.Contains(slot);
+    private bool CanObserve() => EditingSlot is { IsHuman: true, CanEdit: true } slot &&
+        (slot.IsRoomSlot ? RoomSlots.Contains(slot) : SkirmishSlots.Contains(slot));
 
     private void CommitSide(string factionId)
     {
         if (EditingSlot is not { } slot || !slot.CanSelectFaction(factionId) ||
-            (slot.IsRoomSlot && (!IsRoomHost || !RoomSlots.Contains(slot)))) return;
+            !slot.CanEdit || (slot.IsRoomSlot && !RoomSlots.Contains(slot)) ||
+            (factionId == "observer" && !CanObserve())) return;
         slot.SetFaction(factionId);
         IsSideSelectOpen = false;
     }
@@ -1036,9 +1060,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             IsLightCone = lightCone;
             _cncnet.IsLightCone = lightCone;
-            if (lightCone) MatchOptions.GameMode = GameMatchOptions.TraditionalMode;
-            OnPropertyChanged(nameof(GameModeOptions));
-            OnPropertyChanged(nameof(OptGameMode));
+            MatchOptions = DefaultRules();
             IsSideSelectOpen = false;
             EditingSlot = null;
             InitializeSkirmishSlots();
@@ -1065,9 +1087,23 @@ public sealed partial class MainViewModel : ObservableObject
         {
             AllMaps.Clear();
             foreach (var m in loaded) AllMaps.Add(m);
-            SelectedMap = _cncnet.ActiveRoom is { } session
-                ? ResolveRoomMap(session.Room)
-                : AllMaps.Concat(_customMaps).FirstOrDefault(m => m.FilePath == previousFile) ?? AllMaps.FirstOrDefault();
+            GameModeOptions = GameModeCatalog.Candidates(AllMaps);
+            GameModeChoices = GameModeOptions.Select(mode =>
+            {
+                var label = AllMaps.Select(m => m.GetMode(mode)?.UIName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+                return new ChoiceOption<string?>(mode, label ?? mode);
+            }).ToArray();
+            OnPropertyChanged(nameof(GameModeChoices));
+            if (_cncnet.ActiveRoom is { } session) SelectedMap = ResolveRoomMap(session.Room);
+            else
+            {
+                if (!GameModeOptions.Contains(OptGameMode))
+                    MatchOptions.GameMode = GameModeOptions.FirstOrDefault() ?? GameMatchOptions.TraditionalMode;
+                SelectedMap = AllMaps.Concat(_customMaps)
+                    .FirstOrDefault(m => m.FilePath == previousFile && m.SupportsMode(OptGameMode))
+                    ?? AllMaps.FirstOrDefault(m => m.SupportsMode(OptGameMode));
+            }
+            RefreshModeBindings();
         }
         finally { _syncingRoom = false; }
         RefreshQuickMatchMaps();
@@ -1245,11 +1281,13 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (!_cncnet.IsConnected) throw new InvalidOperationException("请先连接 CnCNet");
         if (NewRoomMaxPlayers is < 2 or > 8) throw new InvalidOperationException("人数范围为 2 至 8");
-        using var map = RoomMapFile.OpenSelected(RoomMaps, SelectedMap);
+        if (SelectedTunnel == null) throw new InvalidOperationException("请等待中继列表加载并选择中继后再创建房间。");
+        using var map = RoomMapFile.OpenSelected(RoomMaps, SelectedMap, OptGameMode);
+        var options = EffectiveOptions(map.Map, network: true);
         if (_cncnet.ActiveLobbyChannel != CurrentChannel)
             _cncnet.SetActiveLobbyChannel(CurrentChannel);
         await _cncnet.CreateRoomAsync(string.IsNullOrWhiteSpace(NewRoomName) ? $"{ActiveIrcNick} 的房间" : NewRoomName.Trim(),
-            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, map.Map.DisplayName, map.Sha1, OptGameMode, _lifetime.Token);
+            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, map.Map.DisplayName, map.Sha1, options, _lifetime.Token);
         NewRoomPassword = "";
         IsCreateRoomOpen = false;
     }
@@ -1264,6 +1302,8 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task JoinRoomAsync(MultiplayerRoomInfo? room, string? password = null)
     {
         if (room == null) return;
+        if (room.GameVersion != CnCNetProtocol.RoomVersion(IsLightCone, true))
+            throw new InvalidOperationException("该房间的客户端或本体版本不同，请使用相同版本后再加入。");
         if (room.HasPassword && string.IsNullOrWhiteSpace(password))
         {
             PendingPasswordRoom = room;
@@ -1279,6 +1319,7 @@ public sealed partial class MainViewModel : ObservableObject
         _guestReady = _guestReady?.AfterRoomChange(session);
         if (MultiplayerRoomChannel != session?.Room.ChannelName)
         {
+            ShowRoomRules = false;
             if (IsInMultiplayerRoom)
             {
                 IsMapSelectOpen = false;
@@ -1294,15 +1335,20 @@ public sealed partial class MainViewModel : ObservableObject
         }
         if (session == null && IsInMultiplayerRoom && !IsRoomHost)
         {
-            SelectedMap = AllMaps.FirstOrDefault(m => m.Id == _previousMap?.Id) ?? AllMaps.FirstOrDefault();
-            OptGameMode = _previousMode;
+            MatchOptions = _previousRules ?? new();
+            SelectedMap = AllMaps.Concat(_customMaps).FirstOrDefault(m =>
+                m.FilePath == _previousMap?.FilePath && m.SupportsMode(OptGameMode))
+                ?? AllMaps.FirstOrDefault(m => m.SupportsMode(OptGameMode));
+            _previousRules = null;
         }
         if (session is { IsHost: false } && !IsInMultiplayerRoom)
         {
             _previousMap = SelectedMap;
-            _previousMode = OptGameMode;
+            _previousRules = MatchOptions;
         }
         ActiveRoomSession = session;
+        if (session?.IsHost == true && IsLightCone && MatchOptions.Fps > 60) MatchOptions.Fps = 60;
+        if (session == null && MatchOptions.Fps == 45) MatchOptions.Fps = 60;
         RoomSlots.Clear();
         if (session != null)
         {
@@ -1313,20 +1359,24 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 SelectedTunnel = AvailableTunnels.FirstOrDefault(t => t.EndpointKey == session.Room.TunnelAddress);
                 if (previewSlots == null) SelectedMap = ResolveRoomMap(session.Room);
-                if (!session.IsHost) OptGameMode = session.Room.GameMode;
+                if (!session.IsHost)
+                    MatchOptions = session.MatchOptions is { } published ? published with { } :
+                        new GameMatchOptions { GameMode = session.Room.GameMode };
                 var slots = previewSlots ?? session.Slots;
                 for (int i = 0; i < 8; i++)
                 {
+                    var seat = i < slots.Count ? slots[i] : new PlayerSlot();
                     var vmSlot = new PlayerSlotViewModel(
-                        i < slots.Count ? slots[i] : new PlayerSlot(),
+                        seat,
                         i,
-                        openSideSelect: slot => { if (IsRoomHost && RoomSlots.Contains(slot)) OpenSideSelectForSlot(slot); },
-                        removeRequested: session.IsHost ? RemoveRoomBot : null,
-                        onMutated: () => { if (IsRoomHost) BroadcastOptions(); })
+                        openSideSelect: slot => { if (slot.CanEdit && RoomSlots.Contains(slot)) OpenSideSelectForSlot(slot); },
+                        removeRequested: session.IsHost ? RemoveRoomOccupant : null,
+                        onMutated: () => OnRoomSeatChanged(seat))
                     {
                         IsRoomSlot = true,
+                        CanEdit = CanEditRoomSeats && (session.IsHost || seat.IsLocalPlayer),
                         LightCone = IsLightCone,
-                        LocalSlots = session.IsHost ? RoomSlots : null,
+                        LocalSlots = RoomSlots,
                         MaxSpawnLocations = SelectedMap?.MaxPlayers ?? 8
                     };
                     if (!session.IsHost && vmSlot.Model.IsLocalPlayer) vmSlot.Model.IsReady = IsRoomReady;
@@ -1335,12 +1385,14 @@ public sealed partial class MainViewModel : ObservableObject
             }
             finally { _syncingRoom = false; }
         }
+        RefreshModeBindings();
+        RefreshRules();
         // A readiness update rebuilds every seat. Don't apply a pending faction to a replacement player.
         if (IsSideSelectOpen && EditingSlot is { IsRoomSlot: true } editing)
         {
-            EditingSlot = IsRoomHost ? RoomSlots.FirstOrDefault(s => editing.IsHuman
+            EditingSlot = CanEditRoomSeats ? RoomSlots.FirstOrDefault(s => s.CanEdit && (editing.IsHuman
                 ? s.IsHuman && s.Model.Username.Equals(editing.Model.Username, StringComparison.OrdinalIgnoreCase)
-                : s.IsBot && s.SlotIndex == editing.SlotIndex) : null;
+                : s.IsBot && s.SlotIndex == editing.SlotIndex)) : null;
             if (EditingSlot == null) IsSideSelectOpen = false;
         }
         foreach (var name in new[] { nameof(ActiveRoomSession), nameof(IsInMultiplayerRoom), nameof(IsRoomHost),
@@ -1350,15 +1402,41 @@ public sealed partial class MainViewModel : ObservableObject
             OnPropertyChanged(name);
     }
 
-    private List<PlayerSlot> OccupiedSlots() => RoomSlots.Where(s => s.IsOccupied).Select(s => s.Model).ToList();
-
-    private void RemoveRoomBot(PlayerSlotViewModel slot)
+    private List<PlayerSlot> OccupiedSlots()
     {
-        if (!IsRoomHost || !slot.IsBot || !RoomSlots.Contains(slot)) return;
+        var seats = RoomSlots.Where(s => s.IsOccupied).Select(s => s.Model).ToList();
+        if (!AllowTeams)
+            foreach (var seat in seats) seat.Team = PlayerTeam.None;
+        return seats;
+    }
+
+    private void RemoveRoomOccupant(PlayerSlotViewModel slot)
+    {
+        if (!IsRoomHost || !RoomSlots.Contains(slot)) return;
+        if (slot.CanKick)
+        {
+            _ = RunLobbyAsync(() => _cncnet.KickPlayerAsync(slot.Model.Username));
+            return;
+        }
+        if (!slot.IsBot) return;
         slot.State = SlotState.Empty;
         OnPropertyChanged(nameof(OccupiedRoomSeats));
         OnPropertyChanged(nameof(CanAddRoomAi));
         BroadcastOptions();
+    }
+
+    private void OnRoomSeatChanged(PlayerSlot seat)
+    {
+        if (_syncingRoom || !RoomSlots.Any(s => s.Model == seat && s.CanEdit)) return;
+        if (!AllowTeams) seat.Team = PlayerTeam.None;
+        RefreshSeatLimits();
+        if (IsRoomHost) BroadcastOptions();
+        else if (!SuppressAutoConnect && seat.IsLocalPlayer && CanEditRoomSeats)
+            _ = RunLobbyAsync(async () =>
+            {
+                try { await _cncnet.RequestPlayerOptionsAsync(seat); }
+                catch { SyncRoom(_cncnet.ActiveRoom); throw; }
+            });
     }
 
     private void BroadcastOptions(bool mapChanged = false)

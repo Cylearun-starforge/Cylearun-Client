@@ -63,7 +63,7 @@ public class PlayerSlotRowTests : VerifyBase
     }
 
     [TestMethod]
-    public void OnlyTheRoomHostCanSelectTeamsAndColorsForOccupiedSeats()
+    public void HostCanEditAllSeatsAndAnUnsyncedGuestHasNoEditControls()
     {
         var teams = File.ReadAllLines(Path.Combine(Output, "RoomTeams.txt"));
         var colors = File.ReadAllLines(Path.Combine(Output, "RoomColors.txt"));

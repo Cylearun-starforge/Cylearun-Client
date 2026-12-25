@@ -17,6 +17,115 @@ public sealed class CylearunMapTests
     }
 
     [TestMethod]
+    public void LightConeResolvesForcedNavalRestrictionsPerMap()
+    {
+        Write("INI", "LightConeMaps.ini", @"[MultiMaps]
+1=Maps\Battle\无限岛
+4=Maps\Battle\世仇
+[DisableNavalForcedOptions]
+chkNavalCombat=false
+[Maps\Battle\无限岛]
+GameModes=标准对决-传统
+[Maps\Battle\世仇]
+GameModes=标准对决-传统
+ForcedOptions=DisableNavalForcedOptions");
+        const string header = "[Header]\nWaypoint1=273,80\nWaypoint2=239,110";
+        Write("Maps/Battle", "无限岛.map", header);
+        Write("Maps/Battle", "世仇.map", header);
+
+        var maps = new MapCatalogService().LoadSkirmishMaps(_game);
+
+        Assert.IsTrue(maps.Single(m => m.Id == "世仇").DisableNavalCombat);
+        Assert.IsFalse(maps.Single(m => m.Id == "无限岛").DisableNavalCombat);
+    }
+
+    [TestMethod]
+    public void TraditionalAliasesSelectTheSameCatalogEntryWithoutEnablingOtherModes()
+    {
+        Write("INI", "CylearunMaps.ini", "[标准对决-传统]\nForcedSpawnIniOptions=TraditionalSpawn\n[TraditionalSpawn]\nGameMode=1");
+        Write("Maps/Custom", "围困之都.map", "[Basic]\nMultiplayerOnly=1\n[Header]\nWaypoint1=5,20\nWaypoint2=80,30");
+        var map = new MapCatalogService().LoadCustomMaps(_game).Single();
+
+        foreach (string mode in new[] { "标准对战[传统]", "标准对战(传统)", "标准对决-传统" })
+        {
+            Assert.IsTrue(map.SupportsMode(mode));
+            Assert.AreEqual("标准对决-传统", GameModeCatalog.CatalogId(mode));
+            Assert.AreEqual("标准对战[传统]", GameModeCatalog.DisplayName(mode));
+            Assert.AreEqual("1", map.GetMode(mode)!.ForcedSpawnIniOptions["GameMode"]);
+        }
+        Assert.IsFalse(map.SupportsMode("标准对决"));
+        Assert.IsFalse(map.SupportsMode("标准对决-传统扩展"));
+    }
+
+    [TestMethod]
+    public void LightConeOffersTheXnaModesForSnowValleyIncludingItsRandomWarTag()
+    {
+        // LightConeMaps.ini, 503. RandomWar is a map tag with a commented-out section.
+        Write("INI", "LightConeMaps.ini", @"[MultiMaps]
+503=Maps\Battle\冰天雪地
+[标准对决]
+ForcedSpawnIniOptions=标准对决ForcedSpawnIniOptions
+[标准对决ForcedSpawnIniOptions]
+GameMode=1
+[小队对决]
+ForcedSpawnIniOptions=小队对决ForcedSpawnIniOptions
+[小队对决ForcedSpawnIniOptions]
+GameMode=1
+[自由混战]
+ForceNoTeams=true
+ForcedSpawnIniOptions=自由混战ForcedSpawnIniOptions
+[自由混战ForcedSpawnIniOptions]
+GameMode=2
+; [RandomWar]
+; UIName=命运之骰
+[Maps\Battle\冰天雪地]
+GameModes=标准对决,标准对决-传统,小队对决,自由混战,RandomWar");
+        Write("Maps/Battle", "冰天雪地.map", "[Header]\nWaypoint1=234,61\nWaypoint2=283,61");
+
+        var map = new MapCatalogService().LoadSkirmishMaps(_game).Single();
+
+        CollectionAssert.AreEqual(new[] { "标准对决", "标准对决-传统", "小队对决", "自由混战", "RandomWar" },
+            map.Modes.ToArray());
+        var players = new[] { new PlayerSlot { State = SlotState.Human, Username = "Host" }, new PlayerSlot { State = SlotState.Bot } };
+        var spawn = SpawnIniBuilder.BuildSkirmishIni(players, new() { GameMode = "RandomWar" }, map, 42);
+        Assert.AreEqual("RandomWar", spawn.GetValue("Settings", "UIGameMode"));
+        Assert.IsFalse(spawn.GetSection("Settings")!.ContainsKey("GameMode"));
+    }
+
+    [TestMethod]
+    public void LightConeLoadsBattleMapsThatSupportOnlyCloseQuarters()
+    {
+        // LightCone v0.9.01.06.Develop, INI/LightConeMaps.ini and Maps/Battle/油桶之乱.map.
+        Write("INI", "LightConeMaps.ini", @"[MultiMaps]
+2001=Maps\Battle\油桶之乱
+[短兵相接]
+CustomIniPath=INI\Map Code\Standard.ini
+ForcedSpawnIniOptions=短兵相接ForcedSpawnIniOptions
+[短兵相接ForcedSpawnIniOptions]
+GameMode=1
+[Maps\Battle\油桶之乱]
+GameModes=短兵相接
+MinPlayers=1
+MaxPlayers=8");
+        Write("Maps/Battle", "油桶之乱.map", @"[Header]
+NumberStartingPoints=8
+Waypoint1=256,61
+Waypoint2=241,76
+Waypoint3=256,91
+Waypoint4=271,76
+Waypoint5=249,68
+Waypoint6=264,68
+Waypoint7=249,83
+Waypoint8=264,83");
+
+        var map = new MapCatalogService().LoadSkirmishMaps(_game).Single();
+
+        Assert.AreEqual("油桶之乱", map.DisplayName);
+        Assert.AreEqual(8, map.MaxPlayers);
+        CollectionAssert.AreEqual(new[] { "短兵相接" }, map.Modes.ToArray());
+    }
+
+    [TestMethod]
     public void LightConeReadsThreeRealStartsWhenTheEditorWroteAnEmptyHeader()
     {
         // LightCone v0.9.01.06.Develop, Maps/Battle/剑拔弩张.map and INI/LightConeMaps.ini.
@@ -159,7 +268,7 @@ GameModes=标准对决-传统");
     }
 
     [TestMethod]
-    public void SkirmishOffersOnlyIndexedBattleMapsWithTheTraditionalMode()
+    public void SkirmishOffersOnlyIndexedBattleMapsAndKeepsAllDeclaredTags()
     {
         Write("INI", "CylearunMaps.ini", @"[MultiMaps]
 1=Maps\Battle\围困之都
@@ -191,13 +300,18 @@ GameMode=standard,high";
         Write("Maps/Battle", "未收录.map", map);
         Write("Maps/Test", "测试图.map", map);
 
-        var entry = new MapCatalogService().LoadSkirmishMaps(_game).Single();
+        var maps = new MapCatalogService().LoadSkirmishMaps(_game);
+        CollectionAssert.AreEquivalent(new[] { "围困之都", "海战图" }, maps.Select(m => m.Id).ToArray());
+        var naval = maps.Single(m => m.Id == "海战图");
+        Assert.IsFalse(naval.SupportsMode("标准对决-传统"));
+        Assert.IsTrue(naval.SupportsMode("标准对决-传统扩展"));
+        var entry = maps.Single(m => m.Id == "围困之都");
 
         Assert.AreEqual("围困之都", entry.Id);
         Assert.AreEqual("2-4 Player", entry.PlayerRangeLabel);
         Assert.IsFalse(entry.Description.Contains("1-4"), "The description must not override the map's actual capacity.");
         Assert.AreEqual(Path.Combine(_game, "Maps", "Battle", "围困之都.map"), entry.FilePath);
-        CollectionAssert.AreEqual(new[] { "标准对决-传统" }, entry.Modes.ToArray());
+        CollectionAssert.AreEqual(new[] { "标准对决", "标准对决-传统", "小队对决" }, entry.Modes.ToArray());
         CollectionAssert.AreEqual(new[] { "标准对决", "标准对决-传统", "小队对决" }, entry.CatalogModes.ToArray());
         Assert.AreEqual(259, entry.SpawnPoints[0].CellX);
         Assert.AreEqual(82, entry.SpawnPoints[0].CellY);

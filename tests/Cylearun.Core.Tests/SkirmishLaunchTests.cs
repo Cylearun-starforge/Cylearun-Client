@@ -416,6 +416,35 @@ class Fixture {
     }
 
     [TestMethod]
+    public async Task RuleEditsAreConfinedToTheLaunchCopyAndCheckedBeforeWriting()
+    {
+        InstallTestProcess();
+        var folder = Directory.CreateDirectory(InGame("INI/Game Options")).FullName;
+        File.WriteAllText(Path.Combine(folder, "Free Radar.ini"), "[Basic]\nFreeRadar=yes");
+        var preview = Path.Combine(folder, "NoSpawnPreview.ini");
+        File.WriteAllText(preview, "[Header]\nSize=0,0,0,0\n[Preview]\nSize=0,0,0,0");
+        var original = "[Header]\r\nSize=0,0,42,42\r\n[Basic]\r\nName=Roads\r\n[PreviewPack]\r\n1=xYz";
+        File.WriteAllText(InGame(MapName), original);
+        var map = ReadMap()!;
+        var options = new GameMatchOptions { FreeRadar = true, HideLocation = true };
+        options.RuleHash = MatchRuleFiles.Load(_root, map, options, network: true).Hash;
+        var slots = new[] { new PlayerSlot { Username = "Host", State = SlotState.Human, IsLocalPlayer = true },
+            new PlayerSlot { State = SlotState.Human, Username = "Guest", ColorIndex = 2 } };
+        var ini = SpawnIniBuilder.BuildMatchIni(slots, options, map, networkSession: new() { LocalPlayerName = "Host" });
+        var launched = _launcher.LaunchSkirmish(ini, Settings, map);
+        await launched.Completion!;
+        var file = IniDocument.LoadFile(InGame("spawnmap.ini"));
+        Assert.AreEqual("0,0,0,0", file.GetValue("Preview", "Size"));
+        Assert.AreEqual("yes", file.GetValue("Basic", "FreeRadar"));
+        Assert.AreEqual("xYz", file.GetValue("PreviewPack", "1"));
+        Assert.AreEqual(original, File.ReadAllText(InGame(MapName)));
+        File.WriteAllText(preview, "[Preview]\nSize=0,0,30,30");
+        File.WriteAllText(InGame("spawn.ini"), "keep");
+        Assert.ThrowsException<InvalidOperationException>(() => _launcher.LaunchSkirmish(ini, Settings, map));
+        Assert.AreEqual("keep", File.ReadAllText(InGame("spawn.ini")));
+    }
+
+    [TestMethod]
     public async Task AllianceOverlay_PreservesLegacyMapBytesAndRepeatedKeys()
     {
         InstallTestProcess();

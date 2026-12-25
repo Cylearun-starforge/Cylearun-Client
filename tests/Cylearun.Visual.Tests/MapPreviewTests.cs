@@ -155,6 +155,13 @@ public class MapPreviewTests
     }
 
     [TestMethod]
+    public void LightConeTerrainImagesStillShowTheSelectedMapName()
+    {
+        var labels = File.ReadAllLines(Path.Combine(Output, "TerrainCover.txt"));
+        Assert.AreEqual(1, labels.Count(t => t == "围困之都"));
+    }
+
+    [TestMethod]
     public void MissingCoverReplacesThePreviousTitleWithTheSelectedMapName()
     {
         var labels = File.ReadAllLines(Path.Combine(Output, "MissingCover.txt"));

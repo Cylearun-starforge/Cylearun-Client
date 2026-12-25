@@ -456,6 +456,7 @@
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="中继服务器" Foreground="#9CE2F5" Margin="0,0,16,0" VerticalAlignment="Center"/>
                     <ComboBox Width="540" Height="38" ItemsSource="{Binding AvailableTunnels}" SelectedItem="{Binding SelectedTunnel}"
+                              IsEnabled="{Binding CanEditRules, FallbackValue=False}"
                               Visibility="{Binding IsRoomHost, Converter={StaticResource BoolToVis}}" ToolTip="{Binding MultiplayerRoomTunnelSummary}"
                               Style="{StaticResource SciFiComboBoxStyle}"/>
                     <TextBlock Text="{Binding MultiplayerRoomTunnelSummary}" VerticalAlignment="Center" MaxWidth="540"
@@ -465,7 +466,7 @@
                     <TextBlock Text="{Binding MultiplayerRoomTitle}" MaxWidth="625" TextTrimming="CharacterEllipsis"
                                FontFamily="{DynamicResource FontTitleZh}" FontSize="31" Foreground="White" ToolTip="{Binding MultiplayerRoomTitle}"/>
                     <TextBlock Margin="26,0,20,0" VerticalAlignment="Center" Foreground="#D9F6FF">
-                        <Run Text="{Binding OccupiedRoomSeats, Mode=OneWay}"/> / <Run Text="{Binding RoomCapacity, Mode=OneWay}"/> 人
+                        <Run Text="{Binding OccupiedRoomSeats, Mode=OneWay}"/> / <Run Text="{Binding ActiveRoomSession.Room.MaxPlayers, Mode=OneWay}"/> 席
                     </TextBlock>
                     <TextBlock Text="已锁定" VerticalAlignment="Center" Foreground="#FFD480" Visibility="{Binding IsRoomLocked, Converter={StaticResource BoolToVis}}"/>
                     <TextBlock Text="开放中" VerticalAlignment="Center" Foreground="#73F3BB" Visibility="{Binding IsRoomLocked, Converter={StaticResource InvBoolToVis}}"/>
@@ -473,10 +474,10 @@
             </DockPanel>
 
             <StackPanel Canvas.Left="61" Canvas.Top="67" Width="683">
-                <ItemsControl ItemsSource="{Binding RoomSlots}" IsEnabled="{Binding IsRoomHost}">
+                <ItemsControl ItemsSource="{Binding RoomSlots}" IsEnabled="{Binding CanEditRoomSeats, FallbackValue=False}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <controls:PlayerSlotRow Margin="0,0,0,-3" Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
+                            <controls:PlayerSlotRow Margin="0,0,0,-3" IsEnabled="{Binding CanEdit}" Visibility="{Binding IsOccupied, Converter={StaticResource BoolToVis}}"/>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
@@ -520,6 +521,7 @@
             </Grid>
             <controls:AlphaImageButton Canvas.Left="1678" Canvas.Top="69" Width="192" Height="220"
                                        ImageSourcePath="Game/change_map.png" AutomationProperties.AutomationId="ChangeRoomMap"
+                                       IsEnabled="{Binding CanEditRules, FallbackValue=False}"
                                        Visibility="{Binding IsRoomHost, Converter={StaticResource BoolToVis}}" Click="OnRoomMapClick">
                 <Grid>
                     <Image Source="{Binding Source='Game/change_map_bg.png', Converter={StaticResource AssetImg}}" Stretch="UniformToFill" Margin="6" Opacity="0.6"/>
@@ -533,12 +535,25 @@
                 <TextBlock Text="房主" FontFamily="{DynamicResource FontTitleZh}" FontSize="24"/>
                 <TextBlock Text="{Binding ActiveRoomSession.Room.HostName}" TextWrapping="Wrap" MaxHeight="80" TextTrimming="CharacterEllipsis" Margin="0,12,0,28"/>
                 <TextBlock Text="当前模式" FontFamily="{DynamicResource FontTitleZh}" FontSize="24"/>
-                <TextBlock Text="{Binding ActiveRoomSession.Room.GameMode}" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                <TextBlock TextWrapping="Wrap" Margin="0,12,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="{Binding CurrentModeLabel}"/>
+                            <Style.Triggers>
+                                <!-- Without a matching local map, show the mode advertised by the host. -->
+                                <DataTrigger Binding="{Binding SelectedMap}" Value="{x:Null}">
+                                    <Setter Property="Text" Value="{Binding ActiveRoomSession.Room.GameMode}"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
             <StackPanel Canvas.Left="1684" Canvas.Top="307" Width="180" Visibility="{Binding IsRoomHost, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="当前模式" FontFamily="{DynamicResource FontTitleZh}" FontSize="24" Margin="0,0,0,12"/>
                 <ComboBox AutomationProperties.Name="当前模式" Height="44" FontSize="17"
-                          ItemsSource="{Binding GameModeOptions}" SelectedItem="{Binding OptGameMode}" Style="{StaticResource SciFiComboBoxStyle}"/>
+                          IsEnabled="{Binding CanEditRules, FallbackValue=False}"
+                          ItemsSource="{Binding GameModeChoices}" SelectedValuePath="Key" SelectedValue="{Binding OptGameMode}" Style="{StaticResource SciFiComboBoxStyle}"/>
             </StackPanel>
             <controls:AlphaImageButton Canvas.Left="1678" Canvas.Top="431" Width="191" Height="169"
                                        ImageSourcePath="Game/satellite.png" AutomationProperties.AutomationId="RoomIntelligence"
@@ -562,7 +577,7 @@
                 </Grid>
             </controls:AlphaImageButton>
             <controls:AlphaImageButton Canvas.Left="777" Canvas.Top="614" Width="285" Height="97"
-                    Style="{StaticResource TacticalActionButtonStyle}" Command="{Binding StartMultiplayerMatchCommand}">
+                    Style="{StaticResource TacticalActionButtonStyle}" Command="{Binding StartMultiplayerMatchCommand}" IsEnabled="{Binding RoomIdle}">
                 <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="{Binding RoomActionText}" FontFamily="{DynamicResource FontTitleZh}" FontSize="32"
                                Foreground="White" HorizontalAlignment="Center"/>
@@ -570,9 +585,10 @@
                 </StackPanel>
             </controls:AlphaImageButton>
 
-            <!-- Launch options travel in the start packet. Guests have no live copy. -->
+            <Button Canvas.Left="1684" Canvas.Top="614" Width="180" Height="62" FontSize="22"
+                    Style="{StaticResource HudPillButtonStyle}" Content="全部规则" Click="ToggleRules"/>
             <Border Canvas.Left="1073" Canvas.Top="614" Width="593" Height="144" Background="#AB051320"
-                    Visibility="{Binding IsRoomHost, Converter={StaticResource BoolToVis}}" Padding="16,6">
+                    IsEnabled="{Binding CanEditRules, FallbackValue=False}" Padding="16,6">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="255"/><ColumnDefinition Width="118"/><ColumnDefinition/>
@@ -581,26 +597,22 @@
                         <RowDefinition/><RowDefinition/><RowDefinition/>
                     </Grid.RowDefinitions>
                     <StackPanel Grid.RowSpan="3" VerticalAlignment="Center">
-                        <CheckBox Content="随机工具箱" IsChecked="{Binding OptCrate}"/>
-                        <CheckBox Content="快速游戏" IsChecked="{Binding OptFastGame}"/>
-                        <CheckBox Content="允许游戏内结盟" IsChecked="{Binding OptAllyInGame}"/>
-                        <CheckBox Content="盟友基地旁建设" IsChecked="{Binding OptBuildOnAlly}"/>
+                        <CheckBox Content="随机工具箱" IsEnabled="{Binding AllowCrateChanges}" IsChecked="{Binding OptCrate}"/>
+                        <CheckBox Content="快速游戏" IsEnabled="{Binding AllowFastGameChanges}" IsChecked="{Binding OptFastGame}"/>
+                        <CheckBox Content="允许游戏内结盟" IsEnabled="{Binding AllowAllianceChanges}" IsChecked="{Binding OptAllyInGame}"/>
+                        <CheckBox Content="盟友基地旁建设" IsEnabled="{Binding AllowBuildOnAllyChanges}" IsChecked="{Binding OptBuildOnAlly}"/>
                     </StackPanel>
                     <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="初始资金"/>
                     <ComboBox Grid.Column="2" AutomationProperties.Name="初始资金" VerticalAlignment="Center"
-                              ItemsSource="{Binding CreditOptions}" SelectedItem="{Binding OptCredits}"/>
+                              ItemsSource="{Binding CreditOptions}" IsEnabled="{Binding AllowCreditsChanges}" SelectedItem="{Binding OptCredits}"/>
                     <TextBlock Grid.Column="1" Grid.Row="1" VerticalAlignment="Center" Text="初始单位数"/>
                     <ComboBox Grid.Column="2" Grid.Row="1" AutomationProperties.Name="初始单位数" VerticalAlignment="Center"
-                              ItemsSource="{Binding UnitOptions}" SelectedItem="{Binding OptUnitCount}"/>
+                              ItemsSource="{Binding UnitOptions}" IsEnabled="{Binding AllowUnitCountChanges}" SelectedItem="{Binding OptUnitCount}"/>
                     <TextBlock Grid.Column="1" Grid.Row="2" VerticalAlignment="Center" Text="游戏速度"/>
                     <ComboBox Grid.Column="2" Grid.Row="2" AutomationProperties.Name="游戏速度" VerticalAlignment="Center"
-                              ItemsSource="{Binding SkirmishSpeeds}" SelectedValuePath="Key" SelectedValue="{Binding OptFps}"/>
+                              ItemsSource="{Binding MatchSpeeds}" SelectedValuePath="Key" IsEnabled="{Binding AllowFpsChanges}" SelectedValue="{Binding OptFps}"/>
                 </Grid>
             </Border>
-            <StackPanel Canvas.Left="1096" Canvas.Top="630" Visibility="{Binding IsRoomHost, Converter={StaticResource InvBoolToVis}}">
-                <TextBlock Text="由房主设置对局选项" FontFamily="{DynamicResource FontTitleZh}" FontSize="24"/>
-                <TextBlock Text="开局时同步初始资金、单位数和游戏速度。" Margin="0,10,0,0" Foreground="#B3E2F5"/>
-            </StackPanel>
             <Border Canvas.Left="780" Canvas.Top="770" Width="762" Height="247" Background="#BE051728"
                     BorderBrush="#7339BEF1" BorderThickness="1" Padding="14,8,14,12">
                 <Grid>
@@ -619,7 +631,7 @@
                 </Grid>
             </Border>
             <Button Canvas.Left="1590" Canvas.Top="830" Width="265" Height="60" Content="{Binding RoomLockText}" FontSize="22"
-                    Command="{Binding ToggleRoomLockCommand}" Style="{StaticResource HudPillButtonStyle}"
+                    Command="{Binding ToggleRoomLockCommand}" Style="{StaticResource HudPillButtonStyle}" IsEnabled="{Binding RoomIdle}"
                     Visibility="{Binding IsRoomHost, Converter={StaticResource BoolToVis}}"/>
             <controls:AlphaImageButton Canvas.Left="1572" Canvas.Top="926" Style="{StaticResource TacticalBackButtonStyle}"
                                        Command="{Binding LeaveMultiplayerRoomCommand}">
@@ -629,6 +641,21 @@
                 </StackPanel>
             </controls:AlphaImageButton>
         </Canvas>
+        <Grid Background="#CB020B14" Visibility="{Binding ShowRoomRules, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="{Binding CurrentModeLabel}" Margin="0,0,0,14" Foreground="White" FontSize="30" FontFamily="{DynamicResource FontTitleZh}"/>
+                <views:MatchRulesView/>
+                <DockPanel Margin="0,18,0,0" LastChildFill="False">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource HudPillButtonStyle}" Content="返回房间"
+                            Click="ToggleRules" Width="160" Height="56"/>
+                    <StackPanel Orientation="Horizontal" IsEnabled="{Binding CanEditRules, FallbackValue=False}" Visibility="{Binding IsRoomHost, Converter={StaticResource BoolToVis}}">
+                        <Button Style="{StaticResource HudPillButtonStyle}" Content="保存预设" Command="{Binding SaveRulesCommand}" Width="117" Height="56"/>
+                        <Button Style="{StaticResource HudPillButtonStyle}" Content="载入预设" Command="{Binding LoadRulesCommand}" Margin="10,0" Width="117" Height="56"/>
+                        <Button Style="{StaticResource HudPillButtonStyle}" Content="恢复默认" Command="{Binding ResetRulesCommand}" Width="117" Height="56"/>
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Grid>
         <views:MapBrowserView Visibility="{Binding IsMapSelectOpen, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"/>
         <views:BattlefieldView Visibility="{Binding IsSatelliteOpen, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"/>
         <TextBlock Text="{Binding LobbyError}" Foreground="#FFD187" Background="#F0091A24" FontSize="18" Padding="16,5"

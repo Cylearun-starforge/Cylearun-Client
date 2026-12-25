@@ -62,7 +62,7 @@ Bytes=3
 Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
         var signature = key.SignData(Encoding.UTF8.GetBytes(policy), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         channel.SignedCatalog = Encoding.UTF8.GetBytes(Convert.ToBase64String(signature) + "\n" + policy);
-        var vm = new MainViewModel(offline: true, updates: service);
+        var vm = new MainViewModel(offline: true, updates: service, hasGameProcess: () => false);
         try
         {
             bool visible = false;
@@ -92,6 +92,7 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
             Observe(v => v.IsCreateRoomOpen = true),
             Observe(v => v.IsMapSelectOpen = true)
         });
+        File.WriteAllText(Path.Combine(output, "DeveloperInGame.txt"), Observe(_ => { }, gameRunning: true));
         channel.SignedCatalog[^1] ^= 1;
         File.WriteAllText(Path.Combine(output, "DeveloperStale.txt"), Observe(_ => { }));
         channel.SignedCatalog[^1] ^= 1;
@@ -105,7 +106,7 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
 
         string AfterDownload(Action<MainViewModel> duringDownload)
         {
-            var client = new MainViewModel(offline: true, updates: service);
+            var client = new MainViewModel(offline: true, updates: service, hasGameProcess: () => false);
             try
             {
                 bool countdown = false;
@@ -122,10 +123,10 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
             finally { client.Shutdown(); }
         }
 
-        string Observe(Action<MainViewModel> before)
+        string Observe(Action<MainViewModel> before, bool gameRunning = false)
         {
             int previous = channel.Downloads;
-            var client = new MainViewModel(offline: true, updates: service);
+            var client = new MainViewModel(offline: true, updates: service, hasGameProcess: () => gameRunning);
             try
             {
                 before(client);

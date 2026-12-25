@@ -25,14 +25,23 @@ public sealed class QuickMatchTests
     {
         RoomId = $"#cy-game{number}", ChannelName = $"#cy-game{number}",
         RoomName = "周末对战", HostName = "Atlas", PlayerNames = new[] { "Atlas" },
-        IsOfficialYrChannel = false, GameVersion = "8.37", GameMode = "标准对战[传统]",
+        IsOfficialYrChannel = false, GameVersion = "8.37-R2", GameMode = "标准对战[传统]",
         MapName = "围困之都", MapSha1 = "A9993E364706816ABA3E25717850C26C9CD0D89D",
         MaxPlayers = 4, CurrentPlayers = 1, PingMs = ping,
         TunnelAddress = "192.0.2.1:50000", TunnelName = "Hong Kong 01"
     };
 
     [TestMethod]
-    public void LightConeOnlyMatchesItsOwnVersionEvenWhenCYHasTheSameMapAndLowerPing()
+    public void BrowseOnlyLegacyRoomsNeverWinQuickMatch()
+    {
+        var legacy = Room(1000001, 1);
+        legacy.GameVersion = "8.37";
+        var current = Room(1000002, 50);
+        Assert.AreSame(current, new QuickMatch().FindRoom(new[] { legacy, current }, Maps));
+    }
+
+    [TestMethod]
+    public void QuickMatchNeverEntersAnInstalledCustomMapWithoutManualSelection()
     {
         string root = _path + ".game";
         try
@@ -42,17 +51,52 @@ public sealed class QuickMatchTests
             string path = Path.Combine(root, "Maps", "Custom", "世仇.map");
             File.WriteAllText(path, "[Basic]\nMultiplayerOnly=yes\n[Header]\nWaypoint1=17,55\nWaypoint2=26,36");
             var maps = new MapCatalogService().LoadCustomMaps(root);
-            var cy = Room(1000001, 1);
             var lc = Room(1000002, 40);
-            cy.MapName = lc.MapName = "世仇";
-            cy.MapSha1 = lc.MapSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(path)));
-            lc.GameVersion = "LC-0.9.01.06";
-            var unsupported = Room(1000003, 2);
-            unsupported.MapName = "世仇";
-            unsupported.MapSha1 = lc.MapSha1;
-            unsupported.GameVersion = "LC-0.9.01.06";
-            unsupported.GameMode = "极速经济[高矿]";
-            Assert.AreEqual("#cy-game1000002", new QuickMatch().FindRoom(new[] { cy, lc, unsupported }, maps)?.RoomId);
+            lc.MapName = "世仇";
+            lc.MapSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(path)));
+            lc.GameVersion = "LC-0.9.01.06-R2";
+            using var manual = RoomMapFile.OpenForRoom(maps, lc);
+            Assert.IsNull(new QuickMatch().FindRoom(new[] { lc }, maps));
+            Assert.IsNull(new QuickMatch(MapName: "世仇").FindRoom(new[] { lc }, maps));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [DataTestMethod]
+    [DataRow("标准对战(传统)", "标准对战[传统]")]
+    [DataRow("自由混战", "自由混战")]
+    [DataRow("RandomWar", "RandomWar")]
+    public void LightConeMatchesOnlyModesPlayableOnTheAdvertisedMap(string advertised, string requested)
+    {
+        string root = _path + ".game";
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "INI"));
+            Directory.CreateDirectory(Path.Combine(root, "Maps", "Battle"));
+            File.WriteAllText(Path.Combine(root, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+108=Maps\Battle\剑拔弩张
+[自由混战]
+ForcedSpawnIniOptions=自由混战ForcedSpawnIniOptions
+[自由混战ForcedSpawnIniOptions]
+GameMode=2
+[Maps\Battle\剑拔弩张]
+GameModes=标准对决-传统,自由混战,RandomWar");
+            string path = Path.Combine(root, "Maps", "Battle", "剑拔弩张.map");
+            File.WriteAllText(path, "[Header]\nWaypoint1=17,55\nWaypoint2=26,36");
+            var maps = new MapCatalogService().LoadSkirmishMaps(root);
+            var room = Room(1000001, 40);
+            room.GameVersion = "LC-0.9.01.06-R2";
+            room.MapName = "剑拔弩张";
+            room.MapSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(path)));
+            room.GameMode = advertised;
+            var cy = Room(1000002, 1);
+            cy.MapName = room.MapName;
+            cy.MapSha1 = room.MapSha1;
+            cy.GameMode = room.GameMode;
+            Assert.AreSame(room, new QuickMatch(requested).FindRoom(new[] { cy, room }, maps));
+
+            room.GameMode = "短兵相接";
+            Assert.IsNull(new QuickMatch().FindRoom(new[] { room }, maps));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

@@ -12,6 +12,11 @@ public partial class MultiplayerLobbyView : UserControl
         InitializeComponent();
     }
 
+    private void ToggleRules(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.ShowRoomRules = !vm.ShowRoomRules;
+    }
+
     private void OnRoomMapClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is not MainViewModel { IsRoomHost: true } vm) return;

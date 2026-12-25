@@ -72,6 +72,8 @@ public sealed class LauncherSettings
     public string Title { get; set; } = "<先锋>";
     public List<string> Watchlist { get; set; } = new();
     public List<string> FavoriteMaps { get; set; } = new();
+    public GameMatchOptions? LightConeRules { get; set; }
+    public GameMatchOptions? CylearunRules { get; set; }
 
     public List<string> NewsFeedUrls { get; set; } = new()
     {

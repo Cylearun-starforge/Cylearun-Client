@@ -6,7 +6,7 @@ namespace Cylearun.Core.Services;
 
 public sealed class MapCatalogService
 {
-    private const string TraditionalMode = "标准对决-传统";
+    private sealed record BattleMap(IniSection Section, string[] DeclaredModes, GameModeDefinition[] Definitions, bool DisableNavalCombat);
     private static readonly string[] MapSections = { "Header", "Basic", "Map", "Waypoints", "Structures", "Preview", "PreviewPack", LightConeIntelligence.Section };
 
     private static readonly Dictionary<string, string> KnownDescriptions = new(StringComparer.OrdinalIgnoreCase)
@@ -23,17 +23,24 @@ public sealed class MapCatalogService
         ["美国小镇"] = "开阔公路与密集民居构成的典型遭遇战地图，前期抢占中心枢纽极为关键。"
     };
 
+    private static IniDocument LoadControls(string gameDirectory)
+    {
+        var file = Path.Combine(gameDirectory, "Resources", "GameOptions.ini");
+        return File.Exists(file) ? IniDocument.LoadFile(file) : new IniDocument();
+    }
+
     public IReadOnlyList<GameMapInfo> LoadSkirmishMaps(string gameDirectory)
     {
         if (!Directory.Exists(gameDirectory)) return Array.Empty<GameMapInfo>();
 
         bool lightCone = SettingsService.IsLightCone(gameDirectory);
-        IniDocument catalog;
+        IniDocument catalog, controls;
         string[] files;
         try
         {
             string index = lightCone ? "LightConeMaps.ini" : "CylearunMaps.ini";
             catalog = IniDocument.LoadFile(Path.Combine(gameDirectory, "INI", index));
+            controls = LoadControls(gameDirectory);
             files = Directory.GetFiles(Path.Combine(gameDirectory, "Maps", "Battle"), "*.map",
                 new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint });
         }
@@ -42,26 +49,29 @@ public sealed class MapCatalogService
             return Array.Empty<GameMapInfo>();
         }
 
-        var indexed = catalog.GetSection("MultiMaps")?.Entries
-            .Select(entry => entry.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (indexed == null) return Array.Empty<GameMapInfo>();
+        if (catalog.GetSection("MultiMaps") is not { } multiMaps) return Array.Empty<GameMapInfo>();
+        var indexed = multiMaps.Entries.Select(entry => entry.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var order = GameModeCatalog.Order(catalog, multiMaps);
 
         var maps = new List<GameMapInfo>();
         // Resolve catalog keys from real files. Never use an INI value as a path.
         foreach (var file in files)
         {
             var key = @"Maps\Battle\" + Path.GetFileNameWithoutExtension(file);
-            if (!indexed.Contains(key)) continue;
-            var modes = catalog.GetValue(key, "GameModes").Split(',', StringSplitOptions.TrimEntries);
-            if (!modes.Contains(TraditionalMode)) continue;
+            if (!indexed.Contains(key) || catalog.GetSection(key) is not { } section) continue;
+            var modes = section.Get("GameModes").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var playable = modes.Where(GameModeCatalog.IsValidId).Distinct()
+                .Select(mode => GameModeCatalog.Read(catalog, mode, controls, section, order[mode])).ToArray();
+            if (playable.Length == 0) continue;
 
-            var map = TryParseMapFile(file, false, catalog.GetSection(key), lightCone: lightCone);
+            bool disableNaval = !catalog.GetBool(section.Get("ForcedOptions"), "chkNavalCombat", defaultValue: true);
+            var map = TryParseMapFile(file, false, new BattleMap(section, modes, playable, disableNaval), lightCone: lightCone);
             if (map != null) maps.Add(map);
         }
         return OrderForDisplay(maps);
     }
 
-    public IReadOnlyList<GameMapInfo> LoadCustomMaps(string gameDirectory)
+    public IReadOnlyList<GameMapInfo> LoadCustomMaps(string gameDirectory, GameMapInfo? preserveSelection = null)
     {
         if (!Directory.Exists(gameDirectory)) return Array.Empty<GameMapInfo>();
         var root = new DirectoryInfo(Path.Combine(gameDirectory, "Maps", "Custom"));
@@ -71,8 +81,18 @@ public sealed class MapCatalogService
                 root.Parent!.Attributes.HasFlag(FileAttributes.ReparsePoint)) return Array.Empty<GameMapInfo>();
             var files = root.EnumerateFiles("*.map", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint });
             bool lightCone = SettingsService.IsLightCone(gameDirectory);
-            return OrderForDisplay(files
-                .Select(file => TryParseMapFile(file.FullName, false, null, custom: true, lightCone: lightCone)).OfType<GameMapInfo>());
+            var index = Path.Combine(gameDirectory, "INI", lightCone ? "LightConeMaps.ini" : "CylearunMaps.ini");
+            var catalog = File.Exists(index) ? IniDocument.LoadFile(index) : new IniDocument();
+            var traditional = GameModeCatalog.Read(catalog, GameModeCatalog.TraditionalId, LoadControls(gameDirectory));
+            var maps = files.Select(file => TryParseMapFile(file.FullName, false, null, custom: true, lightCone: lightCone,
+                    customMode: traditional))
+                .OfType<GameMapInfo>();
+            // A room compares the selected object with the verified file. A rescan alone must not
+            // replace it or invalidate readiness, but a new file at the same path needs confirmation.
+            if (preserveSelection is { IsOfficial: false, IsPreviewOnly: false } selected && selected.IsLightCone == lightCone)
+                maps = maps.Select(map => map.FilePath == selected.FilePath &&
+                    map.SourceSha256.AsSpan().SequenceEqual(selected.SourceSha256) ? selected : map);
+            return OrderForDisplay(maps);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -130,8 +150,8 @@ public sealed class MapCatalogService
     public GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault = false) =>
         TryParseMapFile(mapFilePath, isBundledDefault, null);
 
-    private static GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault, IniSection? skirmish,
-        bool custom = false, bool lightCone = false)
+    private static GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault, BattleMap? skirmish,
+        bool custom = false, bool lightCone = false, GameModeDefinition? customMode = null)
     {
         try
         {
@@ -154,9 +174,9 @@ public sealed class MapCatalogService
             bool official = !custom && (isBundledDefault || skirmish != null || ini.GetBool("Basic", "Official", true));
             // Legacy multiplayer maps such as 围困之都 omit the standard mode key.
             string rawModes = ini.GetValue("Basic", "GameMode", "standard");
-            var modes = skirmish == null && !custom ? ParseModes(rawModes) : new[] { TraditionalMode };
+            var modes = skirmish?.Definitions.Select(m => m.Id).ToArray() ?? (custom ? new[] { GameModeCatalog.TraditionalId } : ParseModes(rawModes));
 
-            if (int.TryParse(skirmish?.Get("MaxPlayers"), out int limit))
+            if (int.TryParse(skirmish?.Section.Get("MaxPlayers"), out int limit))
                 maxPlayers = Math.Min(maxPlayers, limit);
             var markers = ParseWaypoints(ini, numStarts > 0 ? numStarts : maxPlayers,
                 allowMapCells: lightCone && skirmish != null);
@@ -204,8 +224,10 @@ public sealed class MapCatalogService
             {
                 Id = id,
                 DisplayName = displayName,
+                CatalogDescription = skirmish?.Section.Get("Description") ?? "",
                 FilePath = mapFilePath,
                 IsIndexedBattleMap = skirmish != null,
+                IsPreviewOnly = skirmish == null && !custom,
                 IsLightCone = lightCone,
                 SourceLength = source.Length,
                 SourceSha256 = sha.ComputeHash(source),
@@ -227,8 +249,9 @@ public sealed class MapCatalogService
                 CustomSkirmishWarning = customWarning,
                 SourceTag = official ? "官方战区" : "非官方/自定义",
                 Modes = modes,
-                CatalogModes = skirmish?.Get("GameModes").Split(',',
-                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? new[] { TraditionalMode },
+                ModeDefinitions = skirmish?.Definitions ?? (customMode == null ? Array.Empty<GameModeDefinition>() : new[] { customMode }),
+                DisableNavalCombat = skirmish?.DisableNavalCombat == true,
+                CatalogModes = skirmish?.DeclaredModes ?? new[] { GameModeCatalog.TraditionalId },
                 Tags = tags,
                 Description = desc,
                 SpawnPoints = markers

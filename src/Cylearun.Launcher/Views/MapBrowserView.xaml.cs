@@ -27,6 +27,13 @@ public partial class MapBrowserView : UserControl
     }
 
     private void ToggleFavorite(object sender, RoutedEventArgs e) => (DataContext as MainViewModel)?.ToggleMapFavorite();
+    private void PickRandomMap(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        vm.PickRandomMap();
+        if (vm.MapBrowserSelected != null) MapResults.ScrollIntoView(vm.MapBrowserSelected);
+    }
+
     private void ResetFilters(object sender, RoutedEventArgs e) => (DataContext as MainViewModel)?.ResetMapFilter();
     private void RefreshCustomMaps(object sender, RoutedEventArgs e) => (DataContext as MainViewModel)?.RefreshCustomMaps();
 }

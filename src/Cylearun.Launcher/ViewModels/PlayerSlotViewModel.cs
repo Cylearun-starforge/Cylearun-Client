@@ -42,6 +42,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
                 if (IsSpawnOccupied(Model.SpawnLocation)) Model.SpawnLocation = 0;
             }
             Model.State = value;
+            OnPropertyChanged(nameof(CanPickSpawn));
             NotifyAll();
         }
     }
@@ -52,8 +53,26 @@ public sealed class PlayerSlotViewModel : ObservableObject
     public bool IsOccupied => Model.State != SlotState.Empty;
     public bool IsHost => Model.IsHost;
     public bool IsRoomSlot { get; init; }
+    public bool CanEdit { get; init; } = true;
+    public bool IsObserver => IsHuman && Model.FactionId == "observer";
+    public bool CanPickSpawn => CanEdit && IsOccupied && !IsObserver;
+    private bool _teamsAllowed = true;
+    public bool TeamsAllowed
+    {
+        get => _teamsAllowed;
+        set
+        {
+            if (!SetProperty(ref _teamsAllowed, value)) return;
+            OnPropertyChanged(nameof(Team));
+            OnPropertyChanged(nameof(HasTeam));
+        }
+    }
     public bool LightCone { get; init; }
     public bool CanRemoveBot => IsBot && !IsHost && (IsSkirmish || _removeRequested != null);
+    public bool CanKick => IsHuman && IsRoomSlot && !IsHost && !Model.IsLocalPlayer && _removeRequested != null;
+    public bool HasAvatarMenu => CanRemoveBot || CanKick;
+    public string AvatarAction => CanKick ? "移出房间" : "移除电脑";
+    public string AvatarHint => CanKick ? "点击或右键点击头像，可移出房间" : "点击或右键点击头像，可移除电脑";
 
     public string DisplayName => Model.DisplayName;
     public string Clan => Model.Clan;
@@ -68,7 +87,8 @@ public sealed class PlayerSlotViewModel : ObservableObject
     public string FactionCardAsset => Faction.CardAsset;
 
     public string ColorHex => ColorOptions[ColorIndex >= 0 && ColorIndex < ColorOptions.Count ? ColorIndex : 0].Hex;
-    public string ColorHint => LocalSlots == null ? "选择颜色" : "选择颜色，选中已用颜色时双方会交换颜色";
+    public string ColorHint => IsRoomSlot && !Model.IsHost && Model.IsLocalPlayer
+        ? "选择未占用的颜色" : LocalSlots == null ? "选择颜色" : "选择颜色，选中已用颜色时双方会交换颜色";
     public IReadOnlyList<YrColorPalette.ColorOption> ColorOptions => LightCone ? LightConeOptions.Colors : YrColorPalette.Colors;
 
     public static int AvailableColor(IReadOnlyList<PlayerSlotViewModel> slots, int preferred)
@@ -84,8 +104,13 @@ public sealed class PlayerSlotViewModel : ObservableObject
         get => Model.ColorIndex;
         set
         {
-            if (!IsOccupied || value == Model.ColorIndex || value < 0 || value >= ColorOptions.Count) return;
+            if (!CanEdit || !IsOccupied || value == Model.ColorIndex || value < 0 || value >= ColorOptions.Count) return;
             var other = LocalSlots?.FirstOrDefault(slot => slot.IsOccupied && slot.ColorIndex == value);
+            if (other is { CanEdit: false })
+            {
+                OnPropertyChanged(nameof(ColorIndex));
+                return;
+            }
             int previous = Model.ColorIndex;
             ApplyColor(value);
             other?.ApplyColor(previous);
@@ -100,7 +125,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
         OnPropertyChanged(nameof(ColorHex));
     }
 
-    public string SpawnText => Model.SpawnLocation <= 0 ? "R" : Model.SpawnLocation.ToString();
+    public string SpawnText => IsObserver ? "–" : Model.SpawnLocation <= 0 ? "R" : Model.SpawnLocation.ToString();
     public string TeamAsset => Model.Team switch
     {
         PlayerTeam.A => "Game/teamA.png",
@@ -109,7 +134,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
         PlayerTeam.D => "Game/teamD.png",
         _ => string.Empty
     };
-    public bool HasTeam => Model.Team != PlayerTeam.None;
+    public bool HasTeam => TeamsAllowed && Model.Team != PlayerTeam.None;
     public string TeamLabel => Model.Team == PlayerTeam.None ? "-" : Model.TeamLetter;
     public static IReadOnlyList<ChoiceOption<PlayerTeam>> TeamOptions { get; } = new ChoiceOption<PlayerTeam>[]
     {
@@ -122,10 +147,10 @@ public sealed class PlayerSlotViewModel : ObservableObject
 
     public PlayerTeam Team
     {
-        get => Model.Team;
+        get => TeamsAllowed ? Model.Team : PlayerTeam.None;
         set
         {
-            if (!IsOccupied || Model.Team == value) return;
+            if (!CanEdit || !TeamsAllowed || !IsOccupied || Model.Team == value) return;
             Model.Team = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(TeamAsset));
@@ -215,23 +240,27 @@ public sealed class PlayerSlotViewModel : ObservableObject
         CycleDifficultyCommand = new RelayCommand(CycleDifficulty);
         RemoveCommand = new RelayCommand(() =>
         {
-            if (!CanRemoveBot) return;
+            if (!HasAvatarMenu) return;
             if (_removeRequested != null) _removeRequested(this);
             else CycleState();
-        }, () => CanRemoveBot);
+        }, () => HasAvatarMenu);
     }
 
     internal bool CanSelectFaction(string id)
     {
-        if (id.Equals("observer", StringComparison.OrdinalIgnoreCase)) return IsRoomSlot && IsHuman;
+        if (id.Equals("observer", StringComparison.OrdinalIgnoreCase)) return (IsRoomSlot || IsSkirmish) && IsHuman;
         return !LightCone || id.Equals("random", StringComparison.OrdinalIgnoreCase) ||
             LightConeOptions.Factions.Any(f => f.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
     }
 
     public void SetFaction(string factionId)
     {
-        if (!CanSelectFaction(factionId)) return;
+        if (!CanEdit || !CanSelectFaction(factionId)) return;
         Model.FactionId = factionId;
+        if (IsObserver) Model.SpawnLocation = 0;
+        OnPropertyChanged(nameof(IsObserver));
+        OnPropertyChanged(nameof(CanPickSpawn));
+        OnPropertyChanged(nameof(SpawnText));
         OnPropertyChanged(nameof(Faction));
         OnPropertyChanged(nameof(FactionNameZh));
         OnPropertyChanged(nameof(FactionNameEn));
@@ -244,7 +273,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
         var ids = new List<string> { "random" };
         var playable = LightCone ? LightConeOptions.Factions : FactionCatalog.AllPlayable;
         ids.AddRange(playable.Select(f => f.Id));
-        if (CanSelectFaction("observer")) ids.Add("observer");
+        if (IsRoomSlot && CanSelectFaction("observer")) ids.Add("observer");
         int current = ids.FindIndex(id => id.Equals(Model.FactionId, StringComparison.OrdinalIgnoreCase));
         int next = (current + 1) % ids.Count;
         SetFaction(ids[next]);
@@ -252,6 +281,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
 
     public void SetSpawnLocation(int spawn)
     {
+        if (IsObserver || !CanEdit) return;
         Model.SpawnLocation = Math.Clamp(spawn, 0, MaxSpawnLocations);
         OnPropertyChanged(nameof(SpawnText));
         _onMutated?.Invoke();
@@ -285,6 +315,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
 
     private void CycleSpawn()
     {
+        if (!CanPickSpawn) return;
         var next = Model.SpawnLocation;
         do next = (next + 1) % (MaxSpawnLocations + 1);
         while (IsSpawnOccupied(next));
@@ -311,6 +342,9 @@ public sealed class PlayerSlotViewModel : ObservableObject
         OnPropertyChanged(nameof(IsHuman));
         OnPropertyChanged(nameof(IsBot));
         OnPropertyChanged(nameof(CanRemoveBot));
+        OnPropertyChanged(nameof(HasAvatarMenu));
+        OnPropertyChanged(nameof(AvatarAction));
+        OnPropertyChanged(nameof(AvatarHint));
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(IsOccupied));
         OnPropertyChanged(nameof(DisplayName));

@@ -1,3 +1,5 @@
+using Cylearun.Core.Services;
+
 namespace Cylearun.Core.Models;
 
 public sealed class MapWaypointMarker
@@ -15,12 +17,16 @@ public sealed class GameMapInfo
 {
     public string Id { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
+    internal string CatalogDescription { get; init; } = "";
     public string FilePath { get; init; } = string.Empty;
     internal bool IsIndexedBattleMap { get; init; }
+    internal bool IsPreviewOnly { get; init; }
     internal bool IsLightCone { get; init; }
     internal long SourceLength { get; init; }
     internal byte[] SourceSha256 { get; init; } = Array.Empty<byte>();
     public string CoverImagePath { get; init; } = string.Empty;
+    // Only CY's original promotional artwork includes the map name.
+    public bool NeedsCoverTitle => IsLightCone || !IsOfficial;
     public MapPreview? Preview { get; init; }
     private MapIntelligence? _intelligence;
     private readonly string _author = "";
@@ -48,6 +54,19 @@ public sealed class GameMapInfo
     public string CustomSkirmishWarning { get; init; } = string.Empty;
     public IReadOnlyList<string> CatalogModes { get; init; } = new[] { "标准对决-传统" };
     public IReadOnlyList<string> Modes { get; init; } = new[] { "标准对战[传统]" };
+    public bool DisableNavalCombat { get; init; }
+    public IReadOnlyList<GameModeDefinition> ModeDefinitions { get; init; } = Array.Empty<GameModeDefinition>();
+    public GameModeDefinition? GetMode(string mode) =>
+        ModeDefinitions.FirstOrDefault(entry => entry.Id == GameModeCatalog.CatalogId(mode));
+    public GameMatchOptions ApplyForcedOptions(GameMatchOptions options, bool network)
+    {
+        var effective = options.Copy();
+        GetMode(options.GameMode)?.Apply(effective, network, IsLightCone);
+        if (DisableNavalCombat) effective.NavalCombat = false;
+        return effective;
+    }
+    public bool SupportsMode(string mode) => GameModeCatalog.IsValidId(mode) &&
+        Modes.Any(candidate => GameModeCatalog.CatalogId(candidate) == GameModeCatalog.CatalogId(mode));
     public IReadOnlyList<string> Tags { get; init; } = new[] { "均衡", "经典" };
     public IReadOnlyList<MapWaypointMarker> SpawnPoints { get; init; } = Array.Empty<MapWaypointMarker>();
 

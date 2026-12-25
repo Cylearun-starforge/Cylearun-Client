@@ -61,6 +61,9 @@ public sealed class IniSection
 /// </summary>
 public sealed class IniDocument
 {
+    // Launch-only context. Never serialize the room digest or client-side map choices into spawn.ini.
+    internal Models.GameMatchOptions? MatchRules { get; set; }
+    internal bool IsNetworkMatch { get; set; }
     private readonly List<IniSection> _sections = new();
     private readonly Dictionary<string, IniSection> _sectionLookup = new(StringComparer.OrdinalIgnoreCase);
 

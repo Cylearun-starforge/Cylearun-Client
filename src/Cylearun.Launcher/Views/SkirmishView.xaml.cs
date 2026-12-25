@@ -30,6 +30,7 @@ public partial class SkirmishView : UserControl
 
     private void ChooseMode(object sender, RoutedEventArgs e)
     {
-        if (DataContext is MainViewModel vm) vm.ChooseTraditionalMode();
+        if (DataContext is MainViewModel vm)
+            vm.ChooseMode((sender as Button)?.DataContext is MainViewModel.ModeCard card ? card.Id : vm.OptGameMode);
     }
 }

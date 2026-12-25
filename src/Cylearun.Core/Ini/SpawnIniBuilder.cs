@@ -1,4 +1,5 @@
 using Cylearun.Core.Models;
+using Cylearun.Core.Services;
 
 namespace Cylearun.Core.Ini;
 
@@ -34,20 +35,21 @@ public static class SpawnIniBuilder
             .OrderByDescending(s => s.State == SlotState.Human).ToList();
         if (active.Count(s => s.State == SlotState.Human) != 1)
             throw new InvalidOperationException("遭遇战需要一名本地玩家。");
-        if (active.Any(s => FactionCatalog.GetById(s.FactionId) == FactionCatalog.Observer))
-            throw new InvalidOperationException("传统遭遇战暂不支持观察者，请选择参战阵营。");
+        options = map.ApplyForcedOptions(options, network: false);
+        ApplyTeamRules(active, map.GetMode(options.GameMode));
         var player = active[0];
         // Cylearun ClientDefinitions.ini limits the player name to 14 characters.
         if (player.DisplayName.Length > 14 || player.DisplayName.Any(char.IsControl) || player.DisplayName.Contains(';'))
             throw new InvalidOperationException("请将昵称限制在 14 个字符内，不要包含分号或换行。");
-        if (!active.Any(s => s.State == SlotState.Bot && (s.Team == PlayerTeam.None || s.Team != player.Team)))
-            throw new InvalidOperationException("请至少添加一名与玩家敌对的电脑。");
+        var combatants = RequireOpponents(active, IsObserver(player)
+            ? "观战需要至少两名互相敌对的电脑。"
+            : "请至少添加一名与玩家敌对的电脑。");
 
         var available = map.SpawnPoints.Select(p => p.Index).Where(i => i is >= 1 and <= MaxPlayers).ToHashSet();
         int capacity = Math.Min(map.MaxPlayers, available.Count);
-        if (active.Count < map.MinPlayers || active.Count > capacity)
+        if (combatants.Count < map.MinPlayers || combatants.Count > capacity)
             throw new InvalidOperationException($"地图需要 {map.MinPlayers} 至 {capacity} 名参战者，请调整席位。");
-        foreach (var slot in active)
+        foreach (var slot in combatants)
         {
             if (slot.SpawnLocation != 0 && !available.Remove(slot.SpawnLocation))
                 throw new InvalidOperationException("出生点重复或不可用，请重新选择。");
@@ -56,22 +58,74 @@ public static class SpawnIniBuilder
         int seed = randomSeed ?? Random.Shared.Next();
         var ini = new IniDocument();
         ini.SetValue("Settings", "Scenario", "spawnmap.ini");
-        WriteTraditionalOptions(ini, options, map);
+        WriteModeOptions(ini, options, map);
         ini.SetValue("Settings", "PlayerCount", 1);
         ini.SetValue("Settings", "Seed", seed);
         WriteMatchOptions(ini, options);
         WritePlayers(ini, active, new Random(seed), null, map.IsLightCone, traditionalSkirmish: true);
+        WriteForcedSettings(ini, map.GetMode(options.GameMode));
         return ini;
     }
 
-    private static void WriteTraditionalOptions(IniDocument ini, GameMatchOptions options, GameMapInfo? map)
+    private static bool IsObserver(PlayerSlot slot) =>
+        FactionCatalog.Observer.Id.Equals(slot.FactionId, StringComparison.OrdinalIgnoreCase);
+
+    private static List<PlayerSlot> RequireOpponents(List<PlayerSlot> seats, string message)
     {
-        ini.SetValue("Settings", "UIGameMode", "标准对决-传统");
-        if (map != null) ini.SetValue("Settings", "UIMapName", map.DisplayName);
-        ini.SetValue("Settings", "GameMode", 1);
+        if (seats.Any(s => s.State == SlotState.Bot && IsObserver(s)))
+            throw new InvalidOperationException("电脑不能选择观察者。");
+        var combatants = seats.Where(s => !IsObserver(s)).ToList();
+        if (combatants.Count < 2 || (combatants[0].Team != PlayerTeam.None &&
+            combatants.All(s => s.Team == combatants[0].Team)))
+            throw new InvalidOperationException(message);
+        return combatants;
+    }
+
+    private static void ApplyTeamRules(List<PlayerSlot> seats, GameModeDefinition? definition)
+    {
+        if (definition?.ForceNoTeams != true) return;
+        for (int i = 0; i < seats.Count; i++)
+        {
+            seats[i] = seats[i].Copy();
+            seats[i].Team = PlayerTeam.None;
+        }
+    }
+
+    private static void WriteForcedSettings(IniDocument ini, GameModeDefinition? definition)
+    {
+        if (definition == null) return;
+        foreach (var (key, value) in definition.ForcedSpawnIniOptions)
+            ini.SetValue("Settings", key, value);
+    }
+
+    private static void WriteModeOptions(IniDocument ini, GameMatchOptions options, GameMapInfo? map, bool network = false)
+    {
+        var mode = GameModeCatalog.CatalogId(options.GameMode);
+        if (map != null && (map.IsIndexedBattleMap || !map.IsOfficial) && !map.SupportsMode(mode))
+            throw new InvalidOperationException("当前地图不支持所选游戏模式，请选择传统模式或其他可用模式。");
+        ini.MatchRules = options.Copy();
+        ini.IsNetworkMatch = network;
+        var label = map?.GetMode(mode)?.UIName;
+        ini.SetValue("Settings", "UIGameMode", string.IsNullOrWhiteSpace(label) ? mode : label);
+        if (map != null) WriteMapIdentity(ini, map);
+        // Preserve the position of GameMode in existing launch files.
+        if (map?.GetMode(mode)?.ForcedSpawnIniOptions.TryGetValue("GameMode", out var engineMode) == true)
+            ini.SetValue("Settings", "GameMode", engineMode);
         ini.SetValue("Settings", "AlliesAllowed", options.AllyInGame, "True", "False");
-        // The legacy launcher writes the speed list index. Zero means uncapped.
-        ini.SetValue("Settings", "GameSpeed", options.Fps switch { > 60 => 0, 60 => 1, _ => 2 });
+        // SkirmishLobby and LC MultiplayerGameLobby have different first two speed entries.
+        ini.SetValue("Settings", "GameSpeed", options.Fps switch
+        {
+            60 when network && map?.IsLightCone == true => 0,
+            > 60 => 0, 60 or 45 => 1, 20 => 3, 15 => 4, 12 => 5, 10 => 6, _ => 2
+        });
+    }
+
+    internal static void WriteMapIdentity(IniDocument ini, GameMapInfo map)
+    {
+        if (map.IsIndexedBattleMap)
+            ini.SetValue("Settings", "MapID", @"Maps\Battle\" + Path.GetFileNameWithoutExtension(map.FilePath));
+        ini.SetValue("Settings", "UIMapName", string.IsNullOrWhiteSpace(map.CatalogDescription)
+            ? map.DisplayName : map.CatalogDescription);
     }
 
     private static void WriteMatchOptions(IniDocument ini, GameMatchOptions options)
@@ -79,7 +133,11 @@ public static class SpawnIniBuilder
         ini.SetValue("Settings", "BuildOffAlly", options.BuildOnAlly, "True", "False");
         ini.SetValue("Settings", "Crates", options.Crate, "True", "False");
         ini.SetValue("Settings", "ShortGame", options.FastGame, "True", "False");
-        ini.SetValue("Settings", "MCVRedeploy", true, "True", "False");
+        ini.SetValue("Settings", "MCVRedeploy", options.McvRedeploy, "True", "False");
+        ini.SetValue("Settings", "Superweapons", options.Superweapons, "True", "False");
+        ini.SetValue("Settings", "MultiEngineer", options.MultiEngineer, "True", "False");
+        ini.SetValue("Settings", "TechLevel", options.TechLevel);
+        ini.SetValue("Settings", "FogOfWar", false);
         ini.SetValue("Settings", "Credits", options.Credits);
         ini.SetValue("Settings", "UnitCount", options.UnitCount);
     }
@@ -95,7 +153,6 @@ public static class SpawnIniBuilder
     {
         var activeSlots = slots
             .Where(s => s.State != SlotState.Empty)
-            .Take(MaxPlayers)
             .ToList();
 
         if (activeSlots.Count == 0)
@@ -107,10 +164,14 @@ public static class SpawnIniBuilder
 
         // [Settings] global match options
         ini.SetValue("Settings", "Scenario", scenarioFileName);
-        if (networkSession != null && options.GameMode is GameMatchOptions.TraditionalMode or "标准对战(传统)" or "标准对决-传统")
-            WriteTraditionalOptions(ini, options, map);
+        if (networkSession != null && GameModeCatalog.IsValidId(options.GameMode))
+        {
+            if (map != null) options = map.ApplyForcedOptions(options, network: true);
+            ApplyTeamRules(activeSlots, map?.GetMode(options.GameMode));
+            WriteModeOptions(ini, options, map, network: true);
+        }
         else if (networkSession != null && lightCone)
-            throw new InvalidOperationException("光锥开发版联机仅支持标准对战[传统]，请更换房间。");
+            throw new InvalidOperationException("当前光锥版本不支持此模式，请选择传统模式或其他可用模式。");
         else
         {
             ini.SetValue("Settings", "GameSpeed", options.ToYrGameSpeed());
@@ -121,8 +182,7 @@ public static class SpawnIniBuilder
         ini.SetValue("Settings", "IsSinglePlayer", networkSession == null && isSinglePlayer);
         if (!lightCone) ini.SetValue("Settings", "SidebarHack", true, "True", "False");
         WriteMatchOptions(ini, options);
-        ini.SetValue("Settings", "MultiEngineer", options.MultiEngineer, "True", "False");
-        ini.SetValue("Settings", "FogOfWar", options.WarFog, "True", "False");
+        if (ini.MatchRules == null) ini.SetValue("Settings", "FogOfWar", options.WarFog, "True", "False");
 
         // Cylearun extended flags (harmlessly ignored by vanilla spawner if unsupported)
         ini.SetValue("Settings", "FreeRadar", options.FreeRadar, "True", "False");
@@ -137,11 +197,14 @@ public static class SpawnIniBuilder
 
         if (networkSession != null)
         {
+            if (activeSlots.Any(IsObserver))
+                RequireOpponents(activeSlots, "观战需要至少两名互相敌对的参战者（含电脑）。");
             int resolvedSeed = randomSeed ?? rng.Next();
             rng = new Random(resolvedSeed);
             ini.SetValue("Settings", "Seed", resolvedSeed);
         }
         WritePlayers(ini, activeSlots, rng, networkSession, lightCone, traditionalSkirmish: false);
+        if (networkSession != null) WriteForcedSettings(ini, map?.GetMode(options.GameMode));
         return ini;
     }
 
@@ -149,6 +212,8 @@ public static class SpawnIniBuilder
         IniDocument ini, List<PlayerSlot> activeSlots, Random rng,
         NetworkMatchSessionConfig? networkSession, bool lightCone, bool traditionalSkirmish)
     {
+        if (activeSlots.Count > MaxPlayers)
+            throw new InvalidOperationException($"参战者和观察者合计不能超过 {MaxPlayers} 人。");
         ini.SetValue("Settings", "AIPlayers", activeSlots.Count(s => s.State == SlotState.Bot));
         var playableFactions = lightCone ? FactionCatalog.BygoneFactions : FactionCatalog.AllPlayable;
         var usedColors = activeSlots.Select(s => s.ColorIndex).ToHashSet();
@@ -189,7 +254,9 @@ public static class SpawnIniBuilder
         foreach (var slot in activeSlots)
         {
             var faction = FactionCatalog.GetById(slot.FactionId);
-            bool isObserver = faction.Id.Equals("observer", StringComparison.OrdinalIgnoreCase);
+            bool isObserver = IsObserver(slot);
+            // XNA draws a side even for spectators before applying SpectatorInternalSideIndex.
+            if (isObserver) rng.Next(playableFactions.Count);
             int resolvedSide = faction.SideIndex < 0
                 ? playableFactions[rng.Next(playableFactions.Count)].SideIndex
                 : faction.SideIndex;
@@ -226,12 +293,16 @@ public static class SpawnIniBuilder
         {
             var (slot, resolvedSide, resolvedColor, isObserver) = resolved[playerIndex];
             string multiTag = $"Multi{playerIndex + 1}";
-            if (networkSession != null && isObserver)
-                ini.SetValue("IsSpectator", multiTag, true);
-
-            // Record fixed spawn location (0-based waypoint index for YR spawner)
-            if (slot.SpawnLocation >= 1)
+            if (isObserver)
             {
+                // XNA PlayerHouseInfo.RandomizeStart reserves waypoint 90 for spectators.
+                ini.SetValue("IsSpectator", multiTag, true, "True", "False");
+                ini.SetValue("SpawnLocations", multiTag, 90);
+            }
+            else if (slot.SpawnLocation != 0)
+            {
+                if (slot.SpawnLocation is < 1 or > MaxPlayers)
+                    throw new InvalidOperationException("出生点无效，请重新选择。");
                 ini.SetValue("SpawnLocations", multiTag, slot.SpawnLocation - 1);
             }
 

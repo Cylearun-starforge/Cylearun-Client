@@ -118,7 +118,16 @@ public sealed partial class MainViewModel
     private static readonly ChoiceOption<string?> AnyMode = new(null, "不限模式");
     private static readonly ChoiceOption<string?> AnyMap = new(null, "不限地图");
     private static readonly ChoiceOption<int?> AnySize = new(null, "不限人数");
-    public ChoiceOption<string?> QuickMatchMode { get; set; } = AnyMode;
+    private ChoiceOption<string?> _quickMatchMode = AnyMode;
+    public ChoiceOption<string?> QuickMatchMode
+    {
+        get => _quickMatchMode;
+        set
+        {
+            if (value != null && SetProperty(ref _quickMatchMode, value))
+                RefreshQuickMatchMapOptions();
+        }
+    }
     public ChoiceOption<string?> QuickMatchMap { get; set; } = AnyMap;
     public ChoiceOption<int?> QuickMatchSize { get; set; } = AnySize;
     public IReadOnlyList<ChoiceOption<string?>> QuickMatchModeOptions { get; private set; } = new[] { AnyMode };
@@ -128,15 +137,19 @@ public sealed partial class MainViewModel
 
     private void RefreshQuickMatchMaps()
     {
-        var previousMode = QuickMatchMode;
-        var modes = GameModeOptions.Select(mode => new ChoiceOption<string?>(mode, mode));
-        QuickMatchModeOptions = (IsLightCone ? modes : modes.Prepend(AnyMode)).ToArray();
+        QuickMatchModeOptions = GameModeChoices.Count == 1 ? GameModeChoices : GameModeChoices.Prepend(AnyMode).ToArray();
+        _quickMatchMode = QuickMatchModeOptions.FirstOrDefault(option => option.Key == QuickMatchMode.Key) ?? QuickMatchModeOptions[0];
         OnPropertyChanged(nameof(QuickMatchModeOptions));
-        QuickMatchMode = QuickMatchModeOptions.FirstOrDefault(option => option == previousMode) ?? QuickMatchModeOptions[0];
         OnPropertyChanged(nameof(QuickMatchMode));
+        RefreshQuickMatchMapOptions();
+    }
 
+    private void RefreshQuickMatchMapOptions()
+    {
         var previous = QuickMatchMap;
-        QuickMatchMapOptions = RoomMaps.Select(map => map.DisplayName).Distinct()
+        string? mode = QuickMatchMode.Key;
+        QuickMatchMapOptions = RoomMaps.Where(map => map.IsOfficial && (mode == null || map.SupportsMode(mode)))
+            .Select(map => map.DisplayName).Distinct()
             .Select(name => new ChoiceOption<string?>(name, name)).Prepend(AnyMap).ToArray();
         OnPropertyChanged(nameof(QuickMatchMapOptions));
         QuickMatchMap = QuickMatchMapOptions.FirstOrDefault(option => option == previous) ?? AnyMap;

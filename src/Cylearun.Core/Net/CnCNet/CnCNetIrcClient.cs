@@ -255,6 +255,9 @@ public sealed class CnCNetIrcClient : IDisposable
     internal Task SendCheckedNoticeAsync(string target, string payload, Action beforeWrite) =>
         QueueLineAsync($"NOTICE {target} :\u0001{payload}\u0001", null, default, beforeWrite);
 
+    internal Task KickAsync(string channel, string nick, Action beforeWrite) =>
+        QueueLineAsync($"KICK {channel} {nick} :Removed by host", null, default, beforeWrite);
+
     public Task SendQueuedAsync(string line, string? coalesceKey = null, CancellationToken ct = default) =>
         QueueLineAsync(line, coalesceKey, ct, null);
 

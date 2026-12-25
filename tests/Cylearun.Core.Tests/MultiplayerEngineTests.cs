@@ -16,8 +16,13 @@ public sealed class MultiplayerEngineTests
         };
         var session = new NetworkMatchSessionConfig { LocalPlayerName = localHost ? host : guest, IsHost = localHost,
             TunnelIp = "127.0.0.1", TunnelPort = 28433, GameId = 127123, LocalPort = localHost ? 1 : 2 };
-        return SpawnIniBuilder.BuildMatchIni(slots, new() { Fps = fps }, new() { DisplayName = "围困之都" },
-            randomSeed: 12345678, networkSession: session);
+        return SpawnIniBuilder.BuildMatchIni(slots, new() { Fps = fps }, new()
+        {
+            DisplayName = "围困之都", ModeDefinitions = new[] { new Services.GameModeDefinition
+            {
+                Id = "标准对决-传统", ForcedSpawnIniOptions = new Dictionary<string, string> { ["GameMode"] = "1" }
+            } }
+        }, randomSeed: 12345678, networkSession: session);
     }
 
     [DataTestMethod]

@@ -8,7 +8,16 @@ namespace Cylearun.Launcher.ViewModels;
 
 public sealed partial class MainViewModel
 {
-    private IEnumerable<GameMapInfo> RoomMaps => _previewMapsOnly ? Array.Empty<GameMapInfo>() : AllMaps;
+    public int RoomCombatants => RoomSlots.Count(s => s.IsOccupied && s.Model.FactionId != "observer");
+
+    private void OnRulesChanged()
+    {
+        RefreshRules();
+        BroadcastOptions();
+    }
+
+    private IEnumerable<GameMapInfo> RoomMaps => _previewMapsOnly ? Array.Empty<GameMapInfo>() :
+        ActiveRoomSession is { UsesFullOptions: false } ? AllMaps : AllMaps.Concat(InstalledRoomCustomMaps());
     private string? _roomMapError;
     // Only the UI thread changes this. Network callbacks capture the click before queuing UI work.
     private volatile RoomLaunchReadiness? _guestReady;
@@ -35,10 +44,13 @@ public sealed partial class MainViewModel
         if (!mapChanged)
         {
             var room = _cncnet.ActiveRoom?.Room ?? throw new InvalidOperationException("已离开联机房间。");
-            return _cncnet.BroadcastRoomStateAsync(slots, room.MapName, OptGameMode);
+            using var current = RoomMapFile.OpenForRoom(RoomMaps, room);
+            if (current.Map != SelectedMap || !current.Map.SupportsMode(OptGameMode))
+                throw new InvalidOperationException("所选地图与房间地图不一致，请重新选图。");
+            return _cncnet.BroadcastRoomStateAsync(slots, room.MapName, EffectiveOptions(current.Map, true));
         }
-        using var file = RoomMapFile.OpenSelected(RoomMaps, SelectedMap);
-        return _cncnet.BroadcastRoomStateAsync(slots, file.Map.DisplayName, OptGameMode, file.Sha1);
+        using var file = RoomMapFile.OpenSelected(RoomMaps, SelectedMap, OptGameMode);
+        return _cncnet.BroadcastRoomStateAsync(slots, file.Map.DisplayName, EffectiveOptions(file.Map, true), file.Sha1);
     }
 
     private async Task StartHostedMatchAsync()
@@ -57,20 +69,28 @@ public sealed partial class MainViewModel
         RoomLaunchReadiness.CheckCapacity(room, file.Map, slots);
         RoomLaunchReadiness.RequireGuests(_cncnet.CurrentNick, current.Slots);
         RoomLaunchReadiness.RequireGuests(_cncnet.CurrentNick, slots);
-        await _cncnet.LaunchHostedMatchAsync(slots, MatchOptions, file.Map, ct: _lifetime.Token);
+        var effective = EffectiveOptions(file.Map, true);
+        if (current.MatchOptions != effective)
+            throw new InvalidOperationException("对局规则已改变，请重新同步并等待所有玩家准备。");
+        await _cncnet.LaunchHostedMatchAsync(slots, effective, file.Map, ct: _lifetime.Token);
     }
 
     private async Task ToggleRoomReadyAsync()
     {
         if (_cncnet.ActiveRoom is not { IsHost: false } session || session.Room.ChannelName != MultiplayerRoomChannel)
             throw new InvalidOperationException("已离开联机房间。");
+        if (session.HasPendingSeat) throw new InvalidOperationException("请等待房主确认本次席位修改。");
         RoomLaunchReadiness? ready = null;
         if (!IsRoomReady)
         {
             if (!CanPlayCurrentVersion()) return;
             if (IsLocalGameRunning()) throw new InvalidOperationException("游戏正在运行，请先退出当前对局。");
             using var file = RoomMapFile.OpenForRoom(RoomMaps, session.Room);
-            ready = new RoomLaunchReadiness(session.Room);
+            if (!session.UsesFullOptions || session.MatchOptions?.RuleHash is not { Length: 64 })
+                throw new InvalidOperationException("尚未收到完整房间规则，请确认双方客户端版本一致。");
+            MatchRuleFiles.Load(Settings.GameDirectory, file.Map, session.MatchOptions, network: true);
+            RoomLaunchReadiness.CheckCapacity(session.Room, file.Map, session.Slots);
+            ready = new RoomLaunchReadiness(session);
             if (!ready.Matches(ActiveRoomSession) || file.Map != SelectedMap)
                 throw new InvalidOperationException("房间地图已变更，请确认后重新准备。");
             _launcherService.ValidateMatch(Settings, file.Map);
@@ -98,49 +118,57 @@ public sealed partial class MainViewModel
             {
                 _guestReady = snapshot?.IsReady == true ? ready?.AfterRoomChange(snapshot) : null;
                 if (ready != null && _guestReady == null && snapshot is { IsHost: false })
-                    LobbyError = "房间状态已更新，请确认地图后重新准备。";
+                    LobbyError = "地图、规则、中继或席位已更新，请确认后重新准备。";
             }
             SyncRoom(_cncnet.ActiveRoom);
         });
     }
 
-    private void OnMatchLaunchReady(IniDocument ini, NetworkMatchSessionConfig config, MultiplayerRoomInfo room)
+    private void OnMatchLaunchReady(IniDocument ini, NetworkMatchSessionConfig config, MultiplayerRoomInfo room) =>
+        OnUi(() => _ = PlayRoomMatchAsync(ini, config, room));
+
+    private async Task PlayRoomMatchAsync(IniDocument ini, NetworkMatchSessionConfig config, MultiplayerRoomInfo room)
     {
-        var whenReceived = config.GuestReady;
-        OnUi(() =>
+        var ready = _guestReady;
+        // A later click must survive an older queued launch.
+        var consume = ready != null && ReferenceEquals(config.GuestReady, ready);
+        if (consume) _guestReady = null;
+        V3LocalTunnelBridge? bridge = null;
+        try
         {
             if (_cncnet.ActiveRoom is not { } current || current.Room.ChannelName != room.ChannelName ||
                 current.Room.HostName != room.HostName) return;
-            var ready = _guestReady;
-            // Consume this click even if the launch fails. A later click must survive an older queued launch.
-            var consume = ready != null && ReferenceEquals(whenReceived, ready);
-            if (consume) _guestReady = null;
-            V3LocalTunnelBridge? bridge = null;
-            try
+            bridge = _cncnet.TakeMatchBridge(config);
+            RoomLaunchReadiness.RequireLaunch(current, config, config.GuestReady, ready, IsLocalGameRunning());
+            if (!CanPlayCurrentVersion()) return;
+            Task game;
+            using (var file = RoomMapFile.OpenForLaunch(RoomMaps, current.Room, room, ini))
             {
-                bridge = _cncnet.TakeMatchBridge(config);
-                RoomLaunchReadiness.RequireLaunch(current, config, whenReceived, ready, IsLocalGameRunning());
-                using var file = RoomMapFile.OpenForLaunch(RoomMaps, current.Room, room, ini.GetValue("Settings", "MapName"));
                 RoomLaunchReadiness.CheckCapacity(current.Room, file.Map, ini);
-                if (!CanPlayCurrentVersion()) return;
-                // Start synchronously while the map is locked. Only process observation is asynchronous.
-                _ = PlayMatchAsync(() => _launcherService.LaunchSkirmish(ini, Settings, file.Map),
-                    room.MapName, room.GameMode, LocalFaction(RoomSlots), network: true,
-                    bridge: bridge);
+                // Launch synchronously while the map is locked; observe the process after releasing it.
+                game = PlayMatchAsync(() => _launcherService.LaunchSkirmish(ini, Settings, file.Map),
+                    room.MapName, room.GameMode, LocalFaction(RoomSlots), network: true, bridge: bridge);
                 bridge = null;
             }
-            catch (Exception ex) { LobbyError = ex.Message; }
-            finally
+            await game;
+        }
+        catch (Exception ex) { LobbyError = ex.Message; }
+        finally
+        {
+            bridge?.Dispose();
+            if (config.IsHost && !_lifetime.IsCancellationRequested)
             {
-                bridge?.Dispose();
-                if (consume && !_lifetime.IsCancellationRequested) SyncRoom(_cncnet.ActiveRoom);
+                try { await _cncnet.FinishHostedMatchAsync(config.GameId); }
+                catch (Exception ex) { LobbyError = $"恢复房间失败。{ex.Message}"; }
             }
-        });
+            if (consume && !_lifetime.IsCancellationRequested) SyncRoom(_cncnet.ActiveRoom);
+        }
     }
 
-    private bool IsLocalGameRunning()
+    private bool IsLocalGameRunning() => _skirmishRunning || _hasGameProcess();
+
+    private static bool HasRunningGameProcess()
     {
-        if (_skirmishRunning) return true;
         foreach (var name in new[] { "gamemd", "gamemd-spawn", "Syringe" })
         {
             var processes = Process.GetProcessesByName(name);

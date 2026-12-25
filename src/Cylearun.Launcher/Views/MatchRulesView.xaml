@@ -1,0 +1,56 @@
+<UserControl x:Class="Cylearun.Launcher.Views.MatchRulesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="560" Height="390">
+    <Border Background="#DD051320" BorderBrush="#7539BEF1" BorderThickness="1" Padding="23,12">
+        <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="36"/><RowDefinition/></Grid.RowDefinitions>
+            <TextBlock Text="{Binding RuleNotice}" Foreground="#82DBF7" FontSize="18" VerticalAlignment="Top"/>
+            <Grid Grid.Row="1" IsEnabled="{Binding CanEditRules, FallbackValue=False}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="264"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel>
+                    <CheckBox Content="随机工具箱" IsEnabled="{Binding AllowCrateChanges}" IsChecked="{Binding OptCrate}"/>
+                    <CheckBox Content="快速游戏" IsEnabled="{Binding AllowFastGameChanges}" IsChecked="{Binding OptFastGame}"/>
+                    <CheckBox Content="基地车重新部署" IsEnabled="{Binding AllowMcvRedeployChanges}" IsChecked="{Binding OptMcvRedeploy}"/>
+                    <CheckBox Content="超级武器" IsEnabled="{Binding AllowSuperweaponsChanges}" IsChecked="{Binding OptSuperweapons}"/>
+                    <CheckBox Content="多位工程师" IsEnabled="{Binding AllowMultiEngineerChanges}" IsChecked="{Binding OptMultiEngineer}"/>
+                    <CheckBox Content="允许游戏内结盟" IsChecked="{Binding OptAllyInGame}" IsEnabled="{Binding AllowAllianceChanges}"/>
+                    <CheckBox Content="盟友基地旁建设" IsEnabled="{Binding AllowBuildOnAllyChanges}" IsChecked="{Binding OptBuildOnAlly}"/>
+                    <CheckBox Content="永久小地图" IsEnabled="{Binding AllowFreeRadarChanges}" IsChecked="{Binding OptFreeRadar}"
+                              Visibility="{Binding IsLightCone, Converter={StaticResource BoolToVis}}"/>
+                    <CheckBox Content="启用海军" IsEnabled="{Binding AllowNavalChanges}" IsChecked="{Binding OptNavalCombat}"
+                              Visibility="{Binding IsLightCone, Converter={StaticResource BoolToVis}}"/>
+                    <CheckBox Content="强化电脑" IsEnabled="{Binding AllowBrutalAiChanges}" IsChecked="{Binding OptBrutalAi}"
+                              Visibility="{Binding IsLightCone, Converter={StaticResource BoolToVis}}"/>
+                    <CheckBox Content="自动维修" IsEnabled="{Binding AllowAutoRepairChanges}" IsChecked="{Binding OptAutoRepair}"
+                              Visibility="{Binding IsLightCone, Converter={StaticResource InvBoolToVis}}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                    <StackPanel.Resources>
+                        <Style TargetType="Label">
+                            <Setter Property="Foreground" Value="#9BD8EA"/>
+                            <Setter Property="FontSize" Value="16"/>
+                            <Setter Property="Padding" Value="0,0,0,4"/>
+                        </Style>
+                        <Style TargetType="ComboBox" BasedOn="{StaticResource SciFiComboBoxStyle}">
+                            <Setter Property="Height" Value="37"/>
+                            <Setter Property="Margin" Value="0,0,0,10"/>
+                        </Style>
+                    </StackPanel.Resources>
+                    <Label Content="初始资金"/>
+                    <ComboBox AutomationProperties.Name="初始资金" ItemsSource="{Binding CreditOptions}" IsEnabled="{Binding AllowCreditsChanges}" SelectedItem="{Binding OptCredits}"/>
+                    <Label Content="初始单位数"/>
+                    <ComboBox AutomationProperties.Name="初始单位数" ItemsSource="{Binding UnitOptions}" IsEnabled="{Binding AllowUnitCountChanges}" SelectedItem="{Binding OptUnitCount}"/>
+                    <Label Content="游戏速度"/>
+                    <ComboBox AutomationProperties.Name="游戏速度" ItemsSource="{Binding MatchSpeeds}" SelectedValuePath="Key"
+                              DisplayMemberPath="Value" IsEnabled="{Binding AllowFpsChanges}" SelectedValue="{Binding OptFps}"/>
+                    <Label Content="战场时间"/>
+                    <ComboBox AutomationProperties.Name="战场时间" ItemsSource="{Binding BattleTimeOptions}" SelectedValuePath="Key"
+                              DisplayMemberPath="Value" IsEnabled="{Binding AllowBattleTimeChanges}" SelectedValue="{Binding OptBattleTime}"/>
+                    <CheckBox Content="隐藏初始位置" IsEnabled="{Binding AllowHideLocationChanges}" IsChecked="{Binding OptHideLocation}" ToolTip="隐藏载入画面中的出生位置"
+                              Visibility="{Binding IsLightCone, Converter={StaticResource BoolToVis}}"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

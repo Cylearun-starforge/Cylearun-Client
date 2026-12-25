@@ -35,8 +35,11 @@
                 <RadioButton GroupName="MapSource" IsChecked="{Binding ShowUnofficialMaps, Mode=OneWay, Converter={StaticResource EqToBool}, ConverterParameter=False}"
                              Content="官方地图" Style="{StaticResource MapTab}" Click="OnOfficialMapsTab"/>
                 <RadioButton GroupName="MapSource" IsChecked="{Binding ShowUnofficialMaps, Mode=OneWay}"
-                             Visibility="{Binding IsInMultiplayerRoom, Converter={StaticResource InvBoolToVis}}"
+                             Visibility="{Binding CanBrowseCustomMaps, Converter={StaticResource BoolToVis}}"
                              Content="非官方地图" Style="{StaticResource MapTab}" Click="OnUnofficialMapsTab"/>
+                <TextBlock Visibility="{Binding ShowUnofficialMaps, Converter={StaticResource BoolToVis}}"
+                           Foreground="#9CE2F5" FontSize="15" Margin="18,0,0,0" VerticalAlignment="Center"
+                           Text="手动联机需双方预装相同地图。&#10;不自动下载，快速匹配只用官方地图。"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <CheckBox Style="{StaticResource SciFiCheckBoxStyle}" Content="只看收藏" IsChecked="{Binding FavoritesOnly}" VerticalAlignment="Center" Margin="0,0,20,0"/>
@@ -130,16 +133,18 @@
                 </Border>
             </Grid>
             <StackPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="标准对决 · 传统" Visibility="{Binding IsInMultiplayerRoom, Converter={StaticResource InvBoolToVis}}" Foreground="#90CFEE" FontSize="23"/>
-                <TextBlock Text="{Binding OptGameMode}" Visibility="{Binding IsInMultiplayerRoom, Converter={StaticResource BoolToVis}}" Foreground="#90CFEE" FontSize="23"/>
+                <TextBlock Text="{Binding BrowserModeTitle}" Foreground="#90CFEE" FontSize="23"/>
                 <TextBlock Text="{Binding FilteredMaps.Count, StringFormat=共 {0} 张地图}" Margin="32,0" Foreground="#E1F2FC" VerticalAlignment="Center"/>
                 <StackPanel Orientation="Horizontal" Visibility="{Binding ShowUnofficialMaps, Converter={StaticResource BoolToVis}}">
                     <Button Content="刷新地图" Click="RefreshCustomMaps" Height="48" Width="145" Style="{StaticResource HudPillButtonStyle}"/>
-                    <TextBlock Text="{Binding CustomMapStatus}" Margin="18,0,0,0" MaxWidth="610" TextWrapping="Wrap"
+                    <TextBlock Text="{Binding CustomMapStatus}" Margin="18,0,0,0" MaxWidth="450" TextWrapping="Wrap"
                                FontSize="18" Foreground="#9CE2F5" VerticalAlignment="Center"/>
                 </StackPanel>
             </StackPanel>
             <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Content="随机选图" Style="{StaticResource HudPillButtonStyle}" Width="160" Height="56" FontSize="20"
+                        Margin="0,0,20,0" Click="PickRandomMap" IsEnabled="{Binding CanPickRandomMap}"
+                        ToolTip="从当前筛选结果中随机预览一张符合参战人数的地图"/>
                 <Button Content="返回房间" Style="{StaticResource HudPillButtonStyle}" Width="160" Height="56" FontSize="20"
                         Margin="0,0,20,0" Click="OnCloseMapSelectClick"/>
                 <controls:AlphaImageButton Style="{StaticResource TacticalActionButtonStyle}" Width="260" Height="74" Command="{Binding ConfirmMapSelectionCommand}">
