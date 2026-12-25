@@ -56,6 +56,7 @@ public sealed partial class MainViewModel
     {
         _skirmishRunning = true;
         var window = Application.Current.MainWindow;
+        bool closeLauncher = false;
         try
         {
             var started = DateTimeOffset.Now;
@@ -68,16 +69,8 @@ public sealed partial class MainViewModel
                 return;
             }
             LocalSupport?.Record(SupportEvent.GameStarted);
-            // The in-process V3 bridge must survive until the game exits.
-            if (!network && Settings.CloseAfterLaunch)
-            {
-                Application.Current.Shutdown();
-                return;
-            }
-
             window.Hide();
-            var conclusion = await launch.Completion;
-            CompleteMatch(conclusion, mapName, mode, faction, started, raid, network);
+            closeLauncher = await CompleteMatchAsync(launch.Completion, mapName, mode, faction, started, raid, network);
         }
         catch (InvalidOperationException ex)
         {
@@ -98,7 +91,8 @@ public sealed partial class MainViewModel
         {
             bridge?.Dispose();
             _skirmishRunning = false;
-            if (!window.IsVisible && !window.Dispatcher.HasShutdownStarted)
+            if (closeLauncher) Application.Current.Shutdown();
+            else if (!window.IsVisible && !window.Dispatcher.HasShutdownStarted)
             {
                 window.Show();
                 window.Activate();
@@ -113,9 +107,12 @@ public sealed partial class MainViewModel
         if (network) LobbyError = message;
     }
 
-    public void CompleteMatch(MatchConclusion conclusion, string mapName, string mode, string faction,
-        DateTimeOffset started, bool raid = false, bool network = false)
+    // Only request launcher shutdown after a successful local settlement. Network
+    // games keep the room open, and failures need the launcher to display them.
+    public async Task<bool> CompleteMatchAsync(Task<MatchConclusion> completion, string mapName, string mode,
+        string faction, DateTimeOffset started, bool raid = false, bool network = false)
     {
+        var conclusion = await completion;
         if (conclusion.SilentShutdownFault)
             LocalSupport?.Record(SupportEvent.GameCrashedDuringShutdown);
         else
@@ -128,7 +125,7 @@ public sealed partial class MainViewModel
                 SkirmishOutcome.Crashed => "游戏异常退出。已保留本局设置，可以重新开始。",
                 _ => "游戏已退出，未能确认本局结果。"
             });
-            return;
+            return false;
         }
         StatusMessage = network ? "联机对局已结束。" :
             raid ? "已返回突袭演练房间。" : "已返回遭遇战，可以再次开始。";
@@ -136,11 +133,13 @@ public sealed partial class MainViewModel
         {
             _history.Add(record);
             RefreshRecords();
+            return !network && Settings.CloseAfterLaunch;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
             StatusMessage = "已返回房间，作战记录保存失败。";
+            return false;
         }
     }
 }
