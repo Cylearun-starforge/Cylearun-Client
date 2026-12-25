@@ -374,31 +374,40 @@ public sealed class RoomMapLobbyTests
         finally { root.Delete(true); }
     }
 
-    [TestMethod]
-    public async Task ReplacedCustomMapIsMismatchedUntilRescannedEvenWhenItsBytesNowMatchTheHost()
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SameAuthoredTitleButDifferentTerrainStaysMismatchedUntilRescanned(bool replacedBeforeProbe)
     {
-        const string map = "[Basic]\nMultiplayerOnly=1\nGameMode=standard\n[Header]\nWaypoint1=259,82\nWaypoint2=234,56";
-        const string sha1 = "b416d963f5c01ff7c34e0e35072e1912103660d5";
+        const string map = "[Basic]\nName=Shallows\nMultiplayerOnly=1\nGameMode=standard\n[Header]\nWaypoint1=259,82\nWaypoint2=234,56";
         var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
         try
         {
             var file = Path.Combine(root.CreateSubdirectory("Maps/Custom").FullName, "浅滩.map");
             File.WriteAllText(file, map.Replace("259,82", "256,82"));
             var catalog = new MapCatalogService();
+            var host = root.CreateSubdirectory("host");
+            File.WriteAllText(Path.Combine(host.CreateSubdirectory("Maps/Custom").FullName, "我的私人账号.map"), map);
+            var hostMaps = catalog.LoadCustomMaps(host.FullName);
+            using var selected = RoomMapFile.OpenSelected(hostMaps, hostMaps.Single());
             await _guest.RefreshReadinessMapsAsync(root.FullName, catalog.LoadCustomMaps(root.FullName));
-            File.WriteAllText(file, map);
+            if (replacedBeforeProbe) File.WriteAllText(file, map);
             var options = new GameMatchOptions { RuleHash = DefaultRulesHash };
             var channel = await CreateRulesRoom(options, lightCone: false);
-            await _host.BroadcastRoomStateAsync(_host.ActiveRoom!.Slots, "浅滩", options, sha1);
-            await ReadNotice("CYMP");
+            _host.LocalMap = selected.Map;
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom!.Slots, selected.PublicName, options, selected.Sha1);
+            var snapshot = DecodeState(await ReadNotice("CYMP"));
+            Assert.IsFalse(snapshot.Map.Contains("我的私人账号"));
             await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
                 $":server 353 Alice = {channel} :@Alice Bob\r\n:server 366 Alice {channel} :End\r\n"), Token);
             await DeliverState(await ReadNotice("CYMP"));
             using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
             var blocked = await ReadGuestNotice(input, "READY");
             Assert.AreEqual($"NOTICE {channel} :\u0001READY 0 3 0 2\u0001", blocked);
+            Assert.AreEqual("自定义地图 006F7035", snapshot.Map);
             await RelayGuestNotice(blocked);
             await DeliverState(await ReadNotice("CYMP"));
+            if (!replacedBeforeProbe) File.WriteAllText(file, map);
             await _guest.RefreshReadinessMapsAsync(root.FullName, catalog.LoadCustomMaps(root.FullName));
             Assert.AreEqual($"NOTICE {channel} :\u0001READY 0 3 0 0\u0001", await ReadGuestNotice(input, "READY"));
             Assert.AreEqual(file, _guest.ActiveRoom!.VerifiedMap?.FilePath);

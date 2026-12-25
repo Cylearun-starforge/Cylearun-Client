@@ -16,10 +16,15 @@ public sealed class RoomMapFile : IDisposable
     public string Sha1 { get; }
     public string PublicName => PublicNameOf(Map);
 
-    // Custom DisplayName may be the private filename. Use a short catalog digest
-    // to identify candidates without opening every map. The full SHA-1 still decides.
-    internal static string PublicNameOf(GameMapInfo map) => map.IsOfficial ? map.DisplayName :
-        map.SourceSha256.Length == 32 ? $"自定义地图 {Convert.ToHexString(map.SourceSha256, 0, 4)}" : "自定义地图";
+    // Custom DisplayName may be the private filename. Group same-title revisions
+    // by the authored name, using the file digest only for unnamed maps. The
+    // full SHA-1 still decides whether a candidate is safe to launch.
+    internal static string PublicNameOf(GameMapInfo map)
+    {
+        if (map.IsOfficial) return map.DisplayName;
+        var digest = map.AuthoredTitleSha256 ?? map.SourceSha256;
+        return digest.Length == 32 ? $"自定义地图 {Convert.ToHexString(digest, 0, 4)}" : "自定义地图";
+    }
 
     private RoomMapFile(GameMapInfo map)
     {
