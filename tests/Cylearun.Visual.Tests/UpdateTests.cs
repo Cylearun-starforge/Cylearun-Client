@@ -84,6 +84,14 @@ public class UpdateTests
     }
 
     [TestMethod]
+    public void InterruptedInstallPointsToTheUpdaterBesideTheLauncher()
+    {
+        string guidance = File.ReadAllText(Path.Combine(Output, "RecoveryHint.txt"));
+        StringAssert.Contains(guidance, "客户端根目录");
+        StringAssert.Contains(guidance, "Cylearun.Updater.exe");
+    }
+
+    [TestMethod]
     public void ExistingClientChecksNewerVerifiedPolicyBeforeLaunching()
     {
         Assert.AreEqual("拦截 True " + RequiredVersion, File.ReadAllText(Path.Combine(Output, "SecondWindow.txt")));

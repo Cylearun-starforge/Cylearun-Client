@@ -538,6 +538,110 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
         Assert.AreEqual("", InstalledVersions.Read(_root).Game);
     }
 
+    private ComponentUpdate PrepareLauncherCache(ComponentUpdateService updates, bool interrupted)
+    {
+        string cache = Directory.CreateDirectory(Path.Combine(_root, ".updates")).FullName;
+        File.Copy(typeof(ComponentUpdateTests).Assembly.Location, Path.Combine(_root, "Cylearun.Launcher.dll"));
+        File.WriteAllBytes(Path.Combine(cache, "catalog.signed"), Signed(EditionFeed
+            .Replace("'0.3.0'", "'1.0.0'").Replace("'0.3.1'", "'1.0.1'")));
+        File.WriteAllText(Path.Combine(cache, "Launcher.zip"), "abcd");
+        if (interrupted) File.WriteAllText(Path.Combine(cache, "install.pending"),
+            "Launcher\n7\n1.0.0\n88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589");
+        return updates.ReadCached()!.ForVersions("1.0.0", "").Single();
+    }
+
+    [DataTestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ShadowUpdaterRunsWithItsOwnRuntimeAndWaitsForTheCallingProcess(bool interrupted)
+    {
+        using var http = new HttpClient();
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        var offer = PrepareLauncherCache(updates, interrupted);
+        string runner = Directory.CreateDirectory(Path.Combine(_root, ".updates", "runner")).FullName;
+        File.WriteAllText(Path.Combine(runner, "stale.dll"), "obsolete");
+        File.WriteAllText(Path.Combine(_root, "Cylearun.Updater.deps.json"), @"{
+            ""runtimeTarget"": { ""name"": ""win-x64"" }, ""targets"": { ""win-x64"": {
+              ""app/1.0.0"": { ""runtime"": { ""lib/net6.0/Tomlyn.dll"": {}, ""PresentationCore.dll"": {} },
+                              ""native"": { ""coreclr.dll"": {}, ""hostfxr.dll"": {} } }
+            } } }");
+        var files = new[] { "Cylearun.Updater.exe", "Cylearun.Updater.dll", "Cylearun.Updater.runtimeconfig.json",
+            "Cylearun.Core.dll", "Tomlyn.dll", "PresentationCore.dll", "coreclr.dll", "hostfxr.dll" };
+        foreach (string name in files.Append("unrelated.dll").Append("Cylearun.Support.exe").Append("settings.toml"))
+            File.WriteAllText(Path.Combine(_root, name), "client");
+
+        using var session = updates.OpenSession();
+        var start = updates.PrepareUpdater(offer, interrupted ? null : 7);
+
+        Assert.AreEqual(Path.Combine(runner, "Cylearun.Updater.exe"), start.FileName);
+        Assert.AreEqual(runner, start.WorkingDirectory);
+        Assert.IsFalse(start.UseShellExecute);
+        CollectionAssert.AreEqual(new[] { interrupted ? "--resume" : "--install", Environment.ProcessId.ToString(),
+            "Launcher", interrupted ? "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589" : "7" },
+            start.ArgumentList.ToArray());
+        CollectionAssert.AreEquivalent(files.Append("Cylearun.Updater.deps.json").ToArray(),
+            Directory.GetFiles(runner).Select(Path.GetFileName).ToArray());
+        foreach (string name in files)
+        {
+            File.Delete(Path.Combine(_root, name));
+            Assert.AreEqual("client", File.ReadAllText(Path.Combine(runner, name)));
+        }
+    }
+
+    [DataTestMethod]
+    [DataRow("hash")]
+    [DataRow("signature")]
+    [DataRow("revision")]
+    [DataRow("pending")]
+    public void ShadowUpdaterVerifiesTheSelectedPackageBeforeTouchingTheRunner(string fault)
+    {
+        using var http = new HttpClient();
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        var offer = PrepareLauncherCache(updates, interrupted: false);
+        string cache = Path.Combine(_root, ".updates");
+        string runner = Directory.CreateDirectory(Path.Combine(cache, "runner")).FullName;
+        string sentinel = Path.Combine(runner, "stale.dll");
+        File.WriteAllText(sentinel, "keep");
+        if (fault == "hash") File.WriteAllText(Path.Combine(cache, "Launcher.zip"), "abce");
+        if (fault == "signature") File.AppendAllText(Path.Combine(cache, "catalog.signed"), " ");
+        Assert.ThrowsException<InvalidDataException>(() =>
+            updates.PrepareUpdater(offer, fault == "pending" ? null : fault == "revision" ? 8 : 7));
+        Assert.AreEqual("keep", File.ReadAllText(sentinel));
+    }
+
+    [DataTestMethod]
+    [DataRow(".updates")]
+    [DataRow(".updates/runner")]
+    [DataRow("Client")]
+    public void ShadowUpdaterRefusesJunctionsBeforeWritingToTheClient(string relative)
+    {
+        using var http = new HttpClient();
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+        var offer = PrepareLauncherCache(updates, interrupted: true);
+        string target = Path.Combine(_root, "private");
+        string link = Path.Combine(_root, relative);
+        if (relative == ".updates") Directory.Move(link, target);
+        else Directory.CreateDirectory(target);
+        string sentinel = Path.Combine(target, "old.dll");
+        File.WriteAllText(sentinel, "keep");
+        if (OperatingSystem.IsWindows())
+        {
+            using var command = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+                $"/d /c mklink /J \"{link}\" \"{target}\"") { UseShellExecute = false, CreateNoWindow = true })!;
+            command.WaitForExit();
+            Assert.AreEqual(0, command.ExitCode);
+        }
+        else Directory.CreateSymbolicLink(link, target);
+        try
+        {
+            if (relative == "Client") updates = new ComponentUpdateService(link, Channel, _key.ExportSubjectPublicKeyInfo(), http);
+            Assert.ThrowsException<InvalidDataException>(() => updates.PrepareUpdater(offer));
+            Assert.AreEqual("keep", File.ReadAllText(sentinel));
+            Assert.IsFalse(Directory.Exists(Path.Combine(target, ".updates")));
+        }
+        finally { Directory.Delete(link); }
+    }
+
     [TestMethod]
     public void VerifiedDistributionCanOnlyApplyBetweenLauncherSessions()
     {

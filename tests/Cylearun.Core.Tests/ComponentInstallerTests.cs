@@ -84,6 +84,20 @@ public class ComponentInstallerTests
     private static string DllVersion => typeof(ComponentInstallerTests).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
 
+    [DataTestMethod]
+    [DataRow("Cylearun.Updater", ".exe")]
+    [DataRow("Cylearun.Support", ".dll")]
+    public void FlatToolUpdatesMustIncludeBothHostAndAssembly(string tool, string extension)
+    {
+        string digest = ZipBytes(("Cylearun.Launcher.exe", VersionedDll), ("Cylearun.Launcher.dll", VersionedDll),
+            ("Cylearun.Core.dll", File.ReadAllBytes(typeof(ComponentInstaller).Assembly.Location)),
+            (tool + extension, VersionedDll));
+        var error = Assert.ThrowsException<InvalidDataException>(() =>
+            ComponentInstaller.Apply(_root, UpdateComponent.Launcher, Package, digest, DllVersion));
+        StringAssert.Contains(error.Message, tool);
+        Assert.IsFalse(File.Exists(Path.Combine(_root, tool + extension)));
+    }
+
     [TestMethod]
     public void RenamingATestAssemblyCannotTurnItIntoAValidLauncher()
     {
@@ -128,6 +142,8 @@ public class ComponentInstallerTests
     [DataRow("Cylearun.Launcher.exe")]
     [DataRow("Cylearun.Core.dll")]
     [DataRow("Updater/Updater.exe")]
+    [DataRow("Cylearun.Updater.exe")]
+    [DataRow("Cylearun.Support.dll")]
     [DataRow("Cylearun.Diagnostics.dll")]
     [DataRow(".updates/part.zip")]
     [DataRow("uSeRdAtA/profile")]
@@ -172,14 +188,16 @@ public class ComponentInstallerTests
     [DataRow("Updater/Updater.dll")]
     [DataRow(".updates/cache.json")]
     [DataRow("Assets/Cylearun.Diagnostics.dll")]
+    [DataRow("Cylearun.Diagnostics.deps.json")]
+    [DataRow(".updates/runner/Cylearun.Updater.exe")]
     [DataRow("Tools/Cylearun.Diagnostics.dll")]
     [DataRow("Cylearun.Diagnostics.dll/")]
     public void LauncherCannotWriteTheGameOrPrivateDirectories(string name)
     {
-        string digest = ZipBytes(("Cylearun.Launcher.exe", VersionedDll), ("Cylearun.Launcher.dll", VersionedDll),
-            (name, new byte[] { 1, 2, 3 }));
-        Assert.ThrowsException<InvalidDataException>(() =>
+        string digest = Zip((name, ""));
+        var error = Assert.ThrowsException<InvalidDataException>(() =>
             ComponentInstaller.Apply(_root, UpdateComponent.Launcher, Package, digest, DllVersion));
+        StringAssert.Contains(error.Message, "受保护的路径");
         Assert.IsFalse(File.Exists(Path.Combine(_root, "Cylearun.Launcher.exe")));
         Assert.AreEqual("[DTA]\nVersion=old", File.ReadAllText(Path.Combine(Game, "version")));
     }

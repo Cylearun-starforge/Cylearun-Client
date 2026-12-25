@@ -17,7 +17,7 @@ public static class ComponentInstaller
     {
         "Updater", ".updates", "userdata", "Saved Games", "SaveGames", "saves", "logs", "debug",
         "settings.toml", "settings.json", "records.toml", "RA2CY.ini", "RA2LC.ini", "ra2md.ini", "ra2.ini", "ddraw.ini",
-        "keyboard.ini", "KeyboardMD.ini", "spawn.ini", "spawnmap.ini", "except.txt", "Cylearun.Diagnostics.dll"
+        "keyboard.ini", "KeyboardMD.ini", "spawn.ini", "spawnmap.ini", "except.txt"
     };
 
     private static readonly string[] ProtectedSuffixes = { ".sav", ".intel.toml", ".log", ".dmp" };
@@ -98,13 +98,15 @@ public static class ComponentInstaller
                 return;
             }
             beforeInstall?.Invoke();
-            try { Install(root, work, files, ref keepBackup); }
+            try { Install(root, work, files, component, targetVersion, ref keepBackup); }
             catch (InvalidDataException) when (!keepBackup)
             {
                 // A failed recovery rolls back to the interrupted state, which still needs its record.
                 afterRollback?.Invoke();
                 throw;
             }
+            if (component == UpdateComponent.Launcher && files.ContainsKey("Cylearun.Updater.exe"))
+                RemoveLegacyUpdater(root);
         }
         finally
         {
@@ -115,7 +117,20 @@ public static class ComponentInstaller
         }
     }
 
-    private static void Install(string root, string work, Dictionary<string, string> files, ref bool keepBackup)
+    private static void RemoveLegacyUpdater(string root)
+    {
+        string legacy = Path.Combine(root, "Updater");
+        try
+        {
+            var attributes = File.GetAttributes(legacy);
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory)
+                Directory.Delete(legacy, recursive: true); // Directory.Delete does not follow nested junctions.
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void Install(string root, string work, Dictionary<string, string> files,
+        UpdateComponent component, string targetVersion, ref bool keepBackup)
     {
         var changes = new Stack<(string Path, string? Backup)>(files.Count);
         var created = new Stack<string>();
@@ -151,6 +166,9 @@ public static class ComponentInstaller
                     changes.Push((path, null));
                 }
             }
+            // Keep the backups until the installed binaries and version marker have been read back.
+            var installed = files.Keys.ToDictionary(key => key, key => Path.Combine(root, key), StringComparer.OrdinalIgnoreCase);
+            ValidateVersion(component, installed, targetVersion);
         }
         catch (Exception error)
         {
@@ -201,15 +219,13 @@ public static class ComponentInstaller
         if (string.IsNullOrWhiteSpace(target)) throw new InvalidDataException("缺少目标版本。");
         if (component == UpdateComponent.Launcher)
         {
-            if (!files.TryGetValue("Cylearun.Launcher.exe", out string? exe) ||
-                !files.TryGetValue("Cylearun.Launcher.dll", out string? dll) ||
+            if (!files.ContainsKey("Cylearun.Launcher.exe") || !files.ContainsKey("Cylearun.Launcher.dll") ||
                 !files.TryGetValue("Cylearun.Core.dll", out string? core))
                 throw new InvalidDataException("客户端更新包缺少主程序或核心程序集。");
-            ValidateLauncher(exe, dll, core);
-            var version = ProductVersion(FileVersionInfo.GetVersionInfo(dll).ProductVersion);
-            if (version.Length == 0 || version != ProductVersion(target) ||
-                version != ProductVersion(FileVersionInfo.GetVersionInfo(core).ProductVersion))
-                throw new InvalidDataException("客户端更新包中的程序集版本与目标版本不符。");
+            foreach (string name in new[] { "Cylearun.Updater", "Cylearun.Support" })
+                if (files.ContainsKey(name + ".exe") != files.ContainsKey(name + ".dll"))
+                    throw new InvalidDataException($"更新包缺少 {name} 主程序或程序集。");
+            ValidateLauncher(files, core, ProductVersion(target));
             return;
         }
         if (!files.TryGetValue("version", out string? marker) ||
@@ -221,19 +237,10 @@ public static class ComponentInstaller
         (version ?? "").Split('+')[0].TrimStart('v', 'V');
 
     // Read metadata only. Never load executable code from a staged package.
-    private static void ValidateLauncher(string exe, string dll, string core)
+    private static void ValidateLauncher(Dictionary<string, string> files, string core, string version)
     {
         try
         {
-            var platform = Environment.Is64BitProcess ? Machine.Amd64 : Machine.I386;
-            using var host = new PEReader(File.OpenRead(exe));
-            if (host.PEHeaders.CoffHeader.Machine != platform || host.HasMetadata ||
-                host.PEHeaders.CoffHeader.Characteristics.HasFlag(Characteristics.Dll) ||
-                host.PEHeaders.PEHeader?.Subsystem != Subsystem.WindowsGui ||
-                new FileInfo(exe).Length > 16 * 1024 * 1024 ||
-                File.ReadAllBytes(exe).AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes("Cylearun.Launcher.dll\0")) < 0)
-                throw new InvalidDataException("启动器主程序的类型或位数不匹配。");
-
             static MetadataReader Metadata(PEReader image, string name)
             {
                 if (!image.HasMetadata) throw new BadImageFormatException();
@@ -242,16 +249,35 @@ public static class ComponentInstaller
                     throw new BadImageFormatException();
                 return metadata;
             }
-            using var launcher = new PEReader(File.OpenRead(dll));
-            if (launcher.PEHeaders.CoffHeader.Machine != platform)
-                throw new InvalidDataException("启动器程序集位数不匹配。");
-            var app = Metadata(launcher, "Cylearun.Launcher");
             using var image = new PEReader(File.OpenRead(core));
             var reader = Metadata(image, "Cylearun.Core");
-            var reference = app.AssemblyReferences.Select(h => app.GetAssemblyReference(h))
-                .Single(r => app.GetString(r.Name) == "Cylearun.Core");
-            if (reference.Version != reader.GetAssemblyDefinition().Version)
-                throw new InvalidDataException("启动器与核心程序集的版本不匹配。");
+            if (version.Length == 0 || version != ProductVersion(FileVersionInfo.GetVersionInfo(core).ProductVersion))
+                throw new InvalidDataException("核心程序集与目标版本不符。");
+            var platform = Environment.Is64BitProcess ? Machine.Amd64 : Machine.I386;
+            foreach (string name in new[] { "Cylearun.Launcher", "Cylearun.Updater", "Cylearun.Support" })
+            {
+                if (!files.TryGetValue(name + ".exe", out string? exe)) continue;
+                using var host = new PEReader(File.OpenRead(exe));
+                if (host.PEHeaders.CoffHeader.Machine != platform || host.HasMetadata ||
+                    host.PEHeaders.CoffHeader.Characteristics.HasFlag(Characteristics.Dll) ||
+                    host.PEHeaders.PEHeader?.Subsystem != Subsystem.WindowsGui ||
+                    new FileInfo(exe).Length > 16 * 1024 * 1024 ||
+                    File.ReadAllBytes(exe).AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(name + ".dll\0")) < 0)
+                    throw new InvalidDataException($"{name} 主程序的类型或位数不匹配。");
+
+                string dll = files[name + ".dll"];
+                using var assembly = new PEReader(File.OpenRead(dll));
+                var app = Metadata(assembly, name);
+                if (assembly.PEHeaders.CoffHeader.Machine != platform || assembly.PEHeaders.CorHeader?.EntryPointTokenOrRelativeVirtualAddress == 0)
+                    throw new InvalidDataException($"{name} 程序集位数或入口不匹配。");
+                var reference = app.AssemblyReferences.Select(h => app.GetAssemblyReference(h))
+                    .Single(r => app.GetString(r.Name) == "Cylearun.Core");
+                if (reference.Version != reader.GetAssemblyDefinition().Version ||
+                    ProductVersion(FileVersionInfo.GetVersionInfo(dll).ProductVersion) != version ||
+                    ProductVersion(FileVersionInfo.GetVersionInfo(exe).ProductVersion) != version)
+                    throw new InvalidDataException($"{name} 与核心程序集的版本不匹配。");
+            }
+
             const string channel = "Cylearun.UpdateChannel";
             using var expected = typeof(ComponentInstaller).Assembly.GetManifestResourceStream(channel);
             if (expected == null) throw new InvalidDataException("更新程序未配置发布源。");
@@ -295,13 +321,15 @@ public static class ComponentInstaller
 #endif
         if (root.Equals("Game", ignoreCase) ||
             (root.Equals("Maps", ignoreCase) && parts.Length > 1 && parts[1].Equals("Custom", ignoreCase)) ||
-            parts.Any(part => ProtectedNames.Contains(part) ||
+            parts.Any(part => ProtectedNames.Contains(part) || part.StartsWith("Cylearun.Diagnostics.", ignoreCase) ||
                               ProtectedSuffixes.Any(suffix => part.EndsWith(suffix, ignoreCase))) ||
             (component == UpdateComponent.Launcher && (GameFiles.Contains(root) ||
                 (directory || parts.Length > 1 ? !LauncherFolders.Contains(root) :
                     !LauncherExtensions.Contains(Path.GetExtension(root))))) ||
             (component == UpdateComponent.Game && (root.StartsWith("Cylearun.Launcher.", ignoreCase) ||
-                                                   root.StartsWith("Cylearun.Core.", ignoreCase))))
+                                                   root.StartsWith("Cylearun.Core.", ignoreCase) ||
+                                                   root.StartsWith("Cylearun.Updater.", ignoreCase) ||
+                                                   root.StartsWith("Cylearun.Support.", ignoreCase))))
             throw new InvalidDataException($"更新包包含受保护的路径：{string.Join('/', parts)}");
     }
 

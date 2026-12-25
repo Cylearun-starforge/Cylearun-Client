@@ -30,7 +30,7 @@ internal static class Program
         string root;
         try
         {
-            root = InstallationRoot();
+            root = InstallationRoot(manual);
             updates = ComponentUpdateService.ForDistribution(root, http)
                 ?? throw new InvalidDataException("该版本尚未配置更新源。请使用完整安装包修复。");
             if (manual || args[0] == "--resume")
@@ -41,15 +41,18 @@ internal static class Program
                     MessageBox.Show("没有中断的更新。请从启动器的游戏设置中检查更新。", "虚幻更新程序");
                     return 0;
                 }
-                if (pending == null)
+                if (pending == null || !manual && (pending.Component.ToString() != args[2] || pending.Sha256 != args[3]))
                     throw new InvalidDataException("待恢复的更新已变更，请重新打开更新程序。");
-                if (!manual && (pending.Component.ToString() != args[2] || pending.Sha256 != args[3]))
-                    throw new InvalidDataException("待恢复的更新已变更，请重新打开更新程序。");
-                string name = pending.Component == UpdateComponent.Game ? "游戏本体" : "启动器";
-                if (manual && MessageBox.Show(
-                    $"上次更新中断。是否使用本机更新包继续安装{name} {pending.Version}？\n\n请先退出游戏和启动器。安装完成后将重新打开启动器。",
-                    "继续上次更新", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
-                    != MessageBoxResult.Yes) return 0;
+                if (manual)
+                {
+                    string name = pending.Component == UpdateComponent.Game ? "游戏本体" : "启动器";
+                    if (MessageBox.Show(
+                        $"上次更新中断。是否使用本机更新包继续安装{name} {pending.Version}？\n\n请先退出游戏和启动器。安装完成后将重新打开启动器。",
+                        "继续上次更新", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+                        != MessageBoxResult.Yes) return 0;
+                    using var child = Process.Start(updates.PrepareUpdater(pending)) ?? throw new IOException();
+                    return 0;
+                }
             }
         }
         catch (Exception error)
@@ -99,27 +102,26 @@ internal static class Program
         return app.Run(window);
     }
 
-    private static string InstallationRoot()
+    private static string InstallationRoot(bool manual)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        if (!directory.Name.Equals("Updater", StringComparison.OrdinalIgnoreCase) || directory.Parent == null ||
-            directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("请保留安装目录中的 Updater 文件夹。");
-        return directory.Parent.FullName;
+        bool shadow = directory.Name.Equals("runner", StringComparison.OrdinalIgnoreCase) &&
+            directory.Parent?.Name.Equals(".updates", StringComparison.OrdinalIgnoreCase) == true;
+        if (manual == shadow || directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("请从启动器安装更新，或双击客户端根目录中的 Cylearun.Updater.exe 恢复更新。");
+        // Derive the install root from the shadow location, never from a caller-provided path.
+        return manual ? directory.FullName : directory.Parent!.Parent!.FullName;
     }
 
     private static void Install(ComponentUpdateService updates, int parentId, UpdateComponent component,
         long revision, ComponentUpdate? pending, SupportLog? support)
     {
-        if (parentId != 0)
+        try
         {
-            try
-            {
-                using var parent = Process.GetProcessById(parentId);
-                if (!parent.WaitForExit(30000)) throw new InvalidDataException("启动器尚未退出，请稍后重试。");
-            }
-            catch (ArgumentException) { /* Parent already exited. */ }
+            using var parent = Process.GetProcessById(parentId);
+            if (!parent.WaitForExit(30000)) throw new InvalidDataException("原程序尚未退出，请稍后重试。");
         }
+        catch (ArgumentException) { /* Parent already exited. */ }
 
         foreach (var name in new[] { "gamemd", "gamemd-spawn", "Syringe" })
         {

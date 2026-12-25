@@ -167,6 +167,7 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
                 Arrange(panel, new Size(1920, 1080));
                 var buttons = VisibleParts(panel).OfType<Button>().ToList();
                 var resume = buttons.FirstOrDefault(b => b.Content is "继续安装并重启");
+                if (valid) File.WriteAllText(Path.Combine(output, "RecoveryHint.txt"), recovery.UpdateStatusText);
                 string stem = valid ? "RecoveryAvailable" : "RecoveryBlocked";
                 File.WriteAllLines(Path.Combine(output, stem + ".txt"), new[]
                 {

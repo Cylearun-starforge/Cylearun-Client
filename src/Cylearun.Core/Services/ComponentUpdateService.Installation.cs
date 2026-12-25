@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Cylearun.Core.Services;
 
@@ -34,17 +37,102 @@ public sealed partial class ComponentUpdateService
         return component == UpdateComponent.Game ? installed.Game : installed.Launcher;
     }
 
-    public void InstallCached(UpdateComponent component, long revision)
+    private InstallRecord NewInstall(UpdateComponent component, long revision)
     {
-        using var session = OpenSession(installing: true);
         EnsureNoPendingInstall();
         var catalog = ReadCached();
         var versions = ReadInstalled();
         var offer = catalog?.ForVersions(versions.Launcher, versions.Game).SingleOrDefault(o => o.Component == component);
         if (offer == null || catalog?.Revision != revision)
             throw new InvalidDataException("更新清单或本机版本已变更，请重新检查更新。");
-        var record = new InstallRecord(offer, revision,
+        return new InstallRecord(offer, revision,
             component == UpdateComponent.Game ? versions.Game : versions.Launcher);
+    }
+
+    // A null revision resumes only the pending signed offer. The child rechecks the cache under
+    // the exclusive install session after this process has exited and released its runtime.
+    public ProcessStartInfo PrepareUpdater(ComponentUpdate expected, long? revision = null)
+    {
+        using var session = OpenSession();
+        var record = revision.HasValue ? NewInstall(expected.Component, revision.Value) : ReadPending();
+        if (record?.Offer != expected) throw new InvalidDataException("待安装的更新已变更，请重新检查。");
+        using var package = CachedPackage(expected).OpenRead();
+        using var sha = SHA256.Create();
+        if (!Convert.ToHexString(sha.ComputeHash(package)).Equals(expected.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("本机更新包 SHA-256 校验失败，请保留备份。");
+
+        string runner = Path.Combine(_cache, "runner");
+        const string executable = "Cylearun.Updater.exe";
+        using var gate = new FileStream(Path.Combine(_cache, "runner.lock"), FileMode.OpenOrCreate, FileAccess.Read, FileShare.None);
+        if (Directory.Exists(runner))
+        {
+            if (File.GetAttributes(runner).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("更新程序临时目录不能是链接或联接点。");
+            // A running Windows apphost is locked. Fail before removing any of its dependencies.
+            File.Delete(Path.Combine(runner, executable));
+            Directory.Delete(runner, recursive: true);
+        }
+        Directory.CreateDirectory(runner);
+        CopyUpdater(runner);
+        return new ProcessStartInfo(Path.Combine(runner, executable))
+        {
+            UseShellExecute = false, WorkingDirectory = runner,
+            ArgumentList = { revision.HasValue ? "--install" : "--resume", Environment.ProcessId.ToString(),
+                expected.Component.ToString(), revision?.ToString() ?? expected.Sha256 }
+        };
+    }
+
+    private void CopyUpdater(string runner)
+    {
+        void Copy(string name)
+        {
+            string source = Path.Combine(InstallRoot, name);
+            if (File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("更新程序文件不能是链接。");
+            File.Copy(source, Path.Combine(runner, name));
+        }
+
+        // Published self-contained runtime and native assets are flattened into the client root.
+        // Read the copied manifest so the runtime sees exactly the dependencies selected here.
+        const string manifest = "Cylearun.Updater.deps.json";
+        Copy(manifest);
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Cylearun.Updater.dll", "Cylearun.Core.dll", "Cylearun.Updater.runtimeconfig.json"
+        };
+        try
+        {
+            using var input = File.OpenRead(Path.Combine(runner, manifest));
+            using var deps = JsonDocument.Parse(input);
+            var root = deps.RootElement;
+            string target = root.GetProperty("runtimeTarget").GetProperty("name").GetString()!;
+            foreach (var library in root.GetProperty("targets").GetProperty(target).EnumerateObject())
+            foreach (var section in library.Value.EnumerateObject())
+            {
+                if (section.Name is not ("runtime" or "native")) continue;
+                foreach (var asset in section.Value.EnumerateObject())
+                {
+                    string name = Path.GetFileName(asset.Name);
+                    if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                        Path.GetExtension(name) is not (".dll" or ".exe"))
+                        throw new InvalidDataException("更新程序依赖文件名无效。");
+                    files.Add(name);
+                }
+            }
+        }
+        catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
+        {
+            throw new InvalidDataException("更新程序依赖清单无效。请使用完整安装包修复。", error);
+        }
+        foreach (string file in files) Copy(file);
+        Copy("Cylearun.Updater.exe");
+    }
+
+    public void InstallCached(UpdateComponent component, long revision)
+    {
+        using var session = OpenSession(installing: true);
+        var record = NewInstall(component, revision);
+        var offer = record.Offer;
         var file = CachedPackage(offer);
         ComponentInstaller.Apply(InstallRoot, component, file.FullName, offer.Sha256, offer.Version, verifyOnly: false,
             beforeInstall: () => WritePending(record),
