@@ -30,18 +30,18 @@ _Avoid_: 任意路径点
 ## Build & Distribution
 
 **Release Distribution**:
-The public player build packaged with zero diagnostic code, zero diagnostic controls, and no dependency on Windows Forms.
+The player build tied to the **Bundled Game Root** and the player update channel. Players can preview and export local support logs without the **Diagnostics Module**.
 _Avoid_: Production mode, player toggle
 
 **Diagnostic Build**:
-A local `Debug` build for launcher programmers with unrestricted access to the **Diagnostics Module**.
+A local build for launcher programmers with the full **Diagnostics Module** and support for external game directories.
 _Avoid_: Debug flag, hidden hotkey mode
 
 **MOD Developer Build**:
-An optimized `Developer` build with no PDB files. F12 shows a read-only launch preview and optional polygon hit-test outlines. It ignores custom launch commands copied from a **Diagnostic Build**.
+A build for MOD creators with its own update channel, support for external game directories and a read-only launch preview in the **Diagnostics Module**.
 
 **Diagnostics Module**:
-A companion assembly with separate windows for `Debug` and `Developer`. Only `Debug` supports path and protocol overrides, external save loading, raw IRC monitoring, official YR channel switching, and offline demo data.
+The launch inspection tools shared by the **Diagnostic Build** and **MOD Developer Build**. Only the **Diagnostic Build** offers protocol overrides, custom launch commands, external save loading, raw IRC monitoring, official YR channel switching and offline demo rooms.
 _Avoid_: Developer panel, admin overlay
 
 **Bundled Game Root**:
@@ -77,7 +77,7 @@ The silent broadcast channel dedicated to advertising active, locked, and closed
 _Avoid_: Game feed chat
 
 **Room State Snapshot**:
-A compact single-packet room configuration update sent by the room host to synchronize seats, factions, teams, colors, map, and launch parameters across clients.
+A single packet from the host that synchronizes seats, factions, teams, colors, the map and launch parameters across clients. It includes each player’s readiness and any reported reason they cannot start.
 _Avoid_: Fragmented JSON sync, multi-line state dump
 
 **Engine Boundary**:
@@ -85,5 +85,5 @@ The point where a player's match choices and preferences become instructions for
 _Avoid_: Internal INI config
 
 **Match Record**:
-A locally persisted entry capturing the map, mode, faction, duration, and timestamp of a game launched by the player.
+A local entry capturing a match’s result, map, mode, faction, duration and start time.
 _Avoid_: Server ladder history
