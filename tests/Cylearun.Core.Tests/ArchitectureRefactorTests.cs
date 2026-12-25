@@ -279,6 +279,72 @@ public sealed class ArchitectureRefactorTests
     }
 
     [DataTestMethod]
+    [DataRow("ruleslc.ini", true)]
+    [DataRow("rulescy.ini", false)]
+    [DoNotParallelize]
+    public void ExternalGameDirectoryIsAvailableOnlyInDiagnosticAndDeveloperBuilds(string rules, bool useEnvironment)
+    {
+        const string variable = "CYLEARUN_GAME_DIR";
+        var original = Environment.GetEnvironmentVariable(variable);
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var launcher = root.CreateSubdirectory("Client");
+            var external = root.CreateSubdirectory("External").FullName;
+            File.WriteAllText(Path.Combine(external, rules), "");
+            Environment.SetEnvironmentVariable(variable, useEnvironment ? external : null);
+            var service = new SettingsService(Path.Combine(launcher.FullName, "settings.toml"), launcher.FullName);
+            if (!useEnvironment) File.WriteAllText(service.SettingsFilePath, $"GameDirectory = '{external}'");
+#if DEBUG || DEVELOPER
+            Assert.AreEqual(external, service.Load().GameDirectory);
+            launcher.CreateSubdirectory("Game");
+            Assert.AreEqual(external, service.Load().GameDirectory);
+#else
+            Assert.AreEqual("", service.Load().GameDirectory);
+            File.WriteAllText(Path.Combine(launcher.FullName, rules), "");
+            Assert.AreEqual(launcher.FullName, service.Load().GameDirectory);
+            var bundled = launcher.CreateSubdirectory("Game");
+            Assert.AreEqual(bundled.FullName, service.Load().GameDirectory);
+#endif
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+            root.Delete(true);
+        }
+    }
+
+    [DataTestMethod]
+    [DataRow("1.0")]
+    [DataRow("1.0.0.4")]
+    [DataRow("1.0.patch")]
+    [DataRow("1.00.0")]
+    [DataRow("1.0.0-dev.01")]
+    [DataRow("1.0.0-dev..1")]
+    [DataRow("1.0.0-")]
+    [DataRow("1.0.0-非法")]
+    [DataRow("1.0.0+")]
+    [DataRow("1.0.0+bad..metadata")]
+    [DataRow("vv1.0.0")]
+    [DataRow(" 1.0.0")]
+    public void InvalidVersionsNeverAuthorizeAnUpgrade(string invalid)
+    {
+        Assert.IsFalse(LauncherUpdateService.IsNewerVersion(invalid, "0.5.0"));
+        Assert.IsFalse(LauncherUpdateService.IsNewerVersion("2.0.0", invalid));
+    }
+
+    [DataTestMethod]
+    [DataRow("0.5.0-dev.1", "0.4.0", true)]
+    [DataRow("0.5.0-dev.9", "0.5.0-dev.1", true)]
+    [DataRow("0.5.0-dev.10", "0.5.0-dev.9", true)]
+    [DataRow("0.5.0-dev.9", "0.5.0-dev.10", false)]
+    [DataRow("0.5.0", "0.5.0-dev.10", true)]
+    [DataRow("0.6.0-dev.1", "0.5.0", true)]
+    [DataRow("0.5.0-dev-10", "0.5.0-dev-9", true)]
+    [DataRow("0.5.0-dev.10000000000", "0.5.0-dev.9999999999", true)]
+    [DataRow("0.5.0-1a", "0.5.0-9", true)]
+    [DataRow("0.5.0-a", "0.5.0-Z", true)]
+    [DataRow("0.5.0+build.2", "0.5.0+build.1", false)]
     [DataRow("v0.2.0", "0.1.0", true)]
     [DataRow("0.1.0", "0.1.0-preview.1", true)]
     [DataRow("v0.1.0-preview.2", "0.1.0-preview.1", true)]
