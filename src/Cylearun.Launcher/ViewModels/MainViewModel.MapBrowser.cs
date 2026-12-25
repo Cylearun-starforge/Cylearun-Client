@@ -64,6 +64,7 @@ public sealed partial class MainViewModel
             int index = AllMaps.IndexOf(current);
             if (index >= 0) AllMaps[index] = updated;
             else _customMaps = _customMaps.Select(m => m == current ? updated : m).ToArray();
+            _ = UpdateReadinessMapsAsync();
             SelectedMap = updated;
             MapBrowserSelected = updated;
             ApplyMapFilter();

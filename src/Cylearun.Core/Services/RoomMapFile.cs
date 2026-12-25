@@ -10,6 +10,7 @@ namespace Cylearun.Core.Services;
 /// </summary>
 public sealed class RoomMapFile : IDisposable
 {
+    private sealed class ChangedMapException : IOException { }
     private readonly FileStream _file;
     public GameMapInfo Map { get; }
     public string Sha1 { get; }
@@ -26,7 +27,7 @@ public sealed class RoomMapFile : IDisposable
                 // The host's SHA-1 cannot qualify a file that changed since custom-map validation.
                 using var snapshot = SHA256.Create();
                 if (_file.Length != map.SourceLength || !snapshot.ComputeHash(_file).AsSpan().SequenceEqual(map.SourceSha256))
-                    throw new IOException("非官方地图已变更。");
+                    throw new ChangedMapException();
                 _file.Position = 0;
             }
             using var hash = SHA1.Create();
@@ -47,7 +48,7 @@ public sealed class RoomMapFile : IDisposable
             throw new InvalidOperationException("联机地图名称不能包含分号或控制字符，请更名后刷新地图。");
         if (mode != null && !selected.SupportsMode(mode))
             throw new InvalidOperationException("地图不支持所选游戏模式，请重新选择地图。");
-        return TryOpen(selected) ?? throw new InvalidOperationException(selected.IsOfficial
+        return TryOpen(selected, out _) ?? throw new InvalidOperationException(selected.IsOfficial
             ? "无法读取所选地图，请检查游戏文件。"
             : "非官方地图已变更或无法读取，请刷新地图后重新选择。");
     }
@@ -75,7 +76,8 @@ public sealed class RoomMapFile : IDisposable
             if (map.DisplayName != room.MapName) continue;
             if (!map.IsOfficial && room.GameVersion != CnCNetProtocol.RoomVersion(map.IsLightCone, fullOptions: true))
                 continue;
-            var file = TryOpen(map);
+            var file = TryOpen(map, out var changed);
+            different |= changed;
             if (file == null) continue;
             if (!file.Sha1.Equals(room.MapSha1, StringComparison.OrdinalIgnoreCase)) different = true;
             else if (!map.SupportsMode(room.GameMode)) unsupportedMode = true;
@@ -118,8 +120,9 @@ public sealed class RoomMapFile : IDisposable
     private static bool IsRoomNameSafe(string title) =>
         !string.IsNullOrWhiteSpace(title) && !title.Contains(';') && !title.Any(char.IsControl);
 
-    private static RoomMapFile? TryOpen(GameMapInfo map)
+    private static RoomMapFile? TryOpen(GameMapInfo map, out bool changed)
     {
+        changed = false;
         if (map.IsPreviewOnly || !File.Exists(map.FilePath)) return null;
         try
         {
@@ -133,6 +136,7 @@ public sealed class RoomMapFile : IDisposable
             }
             return new RoomMapFile(map);
         }
+        catch (ChangedMapException) { changed = true; return null; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 

@@ -309,6 +309,38 @@ public sealed class RoomMapLobbyTests
     }
 
     [TestMethod]
+    public async Task ReplacedCustomMapIsMismatchedUntilRescannedEvenWhenItsBytesNowMatchTheHost()
+    {
+        const string map = "[Basic]\nMultiplayerOnly=1\nGameMode=standard\n[Header]\nWaypoint1=259,82\nWaypoint2=234,56";
+        const string sha1 = "b416d963f5c01ff7c34e0e35072e1912103660d5";
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var file = Path.Combine(root.CreateSubdirectory("Maps/Custom").FullName, "浅滩.map");
+            File.WriteAllText(file, map.Replace("259,82", "256,82"));
+            var catalog = new MapCatalogService();
+            await _guest.RefreshReadinessMapsAsync(root.FullName, catalog.LoadCustomMaps(root.FullName));
+            File.WriteAllText(file, map);
+            var options = new GameMatchOptions { RuleHash = DefaultRulesHash };
+            var channel = await CreateRulesRoom(options, lightCone: false);
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom!.Slots, "浅滩", options, sha1);
+            await ReadNotice("CYMP");
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {channel} :@Alice Bob\r\n:server 366 Alice {channel} :End\r\n"), Token);
+            await DeliverState(await ReadNotice("CYMP"));
+            using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            var blocked = await ReadGuestNotice(input, "READY");
+            Assert.AreEqual($"NOTICE {channel} :\u0001READY 0 3 0 2\u0001", blocked);
+            await RelayGuestNotice(blocked);
+            await DeliverState(await ReadNotice("CYMP"));
+            await _guest.RefreshReadinessMapsAsync(root.FullName, catalog.LoadCustomMaps(root.FullName));
+            Assert.AreEqual($"NOTICE {channel} :\u0001READY 0 3 0 0\u0001", await ReadGuestNotice(input, "READY"));
+            Assert.AreEqual(file, _guest.ActiveRoom!.VerifiedMap?.FilePath);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task AStatusOvertakenByANewerSnapshotIsReportedForTheCurrentRevision()
     {
         using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
