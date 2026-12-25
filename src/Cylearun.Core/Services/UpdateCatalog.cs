@@ -13,10 +13,8 @@ public sealed class UpdateCatalog
     internal const int MaxBytes = 128 * 1024;
     private readonly Document _document;
     public long Revision => _document.Revision;
-#if DEVELOPER
-    internal ComponentUpdate? LauncherOnly =>
-        _document.Game == null ? _document.Launcher?.Offer(UpdateComponent.Launcher) : null;
-#endif
+    internal ComponentUpdate? Launcher => _document.Launcher?.Offer(UpdateComponent.Launcher);
+    internal ComponentUpdate? Game => _document.Game?.Offer(UpdateComponent.Game);
 
     private UpdateCatalog(Document document) => _document = document;
 
@@ -42,6 +40,14 @@ public sealed class UpdateCatalog
         {
             throw new InvalidDataException("无法验证更新清单。", ex);
         }
+#if DEVELOPER
+        const string expectedChannel = "developer";
+        if (doc.Launcher == null || doc.Game != null || !Environment.Is64BitProcess)
+            throw new InvalidDataException("开发版更新清单只能包含 win-x64 启动器。");
+#else
+        const string expectedChannel = "player";
+#endif
+        if (doc.Channel != expectedChannel) throw new InvalidDataException("更新清单渠道与当前版本不符。");
         if (doc.Launcher != null && doc.Platform != (Environment.Is64BitProcess ? "win-x64" : "win-x86"))
             throw new InvalidDataException("更新包与启动器的位数不匹配。");
         if (doc.Revision <= 0) throw new InvalidDataException("缺少更新清单序号。");
@@ -65,11 +71,15 @@ public sealed class UpdateCatalog
         }
     }
 
-    internal bool Includes(ComponentUpdate offer) =>
-        (offer.Component == UpdateComponent.Game ? _document.Game : _document.Launcher)?.Offer(offer.Component) == offer;
+    internal bool Includes(ComponentUpdate offer)
+    {
+        var signed = offer.Component == UpdateComponent.Game ? Game : Launcher;
+        return signed == offer && signed.Url.OriginalString == offer.Url.OriginalString;
+    }
 
     private sealed class Document
     {
+        public string Channel { get; set; } = "";
         public long Revision { get; set; }
         public string Platform { get; set; } = "";
         public Payload? Game { get; set; }

@@ -9,7 +9,9 @@ namespace Cylearun.Core.Tests;
 [TestClass]
 public class ComponentUpdateTests
 {
-    private static readonly string Feed = (Environment.Is64BitProcess ? "Platform = 'win-x64'\n" : "Platform = 'win-x86'\n") + @"Revision = 7
+    private const string PlayerHeader = "Channel = 'player'\n";
+    private const string DeveloperHeader = "Channel = 'developer'\n";
+    private static readonly string GamePolicy = (Environment.Is64BitProcess ? "Platform = 'win-x64'\n" : "Platform = 'win-x86'\n") + @"Revision = 7
 [Game]
 Version = 'v0.4.2.05.D'
 From = ['v0.4.2.01.Develop']
@@ -17,7 +19,8 @@ Required = true
 Url = 'https://assets.example.test/game.zip'
 Bytes = 3
 Sha256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
-[Launcher]
+";
+    private const string Launcher = @"[Launcher]
 Version = '0.3.1'
 From = ['0.3.0']
 Required = false
@@ -25,23 +28,30 @@ Url = 'https://assets.example.test/launcher.zip'
 Bytes = 4
 Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
 
+    private static readonly string Feed = PlayerHeader + GamePolicy + Launcher;
+#if DEVELOPER
+    private const string EditionFeed = DeveloperHeader + "Platform = 'win-x64'\nRevision = 7\n" + Launcher;
+#else
+    private static readonly string EditionFeed = Feed;
+#endif
+
     [DataTestMethod]
     [DataRow("https:", "http:")]
-    [DataRow("Bytes = 3", "Bytes = 0")]
-    [DataRow("ba7816", "broken")]
+    [DataRow("Bytes = 4", "Bytes = 0")]
+    [DataRow("88d426", "broken")]
     [DataRow("From = ['0.3.0']", "From = ['0.3.2']")]
     [DataRow("From = ['0.3.0']", "From = []")]
     [DataRow("From = ['0.3.0']", "From = ['0.3.nope']")]
     public void InvalidComponentCannotReplaceAGoodCatalog(string source, string replacement)
     {
-        var doc = Signed(Feed.Replace(source, replacement));
+        var doc = Signed(EditionFeed.Replace(source, replacement));
         Assert.ThrowsException<InvalidDataException>(() => UpdateCatalog.Verify(doc, _key.ExportSubjectPublicKeyInfo()));
     }
 
     [TestMethod]
     public void ChangesToTheSignedPolicyAreRejected()
     {
-        var doc = Signed(Feed);
+        var doc = Signed(EditionFeed);
         doc[^2] ^= 1;
         Assert.ThrowsException<InvalidDataException>(() => UpdateCatalog.Verify(doc, _key.ExportSubjectPublicKeyInfo()));
     }
@@ -50,18 +60,56 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
     private static readonly Uri Channel = new("https://assets.example.test/win-x64.signed");
 
     private const string Releases = "https://github.com/Cylearun-starforge/Cylearun-Client/releases/";
-    private const string DeveloperIndex = Releases + "latest/download/Developer-win-x64.signed";
-    private const string DeveloperTag = Releases + "download/v0.3.0/";
-    private const string DeveloperZip = DeveloperTag + "Developer-win-x64.zip";
-    private const string DeveloperFeed = @"Platform = 'win-x64'
+#if DEVELOPER
+    private const string Asset = "Developer-win-x64";
+    private const string Index = Releases + "download/v0.0.0-developer-channel/Developer-win-x64.signed";
+    private const string Header = DeveloperHeader;
+#else
+    private static readonly string Asset = Environment.Is64BitProcess ? "Player-win-x64" : "Player-win-x86";
+    private static readonly string Index = Releases + "latest/download/" + Asset + ".signed";
+    private const string Header = PlayerHeader;
+#endif
+    private const string ReleaseTag = Releases + "download/v0.3.0/";
+    private static readonly string Package = ReleaseTag + Asset + ".zip";
+    private static string ReleaseFeed => Header + LauncherPolicy;
+    private static readonly string LauncherPolicy = (Environment.Is64BitProcess ? "Platform = 'win-x64'" : "Platform = 'win-x86'") + @"
 Revision = 1
 [Launcher]
 Version = '0.3.0'
 From = ['0.3.0-dev.1']
 Required = false
-Url = '" + DeveloperZip + @"'
+Url = '" + Package + @"'
 Bytes = 4
 Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
+
+    [DataTestMethod]
+    [DataRow("")]
+    [DataRow("Channel = 'unknown'")]
+#if DEVELOPER
+    [DataRow("Channel = 'player'")]
+#else
+    [DataRow("Channel = 'developer'")]
+#endif
+    public void SignedCatalogRequiresTheCompiledEdition(string header)
+    {
+        var bytes = Signed(header + "\n" + LauncherPolicy);
+        Assert.ThrowsException<InvalidDataException>(() => UpdateCatalog.Verify(bytes, _key.ExportSubjectPublicKeyInfo()));
+    }
+
+    [TestMethod]
+    public void ChannelMustBeCoveredByTheSignature()
+    {
+#if DEVELOPER
+        const string expected = DeveloperHeader, other = PlayerHeader;
+#else
+        const string expected = PlayerHeader, other = DeveloperHeader;
+#endif
+        var valid = Signed(expected + LauncherPolicy);
+        var key = _key.ExportSubjectPublicKeyInfo();
+        Assert.AreEqual(1L, UpdateCatalog.Verify(valid, key).Revision);
+        var tampered = Encoding.UTF8.GetString(Signed(other + LauncherPolicy)).Replace(other, expected);
+        Assert.ThrowsException<InvalidDataException>(() => UpdateCatalog.Verify(Encoding.UTF8.GetBytes(tampered), key));
+    }
 
     private sealed class ReleasesHandler : HttpMessageHandler
     {
@@ -87,30 +135,63 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
     }
 
     [TestMethod]
-    public async Task OnlyDeveloperBuildsCanFollowThePinnedReleaseToItsSignedCatalogAndPackage()
+    public async Task PinnedReleaseFollowsTheCatalogAndPackageToGitHubAssets()
     {
-        const string tagged = DeveloperTag + "Developer-win-x64.signed";
+        string tagged = ReleaseTag + Asset + ".signed";
         const string catalog = "https://release-assets.githubusercontent.com/asset.signed?sig=one";
         const string package = "https://objects.githubusercontent.com/asset.zip?sig=two";
         var releases = new ReleasesHandler
         {
-            Redirects = { [DeveloperIndex] = tagged, [tagged] = catalog, [DeveloperZip] = package },
-            Catalog = Signed(DeveloperFeed)
+            Redirects = { [Index] = tagged, [tagged] = catalog, [Package] = package },
+            Catalog = Signed(ReleaseFeed)
         };
         using var http = new HttpClient(releases);
-        var source = new ComponentUpdateService(_root, new Uri(DeveloperIndex), _key.ExportSubjectPublicKeyInfo(), http);
-#if DEVELOPER
+        var source = new ComponentUpdateService(_root, new Uri(Index), _key.ExportSubjectPublicKeyInfo(), http);
         var offer = (await source.CheckAsync()).ForVersions("0.3.0-dev.1", "").Single();
         Assert.AreEqual("abcd", File.ReadAllText(await source.StageAsync(offer)));
-        CollectionAssert.AreEqual(new[] { DeveloperIndex, tagged, catalog, DeveloperZip, package }, releases.Requests);
+        CollectionAssert.AreEqual(new[] { Index, tagged, catalog, Package, package }, releases.Requests);
+    }
+
+    [TestMethod]
+    public async Task OnlyDeveloperReleasesCanOfferDevTagsAndTheCacheCannotRollBack()
+    {
+        string candidate = ReleaseFeed.Replace("0.3.0-dev.1", "0.5.0-dev.9")
+            .Replace("0.3.0", "0.5.0-dev.10").Replace("Revision = 1", "Revision = 2");
+        var releases = new ReleasesHandler { Catalog = Signed(candidate) };
+        using var http = new HttpClient(releases);
+        var source = new ComponentUpdateService(_root, new Uri(Index), _key.ExportSubjectPublicKeyInfo(), http);
+#if DEVELOPER
+        var offer = (await source.CheckAsync()).ForVersions("0.5.0-dev.9", "").Single();
+        Assert.AreEqual("0.5.0-dev.10", offer.Version);
+        releases.Catalog = Signed(ReleaseFeed);
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.CheckAsync());
+        Assert.AreEqual(2L, source.ReadCached()!.Revision);
 #else
-        await Assert.ThrowsExceptionAsync<HttpRequestException>(() => source.CheckAsync());
-        CollectionAssert.AreEqual(new[] { DeveloperIndex }, releases.Requests);
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.CheckAsync());
+        Assert.IsNull(source.ReadCached());
 #endif
     }
 
 #if DEVELOPER
     [DataTestMethod]
+    [DataRow("mixed")]
+    [DataRow("empty")]
+    [DataRow("wrong platform")]
+    public void DeveloperCatalogIsAlwaysLauncherOnlyAndX64(string kind)
+    {
+        string policy = kind switch
+        {
+            "mixed" => Feed.Replace(PlayerHeader, DeveloperHeader),
+            "empty" => DeveloperHeader + "Revision = 1",
+            _ => ReleaseFeed.Replace("win-x64", "win-x86")
+        };
+        Assert.ThrowsException<InvalidDataException>(() => UpdateCatalog.Verify(Signed(policy), _key.ExportSubjectPublicKeyInfo()));
+    }
+
+#endif
+    [DataTestMethod]
+    [DataRow(Releases + "download/v0.3.0/Another-win-x64.signed")]
+    [DataRow(Releases + "download/v0.3.0/Player-win-arm64.signed")]
     [DataRow("https://github.com/unrelated/repo/releases/download/v0.3.0/Developer-win-x64.signed")]
     [DataRow("https://github.com/Cylearun-starforge/Cylearun-Client/issues")]
     [DataRow("https://objects.githubusercontent.com.evil.invalid/f")]
@@ -119,29 +200,32 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
     [DataRow("https://user@objects.githubusercontent.com/f")]
     [DataRow("https://objects.githubusercontent.com/f#fragment")]
     [DataRow("//untrusted.invalid/Developer-win-x64.signed")]
-    public async Task DeveloperDoesNotContactUnapprovedRedirectTargets(string target)
+    public async Task DoesNotContactUnapprovedRedirectTargets(string target)
     {
-        var delivery = new ReleasesHandler { Redirects = { [DeveloperIndex] = target } };
+        var delivery = new ReleasesHandler { Redirects = { [Index] = target } };
         using var http = new HttpClient(delivery);
-        var service = new ComponentUpdateService(_root, new Uri(DeveloperIndex), _key.ExportSubjectPublicKeyInfo(), http);
+        var service = new ComponentUpdateService(_root, new Uri(Index), _key.ExportSubjectPublicKeyInfo(), http);
         await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.CheckAsync());
-        CollectionAssert.AreEqual(new[] { DeveloperIndex }, delivery.Requests);
+        CollectionAssert.AreEqual(new[] { Index }, delivery.Requests);
     }
 
     [TestMethod]
-    public async Task DeveloperPackageRedirectsAreBoundedAndCannotSwitchVersionOrPayload()
+    public async Task PackageRedirectsAreBoundedAndCannotSwitchVersionOrPayload()
     {
         const string cdn = "https://release-assets.githubusercontent.com/download";
         var delivery = new ReleasesHandler
         {
-            Redirects = { [DeveloperZip] = cdn, [cdn] = cdn }, Catalog = Signed(DeveloperFeed)
+            Redirects = { [Package] = cdn, [cdn] = cdn }, Catalog = Signed(ReleaseFeed)
         };
         using var http = new HttpClient(delivery);
-        var service = new ComponentUpdateService(_root, new Uri(DeveloperIndex), _key.ExportSubjectPublicKeyInfo(), http);
+        var service = new ComponentUpdateService(_root, new Uri(Index), _key.ExportSubjectPublicKeyInfo(), http);
         var offer = (await service.CheckAsync()).ForVersions("0.3.0-dev.1", "").Single();
         await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.StageAsync(offer));
         Assert.AreEqual(6, delivery.Requests.Count);
-        delivery.Redirects[cdn] = Releases + "download/v0.4.0/Developer-win-x64.zip";
+        delivery.Redirects[cdn] = Releases + "download/v0.4.0/" + Asset + ".zip";
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.StageAsync(offer));
+        Assert.AreEqual(cdn, delivery.Requests.Last());
+        delivery.Redirects[cdn] = "https://untrusted.invalid/file.zip";
         await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.StageAsync(offer));
         Assert.AreEqual(cdn, delivery.Requests.Last());
         delivery.Redirects.Remove(cdn);
@@ -152,26 +236,31 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
 
     [DataTestMethod]
     [DataRow("https://github.com/another/repo/releases/download/v0.3.0/Developer-win-x64.zip")]
-    [DataRow(DeveloperTag + "Player-win-x64.zip")]
+#if DEVELOPER
+    [DataRow(ReleaseTag + "Player-win-x64.zip")]
+    [DataRow("game")]
+#else
+    [DataRow(ReleaseTag + "Developer-win-x64.zip")]
+#endif
     [DataRow(Releases + "download/v0.3.1/Developer-win-x64.zip")]
     [DataRow("https://release-assets.githubusercontent.com/unpinned.zip")]
-    [DataRow(DeveloperZip + "?origin=mirror")]
-    [DataRow("game")]
-    public async Task DeveloperRejectsAValidSignatureForTheWrongPackageOrGameEvenFromCache(string invalid)
+    [DataRow(ReleaseTag + "Developer-win-x64.zip?origin=mirror")]
+    public async Task RejectsAValidSignatureForTheWrongPackageEvenFromCache(string invalid)
     {
-        var bytes = Signed(invalid == "game" ? Feed.Replace("https://assets.example.test/launcher.zip",
-            Releases + "download/v0.3.1/Developer-win-x64.zip") : DeveloperFeed.Replace(DeveloperZip, invalid));
+        var bytes = Signed(invalid == "game" ? Feed.Replace(PlayerHeader, DeveloperHeader).Replace("https://assets.example.test/launcher.zip",
+            Releases + "download/v0.3.1/Developer-win-x64.zip") : ReleaseFeed.Replace(Package, invalid));
         var releases = new ReleasesHandler { Catalog = bytes };
         using var client = new HttpClient(releases);
-        var service = new ComponentUpdateService(_root, new Uri(DeveloperIndex), _key.ExportSubjectPublicKeyInfo(), client);
+        var service = new ComponentUpdateService(_root, new Uri(Index), _key.ExportSubjectPublicKeyInfo(), client);
         await Assert.ThrowsExceptionAsync<InvalidDataException>(() => service.CheckAsync());
         Assert.IsNull(service.ReadCached());
         File.WriteAllBytes(Path.Combine(_root, ".updates", "catalog.signed"), bytes);
         Assert.ThrowsException<InvalidDataException>(() => service.ReadCached());
-        CollectionAssert.AreEqual(new[] { DeveloperIndex }, releases.Requests);
+        CollectionAssert.AreEqual(new[] { Index }, releases.Requests);
     }
-#endif
 
+#if !DEVELOPER
+    // Only player catalogs can apply a game hotfix or resume a Game installation.
     private string Pending => Path.Combine(_root, ".updates", "install.pending");
 
     private void PrepareInterruptedGame()
@@ -201,7 +290,7 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
     public async Task InterruptedInstallKeepsItsSignedPolicyAndPackageUntilResolved()
     {
         PrepareInterruptedGame();
-        var delivery = new Delivery { Document = Signed("Revision = 9") };
+        var delivery = new Delivery { Document = Signed(PlayerHeader + "Revision = 9") };
         using var http = new HttpClient(delivery);
         var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), http);
         var offer = updates.ReadPendingInstall()!;
@@ -376,13 +465,13 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
         Assert.AreEqual(7L, (await source.CheckAsync()).Revision);
         delivery.Document = Signed(Feed.Replace("Revision = 7", "Revision = 6"));
         await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.CheckAsync());
-        delivery.Document = Signed("Revision = 7");
+        delivery.Document = Signed(PlayerHeader + "Revision = 7");
         await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.CheckAsync());
         delivery.Document = new byte[] { 0, 0, 1 };
         await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.CheckAsync());
         var restarted = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), client);
         Assert.IsTrue(restarted.ReadCached()!.ForVersions("0.3.1", "v0.4.2.01.Develop").Single().Required);
-        delivery.Document = Signed("Revision = 8");
+        delivery.Document = Signed(PlayerHeader + "Revision = 8");
         Assert.AreEqual(0, (await restarted.CheckAsync()).ForVersions("0.3.1", "v0.4.2.01.Develop").Count);
     }
 
@@ -402,11 +491,13 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
         delivery.Package = new byte[] { 97, 98, 99 };
         string path = await source.StageAsync(item);
         CollectionAssert.AreEqual(new byte[] { 97, 98, 99 }, File.ReadAllBytes(path));
-        delivery.Document = Signed("Revision = 8");
+        delivery.Document = Signed(PlayerHeader + "Revision = 8");
         await source.CheckAsync();
         await Assert.ThrowsExceptionAsync<InvalidDataException>(() => source.StageAsync(item));
         Assert.IsFalse(Directory.Exists(Path.Combine(_root, "Game")));
     }
+
+#endif
 
     [TestMethod]
     public void BundledVersionsReadDtaSuffixAndUseOnlyTheLocalLauncherAssembly()
@@ -438,7 +529,7 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
     [TestMethod]
     public void RejectsAFeedForADifferentArchitecture()
     {
-        var data = Signed(Feed.Replace("win-x64", "win-arm32").Replace("win-x86", "win-arm32"));
+        var data = Signed(EditionFeed.Replace("win-x64", "win-arm32").Replace("win-x86", "win-arm32"));
         Assert.ThrowsException<InvalidDataException>(() => UpdateCatalog.Verify(data, _key.ExportSubjectPublicKeyInfo()));
     }
 
@@ -460,13 +551,14 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
     [TestMethod]
     public void LauncherReleaseTagsMatchInstalledNumbersWithoutRewritingGameVersions()
     {
-        var catalog = UpdateCatalog.Verify(Signed(Feed.Replace("'0.3.0'", "'v0.3.0'")
+        var catalog = UpdateCatalog.Verify(Signed(EditionFeed.Replace("'0.3.0'", "'v0.3.0'")
             .Replace("Required = false", "Required = true")), _key.ExportSubjectPublicKeyInfo());
         var update = catalog.ForVersions("0.3.0", "0.4.2.01.Develop").Single();
         Assert.AreEqual(UpdateComponent.Launcher, update.Component);
         Assert.IsTrue(update.Required);
     }
 
+#if !DEVELOPER
     [TestMethod]
     public void GameHotfixCanBeRequiredWhileLauncherUpgradeCanWait()
     {
@@ -481,4 +573,5 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
         Assert.AreEqual(0, catalog.ForVersions("0.3.1", "v0.4.2.05.D").Count);
         Assert.AreEqual(0, catalog.ForVersions("0.3.2", "unidentified").Count);
     }
+#endif
 }

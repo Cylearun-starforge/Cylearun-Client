@@ -34,7 +34,25 @@ internal static partial class Program
         using var key = RSA.Create(2048);
         using var http = new HttpClient(new UnavailableChannel());
         var service = new ComponentUpdateService(root, new Uri("https://example.invalid/release"), key.ExportSubjectPublicKeyInfo(), http);
-        const string policy = @"Revision=8
+#if DEVELOPER
+        File.Copy(typeof(MainViewModel).Assembly.Location, Path.Combine(root, "Cylearun.Launcher.dll"), true);
+        string current = service.ReadInstalled().Launcher;
+        const string component = "Launcher";
+        string policy = $@"Channel='developer'
+Revision=8
+Platform='win-x64'
+[Launcher]
+Version='99.0.0'
+From=['{current}']
+Required=true
+Url='{DeveloperReleases}download/v99.0.0/Developer-win-x64.zip'
+Bytes=3
+Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
+#else
+        const string current = "v0.4.2.01.Develop";
+        const string component = "Game";
+        const string policy = @"Channel='player'
+Revision=8
 [Game]
 Version='v0.4.2.05.D'
 From=['v0.4.2.01.Develop']
@@ -42,6 +60,7 @@ Required=true
 Url='https://example.invalid/content.zip'
 Bytes=3
 Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
+#endif
         var signature = key.SignData(Encoding.UTF8.GetBytes(policy), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         string supportDirectory = Directory.CreateDirectory(Path.Combine(output, "UpdateSupport", Guid.NewGuid().ToString("N"))).FullName;
         var log = new SupportLog(supportDirectory, new Version(0, 3, 0));
@@ -53,7 +72,7 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
             existing.Settings.GameDirectory = game;
             existing.CampaignSubPage = CampaignSubPage.MainStory;
             existing.StartCampaignCommand.Execute(null);
-            File.WriteAllText(Path.Combine(output, "SecondWindow.txt"), $"拦截 {existing.IsUpdateCenterOpen} {existing.GameUpdate?.Version}");
+            File.WriteAllText(Path.Combine(output, "SecondWindow.txt"), $"拦截 {existing.IsUpdateCenterOpen} {(existing.GameUpdate ?? existing.LauncherUpdate)?.Version}");
         }
         finally { existing.Shutdown(); }
         var vm = new MainViewModel(offline: true, updates: service);
@@ -68,7 +87,7 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
             File.WriteAllLines(Path.Combine(output, "RequiredUpdate.txt"), new[]
             {
                 $"战役打开更新 {campaignBlocked}", $"遭遇战打开更新 {vm.IsUpdateCenterOpen}",
-                $"目标版本 {vm.GameUpdate?.Version}", $"预警 {vm.HasUpdateAvailable}"
+                $"目标版本 {(vm.GameUpdate ?? vm.LauncherUpdate)?.Version}", $"预警 {vm.HasUpdateAvailable}"
             });
         }
         finally { vm.Shutdown(); }
@@ -81,13 +100,16 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
         string recoveryGame = Directory.CreateDirectory(Path.Combine(recoveryRoot, "Game")).FullName;
         File.WriteAllText(Path.Combine(recoveryGame, "version"), "[DTA]\nVersion=v0.4.2.01.Develop");
         File.WriteAllText(Path.Combine(recoveryCache, "catalog.signed"), Convert.ToBase64String(signed) + "\n" + optional);
-        File.WriteAllText(Path.Combine(recoveryCache, "Game.zip"), "abc");
+#if DEVELOPER
+        File.Copy(typeof(MainViewModel).Assembly.Location, Path.Combine(recoveryRoot, "Cylearun.Launcher.dll"), true);
+#endif
+        File.WriteAllText(Path.Combine(recoveryCache, component + ".zip"), "abc");
         var local = new ComponentUpdateService(recoveryRoot, new Uri("https://example.invalid/release"),
             key.ExportSubjectPublicKeyInfo(), http);
         foreach (bool valid in new[] { true, false })
         {
             File.WriteAllText(Path.Combine(recoveryCache, "install.pending"), valid
-                ? "Game\n8\nv0.4.2.01.Develop\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                ? $"{component}\n8\n{current}\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
                 : "invalid");
             var recovery = new MainViewModel(offline: true, updates: local, support: log);
             try

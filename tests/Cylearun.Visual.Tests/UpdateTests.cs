@@ -7,6 +7,11 @@ namespace Cylearun.Visual.Tests;
 public class UpdateTests
 {
 #if DEVELOPER
+    private const string RequiredVersion = "99.0.0";
+#else
+    private const string RequiredVersion = "v0.4.2.05.D";
+#endif
+#if DEVELOPER
     [TestMethod]
     public void DeveloperCenterIdentifiesTheLauncherOnlyChannelAndExplainsCancellation()
     {
@@ -64,13 +69,13 @@ public class UpdateTests
     [TestMethod]
     public void ExistingClientChecksNewerVerifiedPolicyBeforeLaunching()
     {
-        Assert.AreEqual("拦截 True v0.4.2.05.D", File.ReadAllText(Path.Combine(Output, "SecondWindow.txt")));
+        Assert.AreEqual("拦截 True " + RequiredVersion, File.ReadAllText(Path.Combine(Output, "SecondWindow.txt")));
     }
 
     [TestMethod]
-    public void CachedRequiredGameUpdateInterceptsPlayWhenOffline()
+    public void CachedRequiredUpdateInterceptsPlayWhenOffline()
     {
-        CollectionAssert.AreEqual(new[] { "战役打开更新 True", "遭遇战打开更新 True", "目标版本 v0.4.2.05.D", "预警 True" },
+        CollectionAssert.AreEqual(new[] { "战役打开更新 True", "遭遇战打开更新 True", "目标版本 " + RequiredVersion, "预警 True" },
             File.ReadAllLines(Path.Combine(Output, "RequiredUpdate.txt")));
     }
 }
