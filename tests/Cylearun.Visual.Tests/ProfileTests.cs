@@ -13,11 +13,11 @@ public class ProfileTests
     {
         CollectionAssert.AreEqual(new[]
         {
-            "True 联机对局已结束。 []",
+            "hidden=True visible=True room=True 联机对局已结束。 []",
             "围困之都 胜利 01:02:03",
-            "True 联机对局已结束。 []",
+            "hidden=True visible=True room=True 联机对局已结束。 []",
             "冰天雪地 主动退出 03:09",
-            "True 游戏异常退出。已保留本局设置，可以重新开始。 [游戏异常退出。已保留本局设置，可以重新开始。]",
+            "hidden=True visible=True room=True 游戏异常退出。已保留本局设置，可以重新开始。 [游戏异常退出。已保留本局设置，可以重新开始。]",
             "2 2"
         }, Labels("MatchReturn"));
     }
@@ -28,13 +28,13 @@ public class ProfileTests
         CollectionAssert.AreEqual(new[]
         {
             "pending=True count=2",
-            "close=True count=3 已返回遭遇战，可以再次开始。",
+            "close=True visible=False count=3 已返回遭遇战，可以再次开始。",
             "传统 胜利 01:05",
             "pending=True count=3",
-            "close=True count=4 已返回突袭演练房间。",
+            "close=True visible=False count=4 已返回突袭演练房间。",
             "突袭演练 主动退出 00:24",
             "pending=True count=4",
-            "close=False count=4 游戏异常退出。已保留本局设置，可以重新开始。"
+            "close=False visible=True count=4 游戏异常退出。已保留本局设置，可以重新开始。"
         }, Labels("CloseAfterLaunch"));
     }
 

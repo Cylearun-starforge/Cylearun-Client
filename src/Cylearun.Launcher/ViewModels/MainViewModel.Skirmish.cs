@@ -55,7 +55,6 @@ public sealed partial class MainViewModel
         string faction, bool raid = false, bool network = false, IDisposable? bridge = null)
     {
         _skirmishRunning = true;
-        var window = Application.Current.MainWindow;
         bool closeLauncher = false;
         try
         {
@@ -69,7 +68,6 @@ public sealed partial class MainViewModel
                 return;
             }
             LocalSupport?.Record(SupportEvent.GameStarted);
-            window.Hide();
             closeLauncher = await CompleteMatchAsync(launch.Completion, mapName, mode, faction, started, raid, network);
         }
         catch (InvalidOperationException ex)
@@ -92,11 +90,6 @@ public sealed partial class MainViewModel
             bridge?.Dispose();
             _skirmishRunning = false;
             if (closeLauncher) Application.Current.Shutdown();
-            else if (!window.IsVisible && !window.Dispatcher.HasShutdownStarted)
-            {
-                window.Show();
-                window.Activate();
-            }
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -112,12 +105,33 @@ public sealed partial class MainViewModel
     public async Task<bool> CompleteMatchAsync(Task<MatchConclusion> completion, string mapName, string mode,
         string faction, DateTimeOffset started, bool raid = false, bool network = false)
     {
-        var conclusion = await completion;
+        var window = Application.Current.MainWindow;
+        bool closeLauncher = false;
+        window.Hide();
+        try
+        {
+            var conclusion = await completion;
+            var record = conclusion.ToRecord(mapName, mode, faction, started);
+            bool saved = ReportMatch(conclusion, record, raid, network);
+            closeLauncher = saved && !network && Settings.CloseAfterLaunch;
+            return closeLauncher;
+        }
+        finally
+        {
+            if (!closeLauncher && !window.IsVisible && !window.Dispatcher.HasShutdownStarted)
+            {
+                window.Show();
+                if (window.ShowActivated) window.Activate();
+            }
+        }
+    }
+
+    private bool ReportMatch(MatchConclusion conclusion, MatchRecordEntry? record, bool raid, bool network)
+    {
         if (conclusion.SilentShutdownFault)
             LocalSupport?.Record(SupportEvent.GameCrashedDuringShutdown);
         else
             LocalSupport?.RecordOutcome(conclusion.Outcome);
-        var record = conclusion.ToRecord(mapName, mode, faction, started);
         if (record == null)
         {
             ReportMatchFailure(network, conclusion.Outcome switch
@@ -133,7 +147,7 @@ public sealed partial class MainViewModel
         {
             _history.Add(record);
             RefreshRecords();
-            return !network && Settings.CloseAfterLaunch;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
