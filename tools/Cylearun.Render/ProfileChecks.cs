@@ -13,8 +13,40 @@ namespace Cylearun.Render;
 
 internal static partial class Program
 {
+    private static void InspectMatchReturn(string output)
+    {
+        var history = new MatchHistoryService(Path.Combine(output, $"records-{Guid.NewGuid():N}.toml"));
+        var vm = new MainViewModel(offline: true, history: history);
+        try
+        {
+            vm.SeedPreviewLobbyForScreenshot();
+            vm.SelectedRoom = vm.AllRooms.First();
+            vm.ShowPreviewRoomForScreenshot();
+            var channel = vm.MultiplayerRoomChannel;
+            using var report = File.CreateText(Path.Combine(output, "MatchReturn.txt"));
+            void Return(string map, MatchConclusion conclusion)
+            {
+                vm.CompleteMatch(conclusion, map, "传统", "地联", DateTimeOffset.Now, network: true);
+                bool sameRoom = vm.IsInMultiplayerRoom && vm.MultiplayerRoomChannel == channel;
+                report.WriteLine($"{sameRoom} {vm.StatusMessage} [{vm.LobbyError}]");
+                if (conclusion.Outcome == SkirmishOutcome.Exited && vm.MatchRecords.FirstOrDefault() is { } latest)
+                    report.WriteLine($"{latest.MapName} {latest.Result} {latest.Duration}");
+            }
+            Return("围困之都", new(SkirmishOutcome.Exited, new TimeSpan(1, 2, 3), 1, 336, true, "胜利"));
+            Return("冰天雪地", new(SkirmishOutcome.Exited, new TimeSpan(0, 3, 9), 0, 448, true, "主动退出"));
+            Return("抹茶月饼", new(SkirmishOutcome.Crashed, TimeSpan.FromSeconds(7), null, null, false, null));
+            report.WriteLine($"{vm.MatchRecords.Count} {history.Load().Count}");
+        }
+        finally
+        {
+            vm.Shutdown();
+            File.Delete(history.FilePath);
+        }
+    }
+
     private static void InspectProfile(string output)
     {
+        InspectMatchReturn(output);
         var vm = new MainViewModel(offline: true);
         try
         {

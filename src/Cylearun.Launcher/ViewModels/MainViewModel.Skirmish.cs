@@ -54,12 +54,6 @@ public sealed partial class MainViewModel
     private async Task PlayMatchAsync(Func<LaunchResult> launchMatch, string mapName, string mode,
         string faction, bool raid = false, bool network = false, IDisposable? bridge = null)
     {
-        void ReportFailure(string message)
-        {
-            StatusMessage = message;
-            if (network) LobbyError = message;
-        }
-
         _skirmishRunning = true;
         var window = Application.Current.MainWindow;
         try
@@ -70,7 +64,7 @@ public sealed partial class MainViewModel
             if (!launch.Launched || launch.Completion == null)
             {
                 LocalSupport?.Record(SupportEvent.GameLaunchFailed);
-                ReportFailure("游戏未能启动，请检查《虚幻》整合包。");
+                ReportMatchFailure(network, "游戏未能启动，请检查《虚幻》整合包。");
                 return;
             }
             LocalSupport?.Record(SupportEvent.GameStarted);
@@ -82,54 +76,23 @@ public sealed partial class MainViewModel
             }
 
             window.Hide();
-            var outcome = await launch.Completion;
-            LocalSupport?.RecordOutcome(outcome);
-            if (outcome == SkirmishOutcome.CrashedDuringShutdown)
-            {
-                StatusMessage = "对局已结束。游戏在退出时发生异常，本局未计入作战记录。";
-                return;
-            }
-            if (outcome != SkirmishOutcome.Exited)
-            {
-                ReportFailure(outcome switch
-                {
-                    SkirmishOutcome.Crashed => "游戏异常退出。已保留本局设置，可以重新开始。",
-                    _ => "游戏已退出，未能确认本局结果。"
-                });
-                return;
-            }
-            StatusMessage = network ? "联机对局已结束。" :
-                raid ? "已返回突袭演练房间。" : "已返回遭遇战，可以再次开始。";
-            try
-            {
-                _history.Add(new MatchRecordEntry
-                {
-                    MapName = mapName, Mode = mode,
-                    FactionName = faction, Result = "已退出",
-                    TimestampIso = started.ToString("O")
-                });
-                RefreshRecords();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
-                StatusMessage = "已返回房间，作战记录保存失败。";
-            }
+            var conclusion = await launch.Completion;
+            CompleteMatch(conclusion, mapName, mode, faction, started, raid, network);
         }
         catch (InvalidOperationException ex)
         {
             LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
-            ReportFailure(ex.Message);
+            ReportMatchFailure(network, ex.Message);
         }
         catch (FileNotFoundException ex)
         {
             LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
-            ReportFailure("游戏文件或所选地图缺失，请检查《虚幻》整合包。");
+            ReportMatchFailure(network, "游戏文件或所选地图缺失，请检查《虚幻》整合包。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException)
         {
             LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
-            ReportFailure("启动失败，请检查游戏文件是否完整、可写且未被占用。");
+            ReportMatchFailure(network, "启动失败，请检查游戏文件是否完整、可写且未被占用。");
         }
         finally
         {
@@ -141,6 +104,43 @@ public sealed partial class MainViewModel
                 window.Activate();
             }
             CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private void ReportMatchFailure(bool network, string message)
+    {
+        StatusMessage = message;
+        if (network) LobbyError = message;
+    }
+
+    public void CompleteMatch(MatchConclusion conclusion, string mapName, string mode, string faction,
+        DateTimeOffset started, bool raid = false, bool network = false)
+    {
+        if (conclusion.SilentShutdownFault)
+            LocalSupport?.Record(SupportEvent.GameCrashedDuringShutdown);
+        else
+            LocalSupport?.RecordOutcome(conclusion.Outcome);
+        var record = conclusion.ToRecord(mapName, mode, faction, started);
+        if (record == null)
+        {
+            ReportMatchFailure(network, conclusion.Outcome switch
+            {
+                SkirmishOutcome.Crashed => "游戏异常退出。已保留本局设置，可以重新开始。",
+                _ => "游戏已退出，未能确认本局结果。"
+            });
+            return;
+        }
+        StatusMessage = network ? "联机对局已结束。" :
+            raid ? "已返回突袭演练房间。" : "已返回遭遇战，可以再次开始。";
+        try
+        {
+            _history.Add(record);
+            RefreshRecords();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
+            StatusMessage = "已返回房间，作战记录保存失败。";
         }
     }
 }

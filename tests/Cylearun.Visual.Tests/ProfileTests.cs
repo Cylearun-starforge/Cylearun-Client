@@ -9,6 +9,20 @@ public class ProfileTests
     private static string[] Labels(string name) => File.ReadAllLines(Path.Combine(Output, name + ".txt"));
 
     [TestMethod]
+    public void SilentShutdownReturnsToSameRoomAndRefreshesHistoryWhileCrashOnlyReportsFailure()
+    {
+        CollectionAssert.AreEqual(new[]
+        {
+            "True 联机对局已结束。 []",
+            "围困之都 胜利 01:02:03",
+            "True 联机对局已结束。 []",
+            "冰天雪地 主动退出 03:09",
+            "True 游戏异常退出。已保留本局设置，可以重新开始。 [游戏异常退出。已保留本局设置，可以重新开始。]",
+            "2 2"
+        }, Labels("MatchReturn"));
+    }
+
+    [TestMethod]
     public void BothRaidHistoryFormatsCountWithoutSuggestingCompletion()
     {
         var profile = Labels("RaidProfile");
