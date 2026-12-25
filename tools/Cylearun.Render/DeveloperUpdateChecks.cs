@@ -50,9 +50,10 @@ internal static partial class Program
         using var key = RSA.Create(2048);
         var channel = new DeveloperChannel();
         using var http = new HttpClient(channel);
-        var service = new ComponentUpdateService(root, new Uri(DeveloperReleases + "latest/download/Developer-win-x64.signed"),
+        var service = new ComponentUpdateService(root, new Uri(DeveloperReleases + "download/v0.0.0-developer-channel/Developer-win-x64.signed"),
             key.ExportSubjectPublicKeyInfo(), http);
-        string policy = $@"Revision=2
+        string policy = $@"Channel='developer'
+Revision=2
 Platform='win-x64'
 [Launcher]
 Version='99.0.0'

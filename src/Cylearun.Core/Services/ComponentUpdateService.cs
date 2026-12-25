@@ -1,10 +1,19 @@
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 
 namespace Cylearun.Core.Services;
 
 /// <summary>Only the channel pinned in a distribution can supply installable releases.</summary>
 public sealed partial class ComponentUpdateService
 {
+    private const string Releases = "https://github.com/Cylearun-starforge/Cylearun-Client/releases/";
+    private const string StableVersion = @"\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}";
+#if !DEVELOPER
+    private static readonly string Asset = Environment.Is64BitProcess ? "Player-win-x64" : "Player-win-x86";
+    private static readonly string ReleaseIndex = Releases + "latest/download/" + Asset + ".signed";
+    private const string ReleaseVersion = StableVersion + @"\z";
+#endif
+    private bool IsReleaseChannel => _channel.OriginalString == ReleaseIndex;
     private readonly Uri _channel;
     private readonly byte[] _key;
     private readonly HttpClient _client;
@@ -20,9 +29,10 @@ public sealed partial class ComponentUpdateService
         using var reader = new StreamReader(channel);
         var url = new Uri(reader.ReadLine()?.Trim() ?? "", UriKind.Absolute);
 #if DEVELOPER
-        if (url.OriginalString != DeveloperIndex || !Environment.Is64BitProcess)
-            throw new InvalidDataException("开发版更新源或平台不符。");
+        if (!Environment.Is64BitProcess) throw new InvalidDataException("开发版更新仅支持 win-x64。");
 #endif
+        if (url.OriginalString != ReleaseIndex)
+            throw new InvalidDataException("更新源与当前版本或平台不符。");
         var key = Convert.FromBase64String(reader.ReadToEnd());
         using var rsa = RSA.Create();
         rsa.ImportSubjectPublicKeyInfo(key, out int consumed);
@@ -68,22 +78,56 @@ public sealed partial class ComponentUpdateService
     private UpdateCatalog VerifyCatalog(byte[] data)
     {
         var catalog = UpdateCatalog.Verify(data, _key);
-#if DEVELOPER
-        if (IsDeveloperChannel && (catalog.LauncherOnly is not { } launcher || !Environment.Is64BitProcess ||
-            launcher.Url.OriginalString != DeveloperPackage(launcher.Version)))
-            throw new InvalidDataException("开发版更新清单只能包含同一仓库对应版本的启动器。");
-#endif
+        if (IsReleaseChannel)
+        {
+            if (catalog.Launcher is { } launcher && (!Regex.IsMatch(launcher.Version, ReleaseVersion) ||
+                launcher.Url.OriginalString != $"{Releases}download/v{launcher.Version}/{Asset}.zip"))
+                throw new InvalidDataException("启动器更新包与发布版本或平台不符。");
+            if (catalog.Game is { } game && !IsTaggedAsset(game.Url.OriginalString, game.Url.Segments.Last()))
+                throw new InvalidDataException("游戏更新包不在当前仓库的发布页。");
+        }
         return catalog;
     }
 
     public string PackagePath(UpdateComponent component) => Path.Combine(_cache, component + ".zip");
 
-    private Task<HttpResponseMessage> GetUpdateAsync(Uri url, CancellationToken ct)
+    // The distribution's HTTP handler disables redirects. Validate every hop before sending another GET.
+    private async Task<HttpResponseMessage> GetUpdateAsync(Uri source, CancellationToken ct)
     {
-#if DEVELOPER
-        if (IsDeveloperChannel) return GetDeveloperAssetAsync(url, ct);
-#endif
-        return _client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!IsReleaseChannel)
+            return await _client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        Uri target = source;
+        for (int redirects = 0; ; redirects++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, target);
+            request.Headers.UserAgent.ParseAdd("CylearunLauncher/1.0");
+            var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
+            using (response)
+            {
+                if (redirects >= 4 || response.Headers.Location is not { } location ||
+                    !Uri.TryCreate(target, location, out var next) || !AllowedRedirect(target, next))
+                    throw new InvalidDataException("更新下载地址或重定向次数不符合要求。");
+                target = next;
+            }
+        }
+    }
+
+    private static bool AllowedRedirect(Uri current, Uri next)
+    {
+        if (next.Scheme != Uri.UriSchemeHttps || !next.IsDefaultPort || next.UserInfo != "" || next.Fragment != "")
+            return false;
+        if (next.Host is "release-assets.githubusercontent.com" or "objects.githubusercontent.com") return true;
+        // Only the catalog entry point can resolve to a tagged catalog in this repository.
+        return current.OriginalString == ReleaseIndex && IsTaggedAsset(next.AbsoluteUri, Asset + ".signed");
+    }
+
+    private static bool IsTaggedAsset(string url, string file)
+    {
+        const string prefix = Releases + "download/v";
+        if (!url.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        int slash = url.IndexOf('/', prefix.Length);
+        return slash >= 0 && url[(slash + 1)..] == file && Regex.IsMatch(url[prefix.Length..slash], ReleaseVersion);
     }
 
     public async Task<string> StageAsync(ComponentUpdate offer, IProgress<int>? progress = null, CancellationToken ct = default)
@@ -94,10 +138,6 @@ public sealed partial class ComponentUpdateService
         {
             if (!Enum.IsDefined(offer.Component) || ReadCached()?.Includes(offer) != true)
                 throw new InvalidDataException("更新清单已改变，请重新检查。");
-#if DEVELOPER
-            if (IsDeveloperChannel && offer.Url.OriginalString != DeveloperPackage(offer.Version))
-                throw new InvalidDataException("开发版更新包地址与签名清单不符。");
-#endif
         }
         CheckOffer();
         using var response = await GetUpdateAsync(offer.Url, ct).ConfigureAwait(false);

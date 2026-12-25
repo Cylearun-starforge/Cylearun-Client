@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Cylearun.Visual.Tests;
@@ -35,6 +37,18 @@ public class BuildEditionTests
             "../../../../../src/Cylearun.Launcher/bin", configuration, "net6.0-windows"));
         var module = Path.Combine(folder, "Cylearun.Diagnostics.dll");
         Assert.AreEqual(configuration is "Developer" or "Debug", File.Exists(module), configuration);
+        if (configuration != "Debug")
+        {
+            foreach (var path in Directory.GetFiles(folder, "Cylearun.*.dll"))
+            {
+                using var stream = File.OpenRead(path);
+                using var pe = new PEReader(stream);
+                if (!pe.HasMetadata) continue;
+                var metadata = pe.GetMetadataReader();
+                Assert.IsFalse(metadata.AssemblyReferences.Any(handle =>
+                    metadata.GetString(metadata.GetAssemblyReference(handle).Name) == "System.Windows.Forms"), path);
+            }
+        }
         if (configuration != "Developer") return;
         string launcher = Path.Combine(folder, "Cylearun.Launcher.dll");
         StringAssert.Contains(FileVersionInfo.GetVersionInfo(launcher).ProductName, "MOD 开发者版");
