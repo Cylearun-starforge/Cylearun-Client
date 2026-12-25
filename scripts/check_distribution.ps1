@@ -33,12 +33,13 @@ function Assert-DistributionAssemblies([string]$Folder, [string]$Channel, [strin
     # Inspect raw byte strings so UTF-16 paths are detected at either byte alignment.
     $localPaths = foreach ($path in (Split-Path -Parent $PSScriptRoot), $env:USERPROFILE) {
         if (!$path) { continue }
-        foreach ($prefix in $path, $path.Replace('\','/')) {
+        foreach ($prefix in $path, $path.Replace('\','/'), $path.Replace('\','\\')) {
             foreach ($encoding in [Text.Encoding]::UTF8,[Text.Encoding]::Unicode) {
                 [Text.Encoding]::Latin1.GetString($encoding.GetBytes($prefix))
             }
         }
     }
+    $framework = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($Channel) {
         $pin = Get-DistributionPin $Channel $Runtime $ChannelFile
         $required = @('Cylearun.Core.dll','coreclr.dll','PresentationFramework.dll')
@@ -51,48 +52,77 @@ function Assert-DistributionAssemblies([string]$Folder, [string]$Channel, [strin
         }
         # Only app hosts, their manifests and actual runtime dependencies belong at the root.
         $allowed = [Collections.Generic.HashSet[string]]::new([string[]]$required,[StringComparer]::OrdinalIgnoreCase)
-        foreach ($manifest in Get-ChildItem -LiteralPath $Folder -File -Filter 'Cylearun.*.deps.json') {
-            $deps = Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json -AsHashtable
-            foreach ($lib in $deps.targets[$deps.runtimeTarget.name].Values) {
+        foreach ($manifest in $required.Where({ $_.EndsWith('.deps.json') })) {
+            $deps = Get-Content -LiteralPath "$Folder/$manifest" -Raw | ConvertFrom-Json -AsHashtable
+            foreach ($library in $deps.targets[$deps.runtimeTarget.name].GetEnumerator()) {
+                $lib = $library.Value
+                $isPack = $library.Key -match '^runtimepack\.Microsoft\.(NETCore|WindowsDesktop)\.App\.Runtime\.win-x(64|86)/'
                 foreach ($kind in 'runtime','native') {
-                    foreach ($path in $lib[$kind].Keys) { $null = $allowed.Add([IO.Path]::GetFileName($path)) }
+                    foreach ($path in $lib[$kind].Keys) {
+                        $name = [IO.Path]::GetFileName($path)
+                        $null = $allowed.Add($name)
+                        if ($isPack) { $null = $framework.Add($name) }
+                    }
                 }
             }
         }
     }
     foreach ($item in Get-ChildItem -LiteralPath $Folder -Recurse -Force) {
         $rel = [IO.Path]::GetRelativePath($Folder, $item.FullName).Replace('\','/')
+        $asset = $rel -like 'Assets/*'
+        $satellite = $rel -match '^(en|zh-Hans)/([^/]+)\.resources\.dll$'
+        $parentDll = if ($satellite) { $Matches[2] + '.dll' } else { $rel }
         if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $rel -match '\.(pdb|log|suo|dpapi|pfx|pem|key|sav)$' -or
             (!$developer -and $item.Name -like 'Cylearun.Diagnostics*') -or
             ($Channel -and (
-                (!$item.PSIsContainer -and !$rel.Contains('/') -and !$allowed.Contains($rel)) -or
-                ($rel -like 'Assets/*' -and !$item.PSIsContainer -and $item.Extension -notin '.map','.ico','.png','.ttf','.otf') -or
-                $rel -match '^(?!(Assets|runtimes|en|zh-Hans)(/|$))[^/]+/' -or
-                ($item.PSIsContainer -and $rel -notmatch '^(Assets|runtimes|en|zh-Hans)(/|$)') -or
-                $rel -match '(^|/)(userdata|Updater|\.git)(/|$)|/(coreclr|PresentationFramework)\.dll$' -or
+                ($item.PSIsContainer -and $rel -notmatch '^(Assets(/.*)?|en|zh-Hans)$') -or
+                (!$item.PSIsContainer -and !$asset -and !$allowed.Contains($parentDll)) -or
+                ($asset -and !$item.PSIsContainer -and $item.Extension -notin '.map','.ico','.png','.ttf','.otf') -or
+                $rel -match '(^|/)(userdata|Updater|\.git)(/|$)' -or
                 ($rel -match '\.map$' -and $rel -notmatch '^Assets/DefaultMaps/[^/]+\.map$')))) {
             throw "Unexpected payload: $rel"
         }
-        # The self-contained Windows Desktop pack ships its own framework assemblies.
-        # Enforce the application dependency boundary on all Cylearun binaries.
-        if ($item.PSIsContainer -or $item.Name -notmatch '^Cylearun\..+\.(dll|exe)$') { continue }
-        $binary = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($item.FullName))
-        foreach ($prefix in $localPaths) {
-            if ($binary.Contains($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw "Local build path: $rel" }
+        if ($item.PSIsContainer -or $asset) { continue }
+        $application = $item.Name -like 'Cylearun.*'
+        if (!$Channel -and !$application) { continue }
+        $runtimeFile = $framework.Contains($parentDll)
+        if (!$runtimeFile) {
+            $binary = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($item.FullName))
+            foreach ($prefix in $localPaths) {
+                if ($binary.Contains($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw "Local build path: $rel" }
+            }
         }
-        if ($Version -and $item.VersionInfo.ProductVersion.Split('+')[0] -cne $Version) { throw "Wrong version: $rel" }
+        if ($item.Extension -notin '.dll','.exe') { continue }
+        if ($application -and $Version -and $item.VersionInfo.ProductVersion.Split('+')[0] -cne $Version) { throw "Wrong version: $rel" }
         $reader = [Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($item.FullName))
         try {
-            if ($item.Extension -eq '.exe') {
+            if ($application -and $item.Extension -eq '.exe') {
                 $machine = if ($Runtime -eq 'win-x86') { 'I386' } else { 'Amd64' }
                 if ($Channel -and $reader.PEHeaders.CoffHeader.Machine -ne $machine) { throw "Wrong architecture: $rel" }
                 continue
             }
+            if (!$reader.HasMetadata) {
+                if (!$runtimeFile) { throw "Unexpected native library: $rel" }
+                continue
+            }
+            $data = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($reader)
+            $identity = $data.GetString($data.GetAssemblyDefinition().Name)
+            # Microsoft Windows Desktop ships Forms dependencies. Only the runtime pack's own
+            # assemblies, in their named slots, can use those references.
+            if (!$runtimeFile -or $identity -cne $item.BaseName) {
+                foreach ($handle in $data.AssemblyReferences) {
+                    $name = $data.GetString($data.GetAssemblyReference($handle).Name)
+                    if ($name -eq 'System.Windows.Forms' -or (!$developer -and $name -eq 'Cylearun.Diagnostics')) {
+                        throw "Unexpected $name dependency: $rel"
+                    }
+                }
+            }
+            if ($identity -cne $item.BaseName) { throw "Assembly identity mismatch: $rel" }
+            if (!$application) { continue }
             foreach ($entry in $reader.ReadDebugDirectory()) {
                 if ($entry.Type -in 'CodeView','EmbeddedPortablePdb') { throw "Debug information: $rel" }
             }
-            $data = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($reader)
             foreach ($handle in $data.ManifestResources) {
                 $resource = $data.GetManifestResource($handle)
                 if ($data.GetString($resource.Name) -cne 'Cylearun.UpdateChannel') { continue }
@@ -103,12 +133,6 @@ function Assert-DistributionAssemblies([string]$Folder, [string]$Channel, [strin
                 $actual = [Convert]::ToBase64String([byte[]]$block.GetContent(4,$length))
                 if ($actual -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes($pin))) { throw "Wrong update pin: $rel" }
                 $found = $true
-            }
-            foreach ($handle in $data.AssemblyReferences) {
-                $name = $data.GetString($data.GetAssemblyReference($handle).Name)
-                if ($name -eq 'System.Windows.Forms' -or (!$developer -and $name -eq 'Cylearun.Diagnostics')) {
-                    throw "Unexpected $name dependency: $rel"
-                }
             }
         } finally { $reader.Dispose() }
     }

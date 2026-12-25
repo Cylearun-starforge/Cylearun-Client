@@ -10,7 +10,7 @@ function ConvertTo-ReleaseVersion([string]$Version, [switch]$IgnoreUnrelated) {
     $sequence = [string]$Matches[4]
     $core = $Matches[1].PadLeft(96,'0') + $Matches[2].PadLeft(96,'0') + $Matches[3].PadLeft(96,'0')
     $suffix = if ($sequence) { '0' + $sequence.PadLeft(96,'0') } else { '1' }
-    [pscustomobject]@{ Version = $Version; PreReleaseLabel = $sequence; SortKey = $core + $suffix }
+    [pscustomobject]@{ Version = $Version; Target = $Version.Split('-')[0]; PreReleaseLabel = $sequence; SortKey = $core + $suffix }
 }
 
 function Get-ReleaseTags {
@@ -30,10 +30,15 @@ function Get-ReleaseRoute([string]$Tag, [string]$Ref, [string[]]$Tags) {
     if (!$Tag.StartsWith('v',[StringComparison]::Ordinal)) { throw 'Use a lowercase v tag' }
     $next = ConvertTo-ReleaseVersion $Tag.Substring(1)
     # Both routes advance the same developer pointer, including stable releases.
+    $started = $false
     foreach ($prior in Get-ReleaseHistory $Tags) {
+        if ($prior.Target -ceq $next.Target -and $prior.PreReleaseLabel) { $started = $true }
         if ([string]::CompareOrdinal($next.SortKey,$prior.SortKey) -le 0) { throw "$Tag must be newer than v$($prior.Version)" }
     }
-    if ($next.PreReleaseLabel) { return 'developer' }
+    if ($next.PreReleaseLabel) {
+        if (!$started -and $next.PreReleaseLabel -cne '1') { throw 'A new development target starts at dev.1' }
+        return 'developer'
+    }
     if ($Ref -cne 'refs/heads/main') { throw 'Stable releases require main' }
     'stable'
 }

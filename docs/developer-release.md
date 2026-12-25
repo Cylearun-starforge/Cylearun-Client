@@ -24,7 +24,7 @@
 ./scripts/test_distribution.ps1 -Player dist/Player/Cylearun-Portable-Win7-11-x64 -Developer dist/Developer/Client
 ```
 
-[共用发布脚本](../scripts/build_update_client.ps1)把同一架构的三个程序发布到平铺的 `Client\`，共用一套 .NET 6 和 WPF 运行时。玩家脚本把该目录移到对应的 `Cylearun-Portable-Win7-11-<arch>`。打包和签名前均运行[发行检查](../scripts/check_distribution.ps1)，校验内嵌渠道、公钥、架构、版本和产物布局。各版本禁止 PDB、本机编译路径和 `Cylearun.*` 程序集对 WinForms 的引用。玩家还禁止 Diagnostics 文件和引用。微软 Windows Desktop 运行时自身的框架文件保留完整。独立安装向导与客户端分开构建。
+[共用发布脚本](../scripts/build_update_client.ps1)把同一架构的三个程序发布到平铺的 `Client\`，共用一套 .NET 6 和 WPF 运行时。玩家脚本把该目录移到对应的 `Cylearun-Portable-Win7-11-<arch>`。打包和签名前均运行[发行检查](../scripts/check_distribution.ps1)，校验内嵌渠道、公钥、架构、版本和产物布局。各版本禁止 PDB 和本机编译路径。发行检查按依赖清单核对文件布局和程序集名称，并检查应用及其非框架依赖是否引用 WinForms。玩家版还禁止 Diagnostics 文件和引用。微软 Windows Desktop 运行时自身的框架文件保留完整。独立安装向导与客户端分开构建。
 
 本地回归在 Release 和 Developer 两种配置分别执行 `dotnet build CylearunClient.sln -c <配置>` 和 `dotnet test CylearunClient.sln -c <配置> --no-build`，再按[本地验证](updates.md#本地验证)演练。无需读取生产签名密钥。
 
@@ -34,11 +34,12 @@
 
 | 输入 | 验证与发布 |
 | --- | --- |
-| `v0.5.0-dev.1`、`v0.5.0-dev.2` 等 | `N` 从 1 开始，无前导零，须高于同目标已有最大值。执行 Developer 测试、构建、签名和演练，只发布 `Developer-win-x64.zip` 和 `Developer-win-x64.signed` 到 Pre-release，使用 `--latest=false`。 |
+| `v0.5.0-dev.1`、`v0.5.0-dev.2` 等 | 每个新目标首个标签只能用 `dev.1`。`N` 无前导零，须高于同目标已有最大值。执行 Developer 测试、构建、签名和演练，只发布 `Developer-win-x64.zip` 和 `Developer-win-x64.signed` 到 Pre-release，使用 `--latest=false`。 |
 | `v0.5.0` 等 | 仅限 `main`。执行 Release 和 Developer 测试，构建并演练同版本的开发者包和两个架构的玩家包。发布为 `Latest`，附带开发者 ZIP 和签名清单、两套 `Player-win-<arch>.zip` 和 `.signed`、便携 ZIP、`CylearunSetup-Win7-11.exe` 与玩家附件 `SHA256SUMS.txt`。 |
 
 首次参与联测请使用测试组发放的完整游戏整合包，公开附件供已装整合包在线自动更新客户端使用。
 
+- 正式发版时，按[联测指南](playtest.md)在发布说明中记录 V2、V3 的公网实测结果。若另一协议没有在线节点，注明未覆盖的公网协议并附上[本机双端回环证据](0.3.0-multiplayer.md#程序员回归)。自动生成说明后，由发版人补充相应实测记录。
 - 保留完整 Git 标签历史。签名脚本由旧正式版标签生成玩家 `From`，开发者另包含旧 `-dev.N` 标签和早期 `0.3.0-dev.1`。`0.4.0` 出现在清单不代表旧版已经具备新更新器与新入口。
 - `release` 环境的 `DEVELOPER_RELEASE_PKCS8` 只传给签名步骤。两个渠道共用此密钥。脚本逐项核对 ZIP 与已检查的发布树，分别写入 `Channel = "developer"` 或 `Channel = "player"`。不要把私钥放入工作区、附件或日志。
 - 工作流对本次实际签名的附件运行正常安装和中断恢复。`-Baseline` 指向由本次源码以 `0.4.0` 版本号重新构建的平铺客户端，`-Release` 指向待发附件目录。此基线用于验证新更新器，旧版迁移须另验。

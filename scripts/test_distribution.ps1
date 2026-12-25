@@ -22,6 +22,26 @@ try {
         Assert-Rejected 'Unexpected payload'
         Remove-Item -LiteralPath "$work/$name"
     }
+    foreach ($directory in 'en','zh-Hans','runtimes') {
+        $null = [IO.Directory]::CreateDirectory("$work/$directory")
+        Copy-Item -LiteralPath "$Developer/Cylearun.Diagnostics.dll" -Destination "$work/$directory/Extra.dll"
+        Assert-Rejected 'Unexpected payload'
+        Remove-Item -LiteralPath "$work/$directory/Extra.dll"
+        if (!(Test-Path -LiteralPath "$Player/$directory")) { [IO.Directory]::Delete("$work/$directory") }
+    }
+    Copy-Item -LiteralPath "$Developer/Cylearun.Diagnostics.dll" -Destination "$work/Tomlyn.dll" -Force
+    Assert-Rejected 'Assembly identity'
+    # This framework assembly really references Forms. Outside its runtime slot it must be rejected.
+    Copy-Item -LiteralPath "$Player/PresentationUI.dll" -Destination "$work/Tomlyn.dll" -Force
+    Assert-Rejected 'Unexpected System.Windows.Forms dependency'
+    Copy-Item -LiteralPath "$Player/Tomlyn.dll" -Destination $work -Force
+    foreach ($name in 'Cylearun.Support.runtimeconfig.json','Cylearun.Support.deps.json') {
+        $data = Get-Content -LiteralPath "$Player/$name" -Raw | ConvertFrom-Json -AsHashtable
+        $data['buildPath'] = $PSScriptRoot
+        [IO.File]::WriteAllText("$work/$name", ($data | ConvertTo-Json -Depth 30))
+        Assert-Rejected 'Local build path'
+        Copy-Item -LiteralPath "$Player/$name" -Destination $work -Force
+    }
     Copy-Item -LiteralPath "$Developer/Cylearun.Core.dll" -Destination $work -Force
     Assert-Rejected 'Wrong update pin'
     Copy-Item -LiteralPath "$Player/Cylearun.Core.dll" -Destination $work -Force
