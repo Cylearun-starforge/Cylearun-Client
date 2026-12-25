@@ -116,6 +116,19 @@ public sealed class SkirmishIniTests
     };
 
     [TestMethod]
+    public void OnlyBattlesRequestTheSpawnersStatisticsPacket()
+    {
+        var skirmish = SpawnIniBuilder.BuildSkirmishIni(Players(), new(), Map);
+        var network = SpawnIniBuilder.BuildMatchIni(Players(), new(), Map,
+            networkSession: new() { LocalPlayerName = "指挥官" });
+        var campaign = SpawnIniBuilder.BuildCampaignIni(new(), default, "Commander");
+
+        Assert.AreEqual("True", skirmish.GetValue("Settings", "WriteStatistics"));
+        Assert.AreEqual("True", network.GetValue("Settings", "WriteStatistics"));
+        Assert.IsFalse(campaign.GetSection("Settings")!.ContainsKey("WriteStatistics"));
+    }
+
+    [TestMethod]
     public void TraditionalMatch_UsesSkirmishSettingsAndCylearunHouseNumbers()
     {
         // Cylearun 0.4.2: captured spawn.ini, GameOptions.ini and 标准对决-传统ForcedSpawnIniOptions.

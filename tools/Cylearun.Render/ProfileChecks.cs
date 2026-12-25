@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
@@ -13,8 +15,74 @@ namespace Cylearun.Render;
 
 internal static partial class Program
 {
+    private static void InspectMatchReturn(string output)
+    {
+        var history = new MatchHistoryService(Path.Combine(output, $"records-{Guid.NewGuid():N}.toml"));
+        var vm = new MainViewModel(offline: true, history: history);
+        var previousWindow = Application.Current.MainWindow;
+        var window = new Window
+        {
+            WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false,
+            Width = 1, Height = 1, Left = -32000, Top = -32000, DataContext = vm
+        };
+        Application.Current.MainWindow = window;
+        try
+        {
+            vm.Settings.CloseAfterLaunch = true;
+            vm.SeedPreviewLobbyForScreenshot();
+            vm.SelectedRoom = vm.AllRooms.First();
+            vm.ShowPreviewRoomForScreenshot();
+            var channel = vm.MultiplayerRoomChannel;
+            using var report = File.CreateText(Path.Combine(output, "MatchReturn.txt"));
+            void Return(string map, MatchConclusion conclusion)
+            {
+                window.Show();
+                var process = new TaskCompletionSource<MatchConclusion>();
+                var close = vm.CompleteMatchAsync(process.Task, map, "传统", "地联", DateTimeOffset.Now, network: true);
+                bool hidden = !window.IsVisible;
+                process.SetResult(conclusion);
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                bool sameRoom = !close.GetAwaiter().GetResult() && vm.IsInMultiplayerRoom && vm.MultiplayerRoomChannel == channel;
+                report.WriteLine($"hidden={hidden} visible={window.IsVisible} room={sameRoom} {vm.StatusMessage} [{vm.LobbyError}]");
+                if (conclusion.Outcome == SkirmishOutcome.Exited && vm.MatchRecords.FirstOrDefault() is { } latest)
+                    report.WriteLine($"{latest.MapName} {latest.Result} {latest.Duration}");
+            }
+            Return("围困之都", new(SkirmishOutcome.Exited, new TimeSpan(1, 2, 3), 1, 336, true, "胜利"));
+            Return("冰天雪地", new(SkirmishOutcome.Exited, new TimeSpan(0, 3, 9), 0, 448, true, "主动退出"));
+            Return("抹茶月饼", new(SkirmishOutcome.Crashed, TimeSpan.FromSeconds(7), null, null, false, null));
+            report.WriteLine($"{vm.MatchRecords.Count} {history.Load().Count}");
+
+            using var local = File.CreateText(Path.Combine(output, "CloseAfterLaunch.txt"));
+            void PlayLocal(bool raid, MatchConclusion conclusion)
+            {
+                var process = new TaskCompletionSource<MatchConclusion>();
+                window.Show();
+                var close = vm.CompleteMatchAsync(process.Task, "雪原", raid ? "突袭演练" : "传统", "地联",
+                    DateTimeOffset.Now, raid: raid);
+                local.WriteLine($"pending={!close.IsCompleted} count={history.Load().Count}");
+                process.SetResult(conclusion);
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                var records = history.Load();
+                local.WriteLine($"close={close.GetAwaiter().GetResult()} visible={window.IsVisible} count={records.Count} {vm.StatusMessage}");
+                if (conclusion.Outcome == SkirmishOutcome.Exited)
+                    local.WriteLine($"{records[0].Mode} {records[0].Result} {records[0].Duration}");
+            }
+            PlayLocal(false, new(SkirmishOutcome.Exited, TimeSpan.FromSeconds(65), 1, 336, true, "胜利"));
+            PlayLocal(true, new(SkirmishOutcome.Exited, TimeSpan.FromSeconds(24), 0, 448, false, "主动退出"));
+            PlayLocal(false, new(SkirmishOutcome.Crashed, TimeSpan.FromSeconds(7), null, null, false, null));
+        }
+        finally
+        {
+            Application.Current.MainWindow = previousWindow;
+            window.Close();
+            vm.Shutdown();
+            File.Delete(history.FilePath);
+        }
+    }
+
     private static void InspectProfile(string output)
     {
+        InspectMatchReturn(output);
         var vm = new MainViewModel(offline: true);
         try
         {
