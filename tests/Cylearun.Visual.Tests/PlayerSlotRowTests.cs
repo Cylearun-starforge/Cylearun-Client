@@ -9,6 +9,11 @@ namespace Cylearun.Visual.Tests;
 public class PlayerSlotRowTests : VerifyBase
 {
     [TestMethod]
+    public void LongestBlockerAndPingStayWithinTheNameCardAtBothRoomWidths() =>
+        CollectionAssert.AreEqual(new[] { "683 True", "340 True" },
+            File.ReadAllLines(Path.Combine(Output, "RoomBadgeFit.txt")));
+
+    [TestMethod]
     public void ReadOnlyGuestSeatShowsBlockerAndAdviceUntilTheIssueClears()
     {
         var badges = File.ReadAllLines(Path.Combine(Output, "RoomBadges.txt"));
