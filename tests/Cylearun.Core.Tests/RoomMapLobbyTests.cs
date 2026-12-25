@@ -297,12 +297,19 @@ public sealed class RoomMapLobbyTests
             await _host.ChangeTunnelAsync(new CnCNetTunnelInfo { Address = "127.0.0.2", Port = 50001, Version = 3 });
             await DeliverState(await ReadNotice("LCMP"));
             await ExpectStatus("0 6 0 4", RoomReadyBlocker.TunnelUnavailable);
+            var queuedSeats = _host.ActiveRoom.Slots;
             await _host.ChangeTunnelAsync(session.Tunnel!);
             await DeliverState(await ReadNotice("LCMP"));
             await ExpectStatus("0 7 0 0", RoomReadyBlocker.None);
             await _guest.ToggleReadyAsync();
             await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY 1"));
-            await _host.LaunchHostedMatchAsync(_host.ActiveRoom.Slots, options, map, 1234, Token);
+            // A queued seat selection can predate the READY update. Launch must use the current guest status.
+            await _host.LaunchHostedMatchAsync(queuedSeats, options, map, 1234, Token);
+            var launch = DecodeState(await ReadNotice("LCMP"));
+            Assert.IsTrue(launch.LaunchId > 0);
+            var guest = launch.Slots.Single(s => s.N == "Bob");
+            Assert.IsTrue(guest.R);
+            Assert.AreEqual(RoomReadyBlocker.None, guest.Blocker);
             await ReadNotice("STARTV3");
         }
         finally { root.Delete(true); }

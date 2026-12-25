@@ -1041,7 +1041,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             {
                 S = (int)s.State, N = s.Username, F = s.FactionId, C = s.ColorIndex, P = s.SpawnLocation,
                 T = (int)s.Team, D = (int)s.Difficulty, B = s.BotStyle, R = s.IsReady, Clan = s.Clan, Title = s.Title,
-                Blocker = s.ReadyBlocker
+                // Launch has already checked the live roster. UI seat copies can predate recovery.
+                Blocker = launch == null ? s.ReadyBlocker : RoomReadyBlocker.None
             }).ToArray(),
             // R2 uses the same rules for the entire match. Only the id and seed are added at launch.
             LaunchId = session.UsesFullOptions ? launch?.Id ?? 0 : 0,
