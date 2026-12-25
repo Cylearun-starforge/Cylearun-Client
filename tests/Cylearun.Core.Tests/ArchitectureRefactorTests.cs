@@ -279,6 +279,42 @@ public sealed class ArchitectureRefactorTests
     }
 
     [DataTestMethod]
+    [DataRow("ruleslc.ini", true)]
+    [DataRow("rulescy.ini", false)]
+    [DoNotParallelize]
+    public void ExternalGameDirectoryIsAvailableOnlyInDiagnosticAndDeveloperBuilds(string rules, bool useEnvironment)
+    {
+        const string variable = "CYLEARUN_GAME_DIR";
+        var original = Environment.GetEnvironmentVariable(variable);
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var launcher = root.CreateSubdirectory("Client");
+            var external = root.CreateSubdirectory("External").FullName;
+            File.WriteAllText(Path.Combine(external, rules), "");
+            Environment.SetEnvironmentVariable(variable, useEnvironment ? external : null);
+            var service = new SettingsService(Path.Combine(launcher.FullName, "settings.toml"), launcher.FullName);
+            if (!useEnvironment) File.WriteAllText(service.SettingsFilePath, $"GameDirectory = '{external}'");
+#if DEBUG || DEVELOPER
+            Assert.AreEqual(external, service.Load().GameDirectory);
+            launcher.CreateSubdirectory("Game");
+            Assert.AreEqual(external, service.Load().GameDirectory);
+#else
+            Assert.AreEqual("", service.Load().GameDirectory);
+            File.WriteAllText(Path.Combine(launcher.FullName, rules), "");
+            Assert.AreEqual(launcher.FullName, service.Load().GameDirectory);
+            var bundled = launcher.CreateSubdirectory("Game");
+            Assert.AreEqual(bundled.FullName, service.Load().GameDirectory);
+#endif
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+            root.Delete(true);
+        }
+    }
+
+    [DataTestMethod]
     [DataRow("1.0")]
     [DataRow("1.0.0.4")]
     [DataRow("1.0.patch")]
