@@ -1,5 +1,8 @@
 namespace Cylearun.Core.Services;
 
+public sealed record SupportMatchSummary(string LauncherVersion, string Channel, string Engine,
+    string EngineVersion, MatchKind Kind);
+
 /// <summary>The exact, filtered text reviewed by the player, independent of further log writes.</summary>
 public sealed class SupportReport
 {
@@ -7,11 +10,11 @@ public sealed class SupportReport
 
     internal SupportReport(string[] rows, int maxBytes)
     {
-        // All fields are ASCII. Normalizing LF or adding a final newline can grow the output.
+        // Normalizing LF or adding a final newline can grow the output.
         int first = rows.Length;
         while (first > 0)
         {
-            int length = rows[first - 1].Length + Environment.NewLine.Length;
+            int length = System.Text.Encoding.UTF8.GetByteCount(rows[first - 1]) + Environment.NewLine.Length;
             if (length > maxBytes) break;
             maxBytes -= length;
             first--;
@@ -22,6 +25,10 @@ public sealed class SupportReport
 
     public string Text { get; }
     public int LineCount { get; }
+
+    // Rotation can leave a session's outcome without its launch in the captured text.
+    public SupportMatchSummary? FindMatch(string sessionId) => Text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+        .Select(row => SupportLog.ParseLaunch(row, sessionId)).FirstOrDefault(match => match != null);
 
     public bool TryExport(string destination)
     {

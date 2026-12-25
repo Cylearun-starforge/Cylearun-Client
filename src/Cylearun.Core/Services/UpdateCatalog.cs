@@ -13,10 +13,8 @@ public sealed class UpdateCatalog
     internal const int MaxBytes = 128 * 1024;
     private readonly Document _document;
     public long Revision => _document.Revision;
-#if DEVELOPER
-    internal ComponentUpdate? LauncherOnly =>
-        _document.Game == null ? _document.Launcher?.Offer(UpdateComponent.Launcher) : null;
-#endif
+    internal ComponentUpdate? Launcher => _document.Launcher?.Offer(UpdateComponent.Launcher);
+    internal ComponentUpdate? Game => _document.Game?.Offer(UpdateComponent.Game);
 
     private UpdateCatalog(Document document) => _document = document;
 
@@ -42,7 +40,16 @@ public sealed class UpdateCatalog
         {
             throw new InvalidDataException("无法验证更新清单。", ex);
         }
-        if (doc.Launcher != null && doc.Platform != (Environment.Is64BitProcess ? "win-x64" : "win-x86"))
+#if DEVELOPER
+        const string expectedChannel = "developer";
+        if (doc.Launcher == null || doc.Game != null || !Environment.Is64BitProcess)
+            throw new InvalidDataException("开发版更新清单只能包含 win-x64 启动器。");
+#else
+        const string expectedChannel = "player";
+#endif
+        if (doc.Channel != expectedChannel) throw new InvalidDataException("更新清单渠道与当前版本不符。");
+        if ((doc.Launcher != null || doc.Platform != null) &&
+            doc.Platform != (Environment.Is64BitProcess ? "win-x64" : "win-x86"))
             throw new InvalidDataException("更新包与启动器的位数不匹配。");
         if (doc.Revision <= 0) throw new InvalidDataException("缺少更新清单序号。");
         doc.Game?.Validate(false);
@@ -65,13 +72,17 @@ public sealed class UpdateCatalog
         }
     }
 
-    internal bool Includes(ComponentUpdate offer) =>
-        (offer.Component == UpdateComponent.Game ? _document.Game : _document.Launcher)?.Offer(offer.Component) == offer;
+    internal bool Includes(ComponentUpdate offer)
+    {
+        var signed = offer.Component == UpdateComponent.Game ? Game : Launcher;
+        return signed == offer && signed.Url.OriginalString == offer.Url.OriginalString;
+    }
 
     private sealed class Document
     {
+        public string Channel { get; set; } = "";
         public long Revision { get; set; }
-        public string Platform { get; set; } = "";
+        public string? Platform { get; set; }
         public Payload? Game { get; set; }
         public Payload? Launcher { get; set; }
     }
@@ -89,22 +100,6 @@ public sealed class UpdateCatalog
 
         public void Validate(bool launcher)
         {
-            if (launcher)
-            {
-                static string ReleaseNumber(string tag)
-                {
-                    var number = tag.StartsWith('v') || tag.StartsWith('V') ? tag[1..] : tag;
-                    var parts = number.Split('-', 2);
-                    var fields = parts[0].Split('.');
-                    if (fields.Length != 3 || fields.Any(f => !int.TryParse(f, out int n) || f != n.ToString()) ||
-                        parts.Length == 2 && parts[1].Split('.').Any(s => s.Length == 0))
-                        throw new InvalidDataException("启动器版本号格式无效。");
-                    return number;
-                }
-                Version = ReleaseNumber(Version);
-                From = From.Select(ReleaseNumber).ToList();
-            }
-
             static bool ValidVersion(string value) => value.Length is > 0 and <= 96 &&
                 value.All(c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                                (c >= '0' && c <= '9') || c is '.' or '-' or '_');
@@ -115,6 +110,13 @@ public sealed class UpdateCatalog
                 From.Count == 0 || From.Any(v => !ValidVersion(v) || v == Version ||
                     launcher && !LauncherUpdateService.IsNewerVersion(Version, v)))
                 throw new InvalidDataException("更新清单中的版本、下载地址或校验信息有误。");
+
+            // IsNewerVersion has validated both tags, including the optional single v prefix.
+            if (launcher)
+            {
+                Version = Version.TrimStart('v', 'V');
+                From = From.Select(tag => tag.TrimStart('v', 'V')).ToList();
+            }
         }
     }
 }

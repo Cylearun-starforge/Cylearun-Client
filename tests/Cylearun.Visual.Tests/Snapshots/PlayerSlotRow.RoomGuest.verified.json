@@ -1,0 +1,66 @@
+﻿{
+  "Width": 683,
+  "Height": 121,
+  "Parts": {
+    "Avatar": {
+      "X": 0,
+      "Y": 0,
+      "Width": 123,
+      "Height": 121
+    },
+    "Color": {
+      "X": 621,
+      "Y": 58,
+      "Width": 52,
+      "Height": 50
+    },
+    "FactionCard": {
+      "X": 388,
+      "Y": 6,
+      "Width": 295,
+      "Height": 110
+    },
+    "NameCard": {
+      "X": 101,
+      "Y": 6,
+      "Width": 295,
+      "Height": 110
+    },
+    "Rank": {
+      "X": 347,
+      "Y": 18,
+      "Width": 89,
+      "Height": 88
+    },
+    "RankIcon": {
+      "X": 357,
+      "Y": 27.5,
+      "Width": 69,
+      "Height": 69
+    },
+    "RoomPing": {
+      "X": 242,
+      "Y": 69,
+      "Width": 60.02667,
+      "Height": 24.13
+    },
+    "RoomReadiness": {
+      "X": 125,
+      "Y": 69,
+      "Width": 95,
+      "Height": 24.13
+    },
+    "Spawn": {
+      "X": 621,
+      "Y": 15,
+      "Width": 52,
+      "Height": 50
+    },
+    "Team": {
+      "X": 307,
+      "Y": 8,
+      "Width": 34,
+      "Height": 55
+    }
+  }
+}

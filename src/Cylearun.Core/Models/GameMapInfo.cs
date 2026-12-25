@@ -24,6 +24,7 @@ public sealed class GameMapInfo
     internal bool IsLightCone { get; init; }
     internal long SourceLength { get; init; }
     internal byte[] SourceSha256 { get; init; } = Array.Empty<byte>();
+    internal byte[]? AuthoredTitleSha256 { get; init; }
     public string CoverImagePath { get; init; } = string.Empty;
     // Only CY's original promotional artwork includes the map name.
     public bool NeedsCoverTitle => IsLightCone || !IsOfficial;

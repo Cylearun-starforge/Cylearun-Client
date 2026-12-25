@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using Cylearun.Core.Models;
+using Cylearun.Core.Services;
 using Cylearun.Launcher.Infrastructure;
 
 namespace Cylearun.Launcher.ViewModels;
@@ -194,6 +195,9 @@ public sealed class PlayerSlotViewModel : ObservableObject
     };
 
     public string PingText => $"{Model.PingMs}ms";
+    public bool IsReadyBlocked => IsRoomSlot && IsHuman && !IsHost && Model.ReadyBlocker != RoomReadyBlocker.None;
+    public string ReadyBlockerBadge => RoomReadinessProbe.Describe(Model.ReadyBlocker).Badge;
+    public string ReadyBlockerHint => RoomReadinessProbe.Guidance(Model.ReadyBlocker);
 
     public IReadOnlyList<string> BotStyles => BotCombatStyles.All;
     public bool IsSkirmish { get; init; }
@@ -340,6 +344,9 @@ public sealed class PlayerSlotViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(State));
         OnPropertyChanged(nameof(IsHuman));
+        OnPropertyChanged(nameof(IsReadyBlocked));
+        OnPropertyChanged(nameof(ReadyBlockerBadge));
+        OnPropertyChanged(nameof(ReadyBlockerHint));
         OnPropertyChanged(nameof(IsBot));
         OnPropertyChanged(nameof(CanRemoveBot));
         OnPropertyChanged(nameof(HasAvatarMenu));

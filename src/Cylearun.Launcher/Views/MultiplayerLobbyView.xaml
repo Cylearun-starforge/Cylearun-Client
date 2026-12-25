@@ -461,6 +461,9 @@
                               Style="{StaticResource SciFiComboBoxStyle}"/>
                     <TextBlock Text="{Binding MultiplayerRoomTunnelSummary}" VerticalAlignment="Center" MaxWidth="540"
                                Visibility="{Binding IsRoomHost, Converter={StaticResource InvBoolToVis}}" TextTrimming="CharacterEllipsis"/>
+                    <Button Content="刷新中继" Width="118" Height="38" Margin="12,0,0,0" Padding="8,3"
+                            Style="{StaticResource HudPillButtonStyle}" IsEnabled="{Binding RoomIdle}"
+                            Command="{Binding RefreshRoomsCommand}"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{Binding MultiplayerRoomTitle}" MaxWidth="625" TextTrimming="CharacterEllipsis"
@@ -518,6 +521,14 @@
                 <ContentPresenter Content="{Binding SelectedMap}" ContentTemplate="{StaticResource MapCover}"
                                   Visibility="{Binding SelectedMap, Converter={StaticResource NotEmptyToVis}}"/>
                 <Image Source="{Binding Source='Game/map_preview_box.png', Converter={StaticResource AssetImg}}" Stretch="Fill" IsHitTestVisible="False"/>
+                <Border VerticalAlignment="Top" Margin="20,84,20,0" Padding="14,8" Background="#F0071726"
+                        BorderBrush="#FFD187" BorderThickness="3,0,0,0"
+                        Visibility="{Binding RoomBlockerPrompt, Converter={StaticResource NotEmptyToVis}, FallbackValue=Collapsed}">
+                    <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <TextBlock AutomationProperties.AutomationId="RoomBlockerPrompt" Text="{Binding RoomBlockerPrompt}"
+                                   TextWrapping="Wrap" Foreground="#FFD187" LineHeight="26"/>
+                    </ScrollViewer>
+                </Border>
             </Grid>
             <controls:AlphaImageButton Canvas.Left="1678" Canvas.Top="69" Width="192" Height="220"
                                        ImageSourcePath="Game/change_map.png" AutomationProperties.AutomationId="ChangeRoomMap"
@@ -630,6 +641,9 @@
                     </DockPanel>
                 </Grid>
             </Border>
+            <Button Canvas.Left="1590" Canvas.Top="830" Width="265" Height="60" Content="刷新地图" FontSize="22"
+                    Command="{Binding RefreshCustomMapsCommand}" Style="{StaticResource HudPillButtonStyle}" IsEnabled="{Binding RoomIdle}"
+                    Visibility="{Binding IsRoomHost, Converter={StaticResource InvBoolToVis}}"/>
             <Button Canvas.Left="1590" Canvas.Top="830" Width="265" Height="60" Content="{Binding RoomLockText}" FontSize="22"
                     Command="{Binding ToggleRoomLockCommand}" Style="{StaticResource HudPillButtonStyle}" IsEnabled="{Binding RoomIdle}"
                     Visibility="{Binding IsRoomHost, Converter={StaticResource BoolToVis}}"/>

@@ -54,13 +54,16 @@ public sealed partial class YrGameLauncherService
         if (spawnIni.IsNetworkMatch) SpawnIniBuilder.WriteMapIdentity(spawnIni, selectedMap);
         var rules = spawnIni.MatchRules ?? new GameMatchOptions { AllyInGame = spawnIni.GetBool("Settings", "AlliesAllowed") };
         var overlays = MatchRuleFiles.Load(command.WorkingDirectory, selectedMap, rules, spawnIni.IsNetworkMatch);
-        var mapBytes = overlays.Apply(ReadVerifiedMap(selectedMap));
+        var source = ReadVerifiedMap(selectedMap);
+        var mapSha1 = Convert.ToHexString(SHA1.HashData(source)).ToLowerInvariant();
+        var mapBytes = overlays.Apply(source);
         File.WriteAllBytes(Path.Combine(command.WorkingDirectory, "spawnmap.ini"), mapBytes);
         spawnIni.SaveFile(spawnPath);
         if (settings.SyncVideoSettingsToRa2MdIni)
             UpdateGameSettings(command.WorkingDirectory, settings, isCylearun: true);
 
-        var logs = new SkirmishLogs(command.WorkingDirectory);
+        var logs = new SkirmishLogs(command.WorkingDirectory, spawnIni);
+        var timer = Stopwatch.StartNew();
         Process? process;
         try
         {
@@ -85,16 +88,18 @@ public sealed partial class YrGameLauncherService
             SpawnIniPath = spawnPath,
             SpawnIniContent = spawnIni.Serialize(),
             Message = "游戏进程已启动。",
-            Completion = ObserveSkirmishAsync(process, logs)
+            MapSha1 = mapSha1,
+            RuleHash = overlays.Hash,
+            Completion = ObserveSkirmishAsync(process, logs, timer)
         };
     }
 
-    private static async Task<SkirmishOutcome> ObserveSkirmishAsync(Process process, SkirmishLogs logs)
+    private static async Task<MatchConclusion> ObserveSkirmishAsync(Process process, SkirmishLogs logs, Stopwatch timer)
     {
         using (process)
         {
             await process.WaitForExitAsync().ConfigureAwait(false);
-            return process.ExitCode == 0 ? logs.ReadOutcome() : SkirmishOutcome.Crashed;
+            return logs.ReadOutcome(process.ExitCode, timer.Elapsed);
         }
     }
 

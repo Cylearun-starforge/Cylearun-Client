@@ -8,6 +8,10 @@ namespace Cylearun.Core.Net.CnCNet;
 public static class CnCNetProtocol
 {
     public const string ProtocolRevision = "B";
+    // R2 with per-seat blockers is incompatible with revision B clients.
+    internal static string RevisionFor(string version) =>
+        version == RoomVersion(false, true) || version == RoomVersion(true, true) ? "C" : ProtocolRevision;
+
     public const string DefaultGameId = "yr";
     public const string DefaultGameVersion = "8.37";
     // Identical maps can target different faction indices, palettes and random pools.
@@ -67,7 +71,7 @@ public static class CnCNetProtocol
         isClosed = false;
         if (!ctcpMessage.StartsWith("GAME ", StringComparison.Ordinal)) return false;
         var p = ctcpMessage[5..].Split(';');
-        if (p.Length != 15 || p[0] != ProtocolRevision || !int.TryParse(p[2], out int max)
+        if (p.Length != 15 || p[0] != RevisionFor(p[1]) || !int.TryParse(p[2], out int max)
             || max is < 1 or > 8 || !IsValidGameRoomChannelName(p[3])
             || p[5].Length != 5 || p[5].Any(c => c != '0' && c != '1')) return false;
 
@@ -102,7 +106,7 @@ public static class CnCNetProtocol
         int difficulty = -1, bool isLoadedGame = false, bool isLadder = false)
     {
         var flags = string.Concat(new[] { locked, hasPassword, isClosed, isLoadedGame, isLadder }.Select(b => b ? "1" : "0"));
-        var fields = new[] { ProtocolRevision, gameVersion, maxPlayers.ToString(), channelName, displayName,
+        var fields = new[] { RevisionFor(gameVersion), gameVersion, maxPlayers.ToString(), channelName, displayName,
             flags, string.Join(",", playerNames), mapName, gameMode, tunnelAddressOrDyn, "0",
             skillLevel.ToString(), mapSha1, packedOptions, difficulty.ToString() };
         return "GAME " + string.Join(";", fields.Select(f => f.Replace(';', ' ')));
