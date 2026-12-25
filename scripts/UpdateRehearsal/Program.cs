@@ -43,7 +43,10 @@ foreach (var name in keep)
 }
 var legacy = Directory.CreateDirectory(Path.Combine(root, "Updater")).FullName;
 foreach (var culture in new[] { "zh-Hans", "en" }) Directory.CreateDirectory(Path.Combine(legacy, culture));
-foreach (var name in new[] { "Cylearun.Updater.dll", "Cylearun.Updater.exe", "coreclr.dll" })
+var products = new[] { "Cylearun.Updater.dll", "Cylearun.Updater.exe", "coreclr.dll" };
+var personal = Path.Combine(legacy, "keep.txt");
+if (mode == "install") File.WriteAllText(personal, "preserve user content");
+foreach (var name in products)
     File.Copy(Path.Combine(root, name), Path.Combine(legacy, name));
 Directory.CreateDirectory(cache);
 var bytes = File.ReadAllBytes(args[2] + ".signed");
@@ -70,6 +73,7 @@ try
     Console.WriteLine($"{mode}: {old} -> {update.Version}, runner {shadow.Id} waited for parent {parent.Id}");
     parent.StandardInput.Close();
     Require(parent.WaitForExit(10000) && parent.ExitCode == 0, "Parent failed");
+    byte[]? interrupted = null;
     if (mode == "interrupt")
     {
         // Stop after at least one real replacement, before the version marker is committed.
@@ -77,6 +81,7 @@ try
         shadow.Kill();
         Require(shadow.WaitForExit(10000) && service.ReadInstalled().Launcher == old &&
             service.ReadPendingInstall() == update, "No recoverable interruption");
+        interrupted = File.ReadAllBytes(pending);
         File.Delete(runner); // recovery must stage a new shadow executable
         using var manual = Process.Start(new ProcessStartInfo(updater) { WorkingDirectory = root })!;
         Until(() => { manual.Refresh(); return manual.MainWindowTitle == "继续上次更新"; }, "No recovery dialog");
@@ -93,7 +98,24 @@ try
     StopTrial(restarted);
     Require(service.ReadInstalled().Launcher == update.Version, "Wrong installed version");
     Require(!File.Exists(pending) && !File.Exists(zip), "Leftover update state");
-    Require(!Directory.Exists(legacy), "Legacy updater still present");
+    if (interrupted != null)
+    {
+        Require(!Directory.Exists(legacy), "Legacy updater still present");
+        // Recovery after the version commit can only verify existing files and clear the cache.
+        var marker = Path.Combine(root, "Cylearun.Launcher.dll");
+        File.SetLastWriteTimeUtc(marker, sentinel);
+        File.Copy(args[2] + ".zip", zip);
+        File.WriteAllBytes(pending, interrupted);
+        service.ResumeInterruptedInstall(update);
+        Require(File.GetLastWriteTimeUtc(marker) == sentinel && service.ReadInstalled().Launcher == update.Version &&
+            !File.Exists(pending) && !File.Exists(zip), "Committed recovery rewrote launcher or left pending files");
+        Console.WriteLine($"Committed {update.Version} verified without replacing launcher");
+    }
+    else
+    {
+        Require(File.ReadAllText(personal) == "preserve user content", "Lost personal legacy file");
+        foreach (var name in products) Require(!File.Exists(Path.Combine(legacy, name)), "Legacy file left: " + name);
+    }
     foreach (var name in keep)
         Require(File.ReadAllText(Path.Combine(root, name)) == "# keep " + name, "Modified " + name);
     Require(File.GetLastWriteTimeUtc(runtime) != sentinel, "Shared runtime was not replaced");
