@@ -6,7 +6,11 @@
 
 此渠道只更新启动器及其 F12 模块。游戏本体、独立工具、个人设置、地图、存档和更新器均保留。请不要把发行附件中的 `Developer-win-x64.zip` 当作首次安装包使用，它没有更新器和游戏本体。
 
-## RD 构建与发版
+## 后续版本规则
+
+按[路线图](../ROADMAP.md#版本规则)，下一次 minor 发布由 Release `0.5.0` 交付公网联测，并占用 GitHub `Latest` 标签；此前 Developer 测试版采用标准 SemVer 目标前置预发布号 `0.5.0-dev.1`、`0.5.0-dev.2` 依次递增，并迁至固定更新清单入口 `v0.0.0-developer-channel`，与 `Launcher`、`Updater`、`Support` 共用平铺单运行时完成全 C# 影子自更新。存量 `0.4.0` 开发者在 `0.5.0-dev.1` 通过一次不含游戏本体的轻量 `Client\` 覆盖包切换后即可全程在线自动升级。下方记录 `0.4.0` 现行构建方式，待影子自更新与分流流水线落地后一并更新。
+
+## RD 构建与发版（现行流程）
 
 1. 本地回归使用 `dotnet build CylearunClient.sln -c Developer` 和 `dotnet test CylearunClient.sln -c Developer --no-build`。日常编译不嵌入更新源。
 2. 在 Windows x64 的 PowerShell 7.2 或更高版本中执行下列脚本。输出目录须为全新目录。首次分发使用输出目录中的整个 `Client`，将获准分发的本体放进 `Client\Game`，独立工具放进旁边的 `Tools`。本体和工具不交给公开工作流。
