@@ -22,6 +22,12 @@ public class UpdateTests
     }
 
     [TestMethod]
+    public void AutomaticCountdownStartsWithAReadyShadowAndCancellationReclaimsItsRuntime()
+    {
+        Assert.AreEqual("True,False", File.ReadAllText(Path.Combine(Output, "DeveloperShadow.txt")));
+    }
+
+    [TestMethod]
     public void OnlyAnIdleHomeStartsTheFiveSecondCountdownAndClosingThePanelCancelsIt()
     {
         CollectionAssert.AreEqual(new[]
@@ -81,6 +87,14 @@ public class UpdateTests
         {
             "启动提示 True", "禁止开局 True", "检查更新 False", resume, "提供下载 False", guidance
         }, File.ReadAllLines(Path.Combine(Output, state + ".txt")));
+    }
+
+    [TestMethod]
+    public void InterruptedInstallPointsToTheUpdaterBesideTheLauncher()
+    {
+        string guidance = File.ReadAllText(Path.Combine(Output, "RecoveryHint.txt"));
+        StringAssert.Contains(guidance, "客户端根目录");
+        StringAssert.Contains(guidance, "Cylearun.Updater.exe");
     }
 
     [TestMethod]

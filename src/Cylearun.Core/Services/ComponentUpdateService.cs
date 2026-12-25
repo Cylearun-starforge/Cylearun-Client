@@ -52,8 +52,15 @@ public sealed partial class ComponentUpdateService
 
     private void CheckCacheDirectory()
     {
-        if (Directory.Exists(_cache) && File.GetAttributes(_cache).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("更新目录不能是链接。");
+        for (var directory = new DirectoryInfo(InstallRoot); directory != null; directory = directory.Parent)
+            if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("安装目录不能是链接或联接点。");
+        try
+        {
+            if (File.GetAttributes(_cache).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("更新目录不能是链接。");
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
     }
 
     // A client holds a shared handle. The installer needs exclusive access after the parent exits.
