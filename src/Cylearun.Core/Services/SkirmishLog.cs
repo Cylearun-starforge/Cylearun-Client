@@ -74,12 +74,16 @@ internal sealed class SkirmishLogs
     private static string? SummarizeCrash(string? tail)
     {
         if (string.IsNullOrEmpty(tail)) return null;
-        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.RightToLeft;
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
         var address = Regex.Match(tail,
-            @"\b(?:EIP\s*[:=]|(?:Exception|Code:)\s+(?:0x)?[0-9a-f]{8}\s+at|instruction at)\s*(?:0x)?([0-9a-f]{8})\b", options);
-        var module = Regex.Match(tail, @"\b[a-z0-9_.-]{1,64}\.(?:exe|dll|yrp)[ \t]{0,4}\+[ \t]{0,4}(?:0x)?[0-9a-f]{1,8}\b", options);
-        if (!address.Success) return module.Success ? module.Value : null;
-        return "0x" + address.Groups[1].Value + (module.Success ? " " + module.Value : "");
+            @"\b(?:EIP\s*[:=]|(?:Exception|Code:)\s+(?:0x)?[0-9a-f]{8}\s+at|instruction at)\s*(?:0x)?([0-9a-f]{8})\b",
+            options | RegexOptions.RightToLeft);
+        if (!address.Success) return null;
+        // Only an adjacent module can describe this instruction. Later stack frames are callers.
+        var module = Regex.Match(tail[(address.Index + address.Length)..],
+            @"\A[ \t]*(?:\r?\n[ \t]*)?(?:in |module[:=][ \t]*)?[\[(]?(?:[a-z]:[\\/][^\r\n]*[\\/])?" +
+            @"([a-z0-9_.-]{1,64}\.(?:exe|dll|yrp)[ \t]{0,4}\+[ \t]{0,4}(?:0x)?[0-9a-f]{1,8}\b)", options);
+        return "0x" + address.Groups[1].Value + (module.Success ? " " + module.Groups[1].Value : "");
     }
 
     private static int? LastNumber(string text, string marker, out int index)

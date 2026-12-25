@@ -546,6 +546,8 @@ class Fixture {
     [DataRow("syringe.log", LcAccessViolation + ChildExitOne, "0x76FF430D")]
     [DataRow("debug/snapshot-20230321-000642/except.txt",
         "Internal Error encountered!\r\nEIP: 0x006847A2\r\nC:\\Games\\gamemd.exe+0x2847A2\r\n", "0x006847A2 gamemd.exe+0x2847A2")]
+    [DataRow("debug/debug.log", "Exception handler fired!\nEIP: 0x006847A2\ngamemd.exe+0x2847A2\nCall stack\nKERNEL32.DLL+0x1234", "0x006847A2 gamemd.exe+0x2847A2")]
+    [DataRow("debug/debug.log", "Exception handler fired!\nEIP: 0x006847A2\nCall stack\nKERNEL32.DLL+0x1234", "0x006847A2")]
     public async Task Completion_OnlySummarizesCrashAddressAndModuleFromCurrentRun(string log, string text, string summary)
     {
         InstallTestProcess();
@@ -567,6 +569,7 @@ class Fixture {
     [DataRow(null, WinPacket, "", false, "胜利")]
     [DataRow(WinPacket, null, "Sending game results.  SawCompletion=1\r\n", false, "完赛")]
     [DataRow(WinPacket, LossPacket, "Sending game results.  SawCompletion=1\r\n", false, "失败")]
+    [DataRow(WinPacket, WinPacket, "Sending game results.  SawCompletion=1\r\n", false, "完赛")]
     [DataRow(null, WinPacket, "Sending game results.  SawCompletion=0\r\n", false, "主动退出")]
     [DataRow(null, WinPacket, "Sending game results.  SawCompletion=1\r\n", true, "完赛")]
     public async Task Completion_OnlyUsesCurrentStatisticsForLocalCombatant(
@@ -583,7 +586,9 @@ class Fixture {
         if (newPacket != null)
         {
             File.WriteAllBytes(InGame("stats.dmp.next"), Convert.FromHexString(newPacket));
-            File.SetLastWriteTimeUtc(InGame("stats.dmp.next"), timestamp);
+            // Identical bytes with a new timestamp are ambiguous. Changed bytes
+            // with the same timestamp (e.g. coarse filesystem resolution) are fresh.
+            File.SetLastWriteTimeUtc(InGame("stats.dmp.next"), oldPacket == newPacket ? timestamp.AddMinutes(1) : timestamp);
         }
         File.WriteAllText(InGame("debug/debug.log.next"), results + ClosedEngineLog);
         File.WriteAllText(InGame("syringe.log.next"), ChildAccessViolation);

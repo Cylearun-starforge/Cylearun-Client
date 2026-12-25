@@ -23,7 +23,10 @@ internal sealed class MatchStatistics
 
     public string Result()
     {
-        if (_baseline == null || Capture(out var packet) is not { } current || current == _baseline)
+        // A touched file or a byte-identical rewrite cannot prove a new result.
+        // A changed packet may still have the old timestamp on coarse filesystems.
+        if (_baseline == null || Capture(out var packet) is not { } current ||
+            current.Length < 0 || current.ModifiedUtc < _baseline.ModifiedUtc || current.Hash == _baseline.Hash)
             return "完赛";
         return StatsDump.ResolveResult(packet, _localName, _singlePlayer);
     }
