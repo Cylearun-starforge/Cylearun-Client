@@ -4,7 +4,9 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Cylearun.Core.Models;
+using Cylearun.Core.Services;
 using Cylearun.Launcher.Controls;
 using Cylearun.Launcher.ViewModels;
 using Cylearun.Launcher.Views;
@@ -13,29 +15,66 @@ namespace Cylearun.Render;
 
 internal static partial class Program
 {
+    private static void InspectGuestMapRepair(string output)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(output, "GuestMapFixture"));
+        var path = Path.Combine(root.CreateSubdirectory("Maps/Battle").FullName, "Island.map");
+        File.WriteAllText(Path.Combine(root.CreateSubdirectory("INI").FullName, "CylearunMaps.ini"),
+            @"[MultiMaps]
+1=Maps\Battle\Island
+[Maps\Battle\Island]
+GameModes=标准对决-传统");
+        root.CreateSubdirectory("Bin");
+        foreach (var file in new[] { "Syringe.exe", "gamemd.exe", "BINKW32.dll", "Blowfish.dll", "language.mix",
+            "langmd.mix", "ra2.mix", "ra2md.mix", "Ares.dll", "Phobos.dll", "cncnet5.dll", "rename.dll",
+            "Ladder.dll", "rulescy.ini", "artcy.ini", "Bin/CyData01.mix" })
+            File.WriteAllText(Path.Combine(root.FullName, file), "");
+        const string repaired = "[Header]\nWaypoint1=15,25\nWaypoint2=35,45";
+        File.WriteAllText(path, repaired + "\nWaypoint3=55,65");
+        var vm = new MainViewModel(offline: true);
+        try
+        {
+            vm.Settings.GameDirectory = root.FullName;
+            vm.RefreshMaps();
+            vm.SelectedRoom = new MultiplayerRoomInfo { ChannelName = "#cy-test", HostName = "Alice",
+                GameVersion = "8.37-R2", MapName = "Island", GameMode = "标准对决-传统",
+                MapSha1 = "73f3706327b9b95e7da7bbe56f494c10473a5009" };
+            vm.ShowPreviewRoomForScreenshot(false, RoomReadyBlocker.MapMismatch);
+            using var result = File.CreateText(Path.Combine(output, "GuestMapRepair.txt"));
+            result.WriteLine(vm.AllMaps.Single().MaxPlayers);
+            File.WriteAllText(path, repaired);
+            var command = vm.RefreshCustomMapsCommand;
+            var frame = new DispatcherFrame();
+            void OnChanged(object? sender, EventArgs args) { if (command.CanExecute(null)) frame.Continue = false; }
+            command.CanExecuteChanged += OnChanged;
+            Dispatcher.CurrentDispatcher.InvokeAsync(() => command.Execute(null));
+            Dispatcher.PushFrame(frame);
+            command.CanExecuteChanged -= OnChanged;
+            using var map = RoomMapFile.OpenForRoom(vm.AllMaps, vm.SelectedRoom);
+            try
+            {
+                new YrGameLauncherService().ValidateMatch(vm.Settings, map.Map);
+                result.WriteLine($"{map.Map.DisplayName} {map.Map.MaxPlayers} validated");
+            }
+            catch (InvalidOperationException ex) { result.WriteLine(ex.Message); }
+        }
+        finally { vm.Shutdown(); }
+    }
+
     private static void InspectRoomBadgeFit(string output)
     {
         var guest = new PlayerSlot { State = SlotState.Human, Username = "Nova", PingMs = 999,
             ReadyBlocker = RoomReadyBlocker.TunnelUnavailable };
         var row = new PlayerSlotRow { DataContext = new PlayerSlotViewModel(guest, 1, _ => { }) { IsRoomSlot = true } };
-        Rect Bounds(FrameworkElement part) => part.TransformToAncestor(row).TransformBounds(new Rect(part.RenderSize));
-        using var fit = File.CreateText(Path.Combine(output, "RoomBadgeFit.txt"));
-        foreach (int width in new[] { 683, 340 })
-        {
-            row.Width = width;
-            Arrange(row);
-            var parts = VisibleParts(row).ToArray();
-            var card = Bounds(parts.Single(p => AutomationProperties.GetAutomationId(p) == "NameCard"));
-            var badge = Bounds(parts.OfType<TextBlock>().Single(p => p.Text == "中继不可用"));
-            var ping = Bounds(parts.OfType<TextBlock>().Single(p => p.Text == "999ms"));
-            bool fits = badge.Width > 0 && ping.Width > 0 && badge.Right <= ping.Left &&
-                card.Contains(badge) && card.Contains(ping);
-            fit.WriteLine($"{width} {fits}");
-        }
+        var path = Path.Combine(output, "PlayerSlotRow.RoomGuest");
+        Measure(row, path);
+        row.Width = 340;
+        Measure(row, path + ".340");
     }
 
     private static void InspectRoomReadiness(MultiplayerLobbyView room, MainViewModel vm, string output)
     {
+        InspectGuestMapRepair(output);
         InspectRoomBadgeFit(output);
         bool ActionEnabled()
         {

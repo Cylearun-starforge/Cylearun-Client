@@ -196,14 +196,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
 
     public string PingText => $"{Model.PingMs}ms";
     public bool IsReadyBlocked => IsRoomSlot && IsHuman && !IsHost && Model.ReadyBlocker != RoomReadyBlocker.None;
-    public string ReadyBlockerBadge => Model.ReadyBlocker switch
-    {
-        RoomReadyBlocker.MissingMap => "缺少地图",
-        RoomReadyBlocker.MapMismatch => "地图不符",
-        RoomReadyBlocker.RuleMismatch => "规则不符",
-        RoomReadyBlocker.TunnelUnavailable => "中继不可用",
-        _ => ""
-    };
+    public string ReadyBlockerBadge => RoomReadinessProbe.Describe(Model.ReadyBlocker).Badge;
     public string ReadyBlockerHint => RoomReadinessProbe.Guidance(Model.ReadyBlocker);
 
     public IReadOnlyList<string> BotStyles => BotCombatStyles.All;

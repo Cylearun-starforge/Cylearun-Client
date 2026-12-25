@@ -38,7 +38,7 @@ internal static partial class Program
             {
                 window.Show();
                 var process = new TaskCompletionSource<MatchConclusion>();
-                var close = vm.CompleteMatchAsync(process.Task, map, "传统", "地联", DateTimeOffset.Now, network: true);
+                var close = vm.CompleteMatchAsync(process.Task, new MatchContext(MatchKind.Multiplayer, map, "传统", "地联"));
                 bool hidden = !window.IsVisible;
                 process.SetResult(conclusion);
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
@@ -57,8 +57,8 @@ internal static partial class Program
             {
                 var process = new TaskCompletionSource<MatchConclusion>();
                 window.Show();
-                var close = vm.CompleteMatchAsync(process.Task, "雪原", raid ? "突袭演练" : "传统", "地联",
-                    DateTimeOffset.Now, raid: raid);
+                var close = vm.CompleteMatchAsync(process.Task, new MatchContext(raid ? MatchKind.Raid : MatchKind.Skirmish,
+                    "雪原", raid ? "突袭演练" : "传统", "地联"));
                 local.WriteLine($"pending={!close.IsCompleted} count={history.Load().Count}");
                 process.SetResult(conclusion);
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);

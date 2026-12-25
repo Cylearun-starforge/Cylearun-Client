@@ -143,6 +143,27 @@ public sealed class SupportLogTests
     }
 
     [TestMethod]
+    public void ReportFindsLaunchMetadataOnlyForRetainedSessions()
+    {
+        Directory.CreateDirectory(LogDirectory);
+        File.WriteAllLines(Path.Combine(LogDirectory, "current.log"), new[]
+        {
+            "2026-12-23T10:21:30.000Z 0.5.0-dev.1 GameLaunchRequested v=2 channel=developer session=13 " +
+                "engine=LC engineVersion=v0.4.2.01.Develop match=raid map=\"雪原\" mapId=\"snow\" mode=\"传统\" players=\"Alice\"",
+            "2026-12-23T10:21:31.000Z 0.5.0 GameLaunchFailed v=2 channel=player session=1"
+        });
+        var report = OpenLog().CaptureReport();
+        Assert.IsNull(report.FindMatch("1")); // The older launch was rotated out.
+        var summary = report.FindMatch("13");
+        Assert.IsNotNull(summary);
+        Assert.AreEqual("0.5.0-dev.1", summary.LauncherVersion);
+        Assert.AreEqual("developer", summary.Channel);
+        Assert.AreEqual("LC", summary.Engine);
+        Assert.AreEqual("v0.4.2.01.Develop", summary.EngineVersion);
+        Assert.AreEqual(MatchKind.Raid, summary.Kind);
+    }
+
+    [TestMethod]
     public void Match_CorrelatesConcurrentLaunchersAndDistinguishesShutdownFromCrash()
     {
         var log = OpenLog();
