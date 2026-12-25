@@ -49,6 +49,16 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
     }
 
     [TestMethod]
+    public void SignedVersionsUseTheSameNumericRangeAsTheLauncher()
+    {
+        var key = _key.ExportSubjectPublicKeyInfo();
+        var catalog = UpdateCatalog.Verify(Signed(EditionFeed.Replace("0.3.1", "v2147483648.0.0")), key);
+        Assert.AreEqual("2147483648.0.0", catalog.ForVersions("0.3.0", "").Single().Version);
+        Assert.ThrowsException<InvalidDataException>(() =>
+            UpdateCatalog.Verify(Signed(EditionFeed.Replace("0.3.1", "vv0.3.1")), key));
+    }
+
+    [TestMethod]
     public void ChangesToTheSignedPolicyAreRejected()
     {
         var doc = Signed(EditionFeed);
@@ -260,6 +270,22 @@ Sha256 = '88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589'";
     }
 
 #if !DEVELOPER
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WrongPlatformCannotWithdrawOrReplaceCachedGamePolicy(bool includeGame)
+    {
+        var delivery = new Delivery { Document = Signed(PlayerHeader + GamePolicy) };
+        using var client = new HttpClient(delivery);
+        var updates = new ComponentUpdateService(_root, Channel, _key.ExportSubjectPublicKeyInfo(), client);
+        Assert.AreEqual(7L, (await updates.CheckAsync()).Revision);
+        string otherPlatform = Environment.Is64BitProcess ? "win-x86" : "win-x64";
+        string game = includeGame ? GamePolicy[GamePolicy.IndexOf("[Game]", StringComparison.Ordinal)..] : "";
+        delivery.Document = Signed(PlayerHeader + $"Platform = '{otherPlatform}'\nRevision = 8\n" + game);
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => updates.CheckAsync());
+        Assert.AreEqual(7L, updates.ReadCached()!.Revision);
+    }
+
     // Only player catalogs can apply a game hotfix or resume a Game installation.
     private string Pending => Path.Combine(_root, ".updates", "install.pending");
 

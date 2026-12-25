@@ -47,6 +47,23 @@ public class UpdateTests
     }
 #endif
     [TestMethod]
+    public void OfflineStartupUsesOnlyItsOwnSignedChannelAndPermittedGameRoot()
+    {
+#if DEBUG || DEVELOPER
+        const string root = "ExternalLC";
+#else
+        const string root = "Game";
+#endif
+#if DEVELOPER
+        const string player = "none", developer = "99.0.0";
+#else
+        const string player = "99.0.0", developer = "none";
+#endif
+        CollectionAssert.AreEqual(new[] { $"player {player} {root}", $"developer {developer} {root}" },
+            File.ReadAllLines(Path.Combine(Output, "EditionStartup.txt")));
+    }
+
+    [TestMethod]
     public void UpdateDiagnosticsRecordOfflineFailureAndInterruptedInstallWithoutNetworkDetails()
     {
         var rows = File.ReadAllLines(Path.Combine(Output, "UpdateSupport.txt"));

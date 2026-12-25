@@ -22,6 +22,43 @@ internal static partial class Program
             Task.FromException<HttpResponseMessage>(new HttpRequestException("player@example.invalid: private data"));
     }
 
+    private static void InspectEditionStartup(string output, RSA key, HttpClient http)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(output, "EditionStartup")).FullName;
+        var game = Directory.CreateDirectory(Path.Combine(root, "Game"));
+        var external = Directory.CreateDirectory(Path.Combine(output, "ExternalLC"));
+        File.WriteAllText(Path.Combine(game.FullName, "rulescy.ini"), "");
+        File.WriteAllText(Path.Combine(external.FullName, "ruleslc.ini"), "");
+        File.Copy(typeof(MainViewModel).Assembly.Location, Path.Combine(root, "Cylearun.Launcher.dll"), true);
+        var settings = new SettingsService(Path.Combine(root, "settings.toml"), root);
+        var updates = new ComponentUpdateService(root, new Uri("https://example.invalid/release"), key.ExportSubjectPublicKeyInfo(), http);
+        var cache = Directory.CreateDirectory(Path.Combine(root, ".updates"));
+        string current = updates.ReadInstalled().Launcher;
+        string platform = Environment.Is64BitProcess ? "win-x64" : "win-x86";
+        using var outputFile = new StreamWriter(Path.Combine(output, "EditionStartup.txt"));
+        foreach (var channel in new[] { "player", "developer" })
+        {
+            string policy = $@"Channel='{channel}'
+Revision=1
+Platform='{platform}'
+[Launcher]
+Version='99.0.0'
+From=['{current}']
+Url='https://example.invalid/launcher.zip'
+Bytes=3
+Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
+            var signature = key.SignData(Encoding.UTF8.GetBytes(policy), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            File.WriteAllText(Path.Combine(cache.FullName, "catalog.signed"), Convert.ToBase64String(signature) + "\n" + policy);
+            File.WriteAllText(settings.SettingsFilePath, $"GameDirectory = '{external.FullName}'");
+            var vm = new MainViewModel(offline: true, updates: updates, settingsService: settings);
+            try
+            {
+                outputFile.WriteLine($"{channel} {vm.LauncherUpdate?.Version ?? "none"} {Path.GetFileName(vm.Settings.GameDirectory)}");
+            }
+            finally { vm.Shutdown(); }
+        }
+    }
+
     private static void InspectMandatoryUpdate(string output)
     {
 #if DEVELOPER
@@ -33,6 +70,7 @@ internal static partial class Program
         File.WriteAllText(Path.Combine(game, "version"), "[DTA]\nVersion=v0.4.2.01.Develop");
         using var key = RSA.Create(2048);
         using var http = new HttpClient(new UnavailableChannel());
+        InspectEditionStartup(output, key, http);
         var service = new ComponentUpdateService(root, new Uri("https://example.invalid/release"), key.ExportSubjectPublicKeyInfo(), http);
 #if DEVELOPER
         File.Copy(typeof(MainViewModel).Assembly.Location, Path.Combine(root, "Cylearun.Launcher.dll"), true);

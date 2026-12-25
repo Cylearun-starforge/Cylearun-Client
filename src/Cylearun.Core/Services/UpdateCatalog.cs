@@ -48,7 +48,8 @@ public sealed class UpdateCatalog
         const string expectedChannel = "player";
 #endif
         if (doc.Channel != expectedChannel) throw new InvalidDataException("更新清单渠道与当前版本不符。");
-        if (doc.Launcher != null && doc.Platform != (Environment.Is64BitProcess ? "win-x64" : "win-x86"))
+        if ((doc.Launcher != null || doc.Platform != null) &&
+            doc.Platform != (Environment.Is64BitProcess ? "win-x64" : "win-x86"))
             throw new InvalidDataException("更新包与启动器的位数不匹配。");
         if (doc.Revision <= 0) throw new InvalidDataException("缺少更新清单序号。");
         doc.Game?.Validate(false);
@@ -81,7 +82,7 @@ public sealed class UpdateCatalog
     {
         public string Channel { get; set; } = "";
         public long Revision { get; set; }
-        public string Platform { get; set; } = "";
+        public string? Platform { get; set; }
         public Payload? Game { get; set; }
         public Payload? Launcher { get; set; }
     }
@@ -99,22 +100,6 @@ public sealed class UpdateCatalog
 
         public void Validate(bool launcher)
         {
-            if (launcher)
-            {
-                static string ReleaseNumber(string tag)
-                {
-                    var number = tag.StartsWith('v') || tag.StartsWith('V') ? tag[1..] : tag;
-                    var parts = number.Split('-', 2);
-                    var fields = parts[0].Split('.');
-                    if (fields.Length != 3 || fields.Any(f => !int.TryParse(f, out int n) || f != n.ToString()) ||
-                        parts.Length == 2 && parts[1].Split('.').Any(s => s.Length == 0))
-                        throw new InvalidDataException("启动器版本号格式无效。");
-                    return number;
-                }
-                Version = ReleaseNumber(Version);
-                From = From.Select(ReleaseNumber).ToList();
-            }
-
             static bool ValidVersion(string value) => value.Length is > 0 and <= 96 &&
                 value.All(c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                                (c >= '0' && c <= '9') || c is '.' or '-' or '_');
@@ -125,6 +110,13 @@ public sealed class UpdateCatalog
                 From.Count == 0 || From.Any(v => !ValidVersion(v) || v == Version ||
                     launcher && !LauncherUpdateService.IsNewerVersion(Version, v)))
                 throw new InvalidDataException("更新清单中的版本、下载地址或校验信息有误。");
+
+            // IsNewerVersion has validated both tags, including the optional single v prefix.
+            if (launcher)
+            {
+                Version = Version.TrimStart('v', 'V');
+                From = From.Select(tag => tag.TrimStart('v', 'V')).ToList();
+            }
         }
     }
 }
