@@ -38,17 +38,11 @@
       "Width": 69,
       "Height": 69
     },
-    "RoomPing": {
-      "X": 242,
-      "Y": 69,
-      "Width": 60.02667,
-      "Height": 24.13
-    },
-    "RoomReadiness": {
+    "RoomStatus": {
       "X": 125,
       "Y": 69,
-      "Width": 95,
-      "Height": 24.13
+      "Width": 212,
+      "Height": 28
     },
     "Spawn": {
       "X": 621,

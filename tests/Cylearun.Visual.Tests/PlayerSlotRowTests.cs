@@ -21,10 +21,10 @@ public class PlayerSlotRowTests : VerifyBase
     [TestMethod]
     public void LongestBlockerAndPingStayWithinTheNameCardAtBothRoomWidths()
     {
-        var design = Read("RoomGuest");
+        var design = Read("RoomGuest", ".fit");
         foreach (int width in new[] { 683, 340 })
         {
-            var layout = width == 683 ? design : Read("RoomGuest", ".340");
+            var layout = width == 683 ? design : Read("RoomGuest", ".fit.340");
             Assert.AreEqual(width, layout.Width, 0.001);
             double scale = width / 683d;
             Assert.AreEqual(121 * scale, layout.Height, 0.001);
@@ -40,12 +40,15 @@ public class PlayerSlotRowTests : VerifyBase
                 return normalized;
             }
             var card = Part("NameCard");
+            var status = Part("RoomStatus");
             var badge = Part("RoomReadiness");
             var ping = Part("RoomPing");
             Assert.IsTrue(badge.X + badge.Width <= ping.X);
             foreach (var part in new[] { badge, ping })
             {
                 Assert.IsTrue(part.Width > 0 && part.Height > 0);
+                Assert.IsTrue(part.X >= status.X && part.X + part.Width <= status.X + status.Width);
+                Assert.IsTrue(part.Y >= status.Y && part.Y + part.Height <= status.Y + status.Height);
                 Assert.IsTrue(part.X >= card.X && part.X + part.Width <= card.X + card.Width);
                 Assert.IsTrue(part.Y >= card.Y && part.Y + part.Height <= card.Y + card.Height);
             }

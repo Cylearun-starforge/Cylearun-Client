@@ -157,7 +157,7 @@ internal static partial class Program
         }
     }
 
-    private static void Measure(PlayerSlotRow row, string path, Size? host = null)
+    private static void Measure(PlayerSlotRow row, string path, Size? host = null, bool includeText = false)
     {
         Arrange(row, host);
 
@@ -165,7 +165,7 @@ internal static partial class Program
         foreach (var part in VisibleParts(row))
         {
             string id = AutomationProperties.GetAutomationId(part);
-            if (string.IsNullOrEmpty(id)) continue;
+            if (string.IsNullOrEmpty(id) || (!includeText && part is TextBlock)) continue;
             var box = part.TransformToAncestor(row).TransformBounds(new Rect(part.RenderSize));
             parts.Add(id, new
             {
