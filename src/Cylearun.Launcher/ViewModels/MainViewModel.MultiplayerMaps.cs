@@ -8,7 +8,11 @@ namespace Cylearun.Launcher.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    public string RoomBlockerPrompt => RoomReadinessProbe.DescribeBlockers(RoomSlots.Select(s => s.Model));
     public int RoomCombatants => RoomSlots.Count(s => s.IsOccupied && s.Model.FactionId != "observer");
+
+    private bool CanConfirmRoom() => !RoomSlots.Any(s => s.IsHuman && (IsRoomHost || s.Model.IsLocalPlayer) &&
+        s.Model.ReadyBlocker != RoomReadyBlocker.None);
 
     private void OnRulesChanged()
     {
@@ -22,8 +26,27 @@ public sealed partial class MainViewModel
     // Only the UI thread changes this. Network callbacks capture the click before queuing UI work.
     private volatile RoomLaunchReadiness? _guestReady;
 
-    private GameMapInfo? ResolveRoomMap(MultiplayerRoomInfo room)
+    private Task UpdateReadinessMapsAsync() => _cncnet.RefreshReadinessMapsAsync(Settings.GameDirectory, RoomMaps);
+
+    private async Task RefreshGuestMapsAsync()
     {
+        if (ActiveRoomSession is not { IsHost: false, UsesFullOptions: true } session || _skirmishRunning) return;
+        var directory = Settings.GameDirectory;
+        var generation = ++_mapRefreshGeneration;
+        var catalog = await Task.Run(() => LoadMapCatalog(directory), _lifetime.Token);
+        if (_lifetime.IsCancellationRequested || _skirmishRunning || directory != Settings.GameDirectory ||
+            generation != _mapRefreshGeneration || ActiveRoomSession is not { IsHost: false, UsesFullOptions: true } current ||
+            current.Room.ChannelName != session.Room.ChannelName || current.Room.HostName != session.Room.HostName) return;
+        ApplyMapCatalog(catalog);
+        RefreshQuickMatchMaps();
+        ApplyMapFilter();
+        await UpdateReadinessMapsAsync();
+    }
+
+    private GameMapInfo? ResolveRoomMap(CnCNetRoomSession session)
+    {
+        if (session is { IsHost: false, UsesFullOptions: true }) return session.VerifiedMap;
+        var room = session.Room;
         try
         {
             using var file = RoomMapFile.OpenForRoom(RoomMaps, room);
@@ -50,7 +73,7 @@ public sealed partial class MainViewModel
             return _cncnet.BroadcastRoomStateAsync(slots, room.MapName, EffectiveOptions(current.Map, true));
         }
         using var file = RoomMapFile.OpenSelected(RoomMaps, SelectedMap, OptGameMode);
-        return _cncnet.BroadcastRoomStateAsync(slots, file.Map.DisplayName, EffectiveOptions(file.Map, true), file.Sha1);
+        return _cncnet.BroadcastRoomStateAsync(slots, file.PublicName, EffectiveOptions(file.Map, true), file.Sha1);
     }
 
     private async Task StartHostedMatchAsync()
@@ -113,11 +136,14 @@ public sealed partial class MainViewModel
         var ready = _guestReady;
         OnUi(() =>
         {
+            // A leave invalidates an in-flight catalog read even on rejoining the same channel.
+            if (snapshot == null) _mapRefreshGeneration++;
             // Even when the latest state is A again, a queued A → B → A or leave → rejoin cancels the old click.
             if (ReferenceEquals(ready, _guestReady))
             {
                 _guestReady = snapshot?.IsReady == true ? ready?.AfterRoomChange(snapshot) : null;
-                if (ready != null && _guestReady == null && snapshot is { IsHost: false })
+                if (ready != null && _guestReady == null && snapshot is { IsHost: false } &&
+                    !snapshot.Slots.Any(s => s.IsLocalPlayer && s.ReadyBlocker != RoomReadyBlocker.None))
                     LobbyError = "地图、规则、中继或席位已更新，请确认后重新准备。";
             }
             SyncRoom(_cncnet.ActiveRoom);
@@ -133,35 +159,52 @@ public sealed partial class MainViewModel
         // A later click must survive an older queued launch.
         var consume = ready != null && ReferenceEquals(config.GuestReady, ready);
         if (consume) _guestReady = null;
+        SupportMatch? session = null;
         V3LocalTunnelBridge? bridge = null;
         try
         {
             if (_cncnet.ActiveRoom is not { } current || current.Room.ChannelName != room.ChannelName ||
                 current.Room.HostName != room.HostName) return;
+            session = LocalSupport?.BeginMatch(MatchDiagnostics.ForMultiplayer(IsLightCone, room, config));
             bridge = _cncnet.TakeMatchBridge(config);
             RoomLaunchReadiness.RequireLaunch(current, config, config.GuestReady, ready, IsLocalGameRunning());
-            if (!CanPlayCurrentVersion()) return;
+            if (!CanPlayCurrentVersion())
+            {
+                session?.LaunchFailed();
+                return;
+            }
             Task game;
             using (var file = RoomMapFile.OpenForLaunch(RoomMaps, current.Room, room, ini))
             {
                 RoomLaunchReadiness.CheckCapacity(current.Room, file.Map, ini);
                 // Launch synchronously while the map is locked; observe the process after releasing it.
                 game = PlayMatchAsync(() => _launcherService.LaunchSkirmish(ini, Settings, file.Map),
-                    room.MapName, room.GameMode, LocalFaction(RoomSlots), network: true, bridge: bridge);
+                    new MatchContext(MatchKind.Multiplayer, room.MapName, room.GameMode, LocalFaction(RoomSlots), session), bridge);
                 bridge = null;
             }
             await game;
         }
-        catch (Exception ex) { LobbyError = ex.Message; }
+        catch (Exception ex)
+        {
+            session?.LaunchFailed(ex);
+            LobbyError = ex.Message;
+        }
         finally
         {
             bridge?.Dispose();
+            Exception? returnError = null;
             if (config.IsHost && !_lifetime.IsCancellationRequested)
             {
                 try { await _cncnet.FinishHostedMatchAsync(config.GameId); }
-                catch (Exception ex) { LobbyError = $"恢复房间失败。{ex.Message}"; }
+                catch (Exception ex)
+                {
+                    returnError = ex;
+                    LobbyError = $"恢复房间失败。{ex.Message}";
+                }
             }
             if (consume && !_lifetime.IsCancellationRequested) SyncRoom(_cncnet.ActiveRoom);
+            session?.ReturnToRoom(!_lifetime.IsCancellationRequested && _cncnet.ActiveRoom is { } active &&
+                active.Room.ChannelName == room.ChannelName && active.Room.HostName == room.HostName, returnError);
         }
     }
 

@@ -111,6 +111,12 @@ public sealed class NetworkMatchSessionConfig
 {
     // Local-only identity of the Ready click captured with the launch snapshot.
     public Services.RoomLaunchReadiness? GuestReady { get; internal init; }
+    // Local launch diagnostics. The live room may already contain the next roster.
+    public IReadOnlyList<string> PlayerNames { get; internal init; } = Array.Empty<string>();
+    public string TunnelName { get; internal init; } = "";
+    public int TunnelVersion { get; internal init; }
+    public int TunnelPingMs { get; internal init; } = -1;
+    public string OfficialMapId { get; internal init; } = "-";
     public string LocalPlayerName { get; init; } = string.Empty;
     public string TunnelIp { get; init; } = string.Empty;
     public int TunnelPort { get; init; }

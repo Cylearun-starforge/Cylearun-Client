@@ -107,8 +107,7 @@ public sealed class SettingsService
         if (settings.UpdateFeedUrls == null || settings.UpdateFeedUrls.Count == 0)
             settings.UpdateFeedUrls = new LauncherSettings().UpdateFeedUrls;
 
-        // A copied settings.toml can still point to the original player's installation.
-        settings.GameDirectory = AutoDetectGameDirectory(_baseDirectory) ?? "";
+        settings.GameDirectory = ResolveGameDirectory(_baseDirectory, settings.GameDirectory) ?? "";
     }
 
     public void Save(LauncherSettings settings)
@@ -123,18 +122,26 @@ public sealed class SettingsService
         File.WriteAllText(SettingsFilePath, output);
     }
 
-    public static string? AutoDetectGameDirectory(string? baseDirectory = null)
+    public static string? AutoDetectGameDirectory(string? baseDirectory = null) =>
+        ResolveGameDirectory(baseDirectory, null);
+
+    private static string? ResolveGameDirectory(string? baseDirectory, string? saved)
     {
         var root = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
         string bundled = Path.Combine(root, "Game");
-        if (Directory.Exists(bundled)) return bundled;
-        if (IsLightCone(root) || File.Exists(Path.Combine(root, "rulescy.ini"))) return root;
-#if DEBUG
-        string? developerCopy = Environment.GetEnvironmentVariable("CYLEARUN_GAME_DIR");
-        if (Directory.Exists(developerCopy)) return developerCopy;
+        string? local = Directory.Exists(bundled) ? bundled : IsGameRoot(root) ? root : null;
+#if DEBUG || DEVELOPER
+        string? external = Environment.GetEnvironmentVariable("CYLEARUN_GAME_DIR");
+        if (Directory.Exists(external)) return external;
+        // A copied profile can still point at a previous installation. Prefer a local copy
+        // unless the saved directory is recognizable as an LC or CY game.
+        if (Directory.Exists(saved) && (local == null || IsGameRoot(saved))) return saved;
 #endif
-        return null;
+        return local;
     }
+
+    private static bool IsGameRoot(string root) =>
+        IsLightCone(root) || File.Exists(Path.Combine(root, "rulescy.ini"));
 
     public static bool IsLightCone(string gameDirectory)
     {

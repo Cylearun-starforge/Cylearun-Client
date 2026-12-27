@@ -7,6 +7,30 @@ namespace Cylearun.Visual.Tests;
 public class MultiplayerRoomTests
 {
     [TestMethod]
+    public void HostCanRefreshRelaysFromInsideTheRoom() =>
+        CollectionAssert.AreEqual(new[] { "刷新中继" },
+            File.ReadAllLines(Path.Combine(Output, "RoomHostRefresh.txt")));
+
+    [TestMethod]
+    public void HostStartAndGuestReadyStayDisabledUntilTheBlockerClears() =>
+        CollectionAssert.AreEqual(new[] { "开始 False True", "准备 False True" },
+            File.ReadAllLines(Path.Combine(Output, "RoomReadyActions.txt")));
+
+    [TestMethod]
+    public void BothSidesSeeMissingMapAdviceUntilRecoveryAndGuestCanRefreshInPlace()
+    {
+        var report = File.ReadAllLines(Path.Combine(Output, "RoomReadiness.txt"));
+        StringAssert.Contains(report[0], "Nova");
+        StringAssert.Contains(report[0], "缺少地图");
+        StringAssert.Contains(report[0], "补齐地图后刷新");
+        StringAssert.Contains(report[0], "更换官方地图");
+        Assert.AreEqual(report[0], report[1]);
+        Assert.AreEqual("刷新地图", report[2]);
+        Assert.AreEqual("刷新中继", report[3]);
+        Assert.AreEqual("0", report[4]);
+    }
+
+    [TestMethod]
     public void GuestSeesAdvertisedMapModeAndRelayEvenWhenLocalCatalogHasNoMatch()
     {
         var labels = File.ReadAllLines(Path.Combine(Output, "GuestRoomInfo.txt"));

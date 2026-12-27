@@ -497,7 +497,7 @@ public sealed class CnCNetProtocolAndMultiplayerTests
                 do { notice = await bobInput.ReadLineAsync().WaitAsync(ct); }
                 while (notice != null && !notice.Contains("READY 1 "));
                 Assert.IsNotNull(notice);
-                StringAssert.EndsWith(notice, $" {first.GameId}\u0001");
+                StringAssert.EndsWith(notice, $" {first.GameId} 0\u0001");
                 await sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes($":Bob!user@host {notice}\r\n"), ct);
                 await acknowledged.Task.WaitAsync(ct);
                 await host.LaunchHostedMatchAsync(host.ActiveRoom!.Slots, host.ActiveRoom.MatchOptions!,

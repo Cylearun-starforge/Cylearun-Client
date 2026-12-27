@@ -44,6 +44,8 @@ public sealed class RoomLaunchReadiness
 
     public static void RequireGuests(string hostNick, IReadOnlyList<PlayerSlot> seats)
     {
+        var blockers = RoomReadinessProbe.DescribeBlockers(seats);
+        if (blockers.Length != 0) throw new InvalidOperationException(blockers);
         if (seats.Any(s => s.State == SlotState.Human && !s.IsReady &&
             !string.Equals(s.Username, hostNick, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("请等待其他玩家准备就绪。");

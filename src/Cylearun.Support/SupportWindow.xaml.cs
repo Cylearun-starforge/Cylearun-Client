@@ -41,7 +41,7 @@ public partial class SupportWindow : Window
     {
         foreach (string row in text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Reverse())
         {
-            var fields = row.TrimEnd('\r').Split(' ', 4);
+            var fields = row.TrimEnd('\r').Split(' ', 7);
             if (fields.Length < 3 || !Enum.TryParse<SupportEvent>(fields[2], out var kind)) continue;
             string? title = kind switch
             {
@@ -49,6 +49,8 @@ public partial class SupportWindow : Window
                 SupportEvent.GameLaunchFailed => "游戏启动失败",
                 SupportEvent.GameCrashed => "游戏异常退出",
                 SupportEvent.GameCrashedDuringShutdown => "游戏在退出时发生异常",
+                SupportEvent.RoomReturn when fields.Length == 7 && fields[6].StartsWith("return=failed ", StringComparison.Ordinal)
+                    => "联机对局结束后回房失败",
                 SupportEvent.HistorySaveFailed => "作战记录保存失败",
                 SupportEvent.UpdateCheckFailed => "更新检查失败",
                 SupportEvent.UpdateDownloadFailed => "更新包下载失败",
@@ -59,6 +61,8 @@ public partial class SupportWindow : Window
             };
             if (title == null) continue;
             Incident.Text = title;
+            if (fields.Length == 7 && fields[5].StartsWith("session=", StringComparison.Ordinal))
+                ShowMatch(fields[5][8..]);
             if (DateTimeOffset.TryParseExact(fields[0], "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var when))
                 IncidentTime.Text = $"本机时间  {when.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
@@ -66,6 +70,24 @@ public partial class SupportWindow : Window
         }
         IncidentLabel.Visibility = Visibility.Collapsed;
         Incident.Text = "现有日志中未记录到异常";
+    }
+
+    private void ShowMatch(string id)
+    {
+        // A rotation can leave the outcome in the report after its launch metadata has expired.
+        MatchInfo.Text = $"对局 {id}";
+        MatchInfo.Visibility = Visibility.Visible;
+        if (_report?.FindMatch(id) is not { } start) return;
+        var mode = start.Kind switch
+        {
+            MatchKind.Multiplayer => "联机房间",
+            MatchKind.Skirmish => "单机遭遇战",
+            MatchKind.Raid => "突袭演练",
+            MatchKind.Campaign => "战役",
+            _ => "载入存档"
+        };
+        var edition = start.Channel switch { "developer" => "开发者版", "debug" => "调试版", _ => "玩家版" };
+        MatchInfo.Text += $"   ·   {mode}   ·   {start.Engine} {start.EngineVersion}   ·   {edition} {start.LauncherVersion}";
     }
 
     private void Dismiss(object sender, RoutedEventArgs e) => Close();

@@ -1,5 +1,14 @@
 namespace Cylearun.Core.Models;
 
+public enum RoomReadyBlocker : byte
+{
+    None = 0,
+    MissingMap = 1,
+    MapMismatch = 2,
+    RuleMismatch = 3,
+    TunnelUnavailable = 4
+}
+
 public enum SlotState
 {
     Human,
@@ -81,6 +90,7 @@ public sealed class PlayerSlot
     public PlayerTeam Team { get; set; } = PlayerTeam.None;
     public bool IsLocalPlayer { get; set; }
     public bool IsReady { get; set; }
+    public RoomReadyBlocker ReadyBlocker { get; set; }
     public string RemoteIp { get; set; } = "0.0.0.0";
     public int RemotePort { get; set; }
     public uint V3TunnelPlayerId { get; set; }

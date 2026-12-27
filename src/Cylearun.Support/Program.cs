@@ -10,7 +10,7 @@ internal static class Program
     private static int Main()
     {
         var app = new Application();
-        var log = SupportLog.ForCurrentUser(typeof(Program).Assembly.GetName().Version ?? new Version(0, 0));
+        var log = SupportLog.ForCurrentUser(typeof(Program).Assembly);
         return app.Run(new SupportWindow(log?.CaptureReport()));
     }
 }

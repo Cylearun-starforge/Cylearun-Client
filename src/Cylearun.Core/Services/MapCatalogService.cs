@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using Cylearun.Core.Ini;
 using Cylearun.Core.Models;
 
@@ -162,6 +163,8 @@ public sealed class MapCatalogService
             var id = Path.GetFileNameWithoutExtension(mapFilePath);
             var rawName = ini.GetValue("Basic", "Name", id);
             var displayName = CleanDisplayName(rawName, id);
+            // Never use the local filename fallback for the shared custom map label.
+            var authoredTitle = custom ? ini.GetValue("Basic", "Name").Trim() : "";
 
             int numStarts = ini.GetInt("Header", "NumberStartingPoints", 0);
             int maxPlayers = ini.GetInt("Basic", "MaxPlayer", numStarts > 0 ? numStarts : 4);
@@ -231,6 +234,7 @@ public sealed class MapCatalogService
                 IsLightCone = lightCone,
                 SourceLength = source.Length,
                 SourceSha256 = sha.ComputeHash(source),
+                AuthoredTitleSha256 = authoredTitle.Length > 0 ? SHA256.HashData(Encoding.UTF8.GetBytes(authoredTitle)) : null,
                 CoverImagePath = cover,
                 Preview = MapPreviewReader.Read(ini),
                 Author = ini.GetValue("Basic", "Author", ini.GetValue("Header", "Author")),

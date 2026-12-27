@@ -19,7 +19,7 @@ public sealed partial class MainViewModel
     private bool _updateCenterOpen;
     private bool _updateUnavailable;
     private ComponentUpdate? _pendingInstall;
-    private static string UpdateHelper => Path.Combine(AppContext.BaseDirectory, "Updater", "Cylearun.Updater.exe");
+    private static string UpdateHelper => Path.Combine(AppContext.BaseDirectory, "Cylearun.Updater.exe");
     private string _updateStatus = "";
     private int _downloadPercent;
 
@@ -74,7 +74,8 @@ public sealed partial class MainViewModel
         CloseUpdateCenterCommand = new RelayCommand(() => IsUpdateCenterOpen = false);
         CancelUpdateCommand = new RelayCommand(() => _transfer?.Cancel(), () => IsUpdating);
         CheckUpdatesCommand = new RelayCommand(() => _ = CheckUpdatesAsync(), () => CanDownloadUpdates && !IsUpdating);
-        ResumeUpdateCommand = new RelayCommand(ResumeUpdate, () => CanResumeUpdate && !IsInMultiplayerRoom && !_skirmishRunning);
+        ResumeUpdateCommand = new RelayCommand(() => _ = ResumeUpdateAsync(),
+            () => CanResumeUpdate && !IsUpdating && !IsInMultiplayerRoom && !_skirmishRunning);
         InstallUpdateCommand = new RelayCommand(p => { if (p is ComponentUpdate offer) _ = InstallUpdateAsync(offer); },
             p => p is ComponentUpdate && CanDownloadUpdates && !IsUpdating && !IsInMultiplayerRoom && !_skirmishRunning);
 
@@ -94,6 +95,7 @@ public sealed partial class MainViewModel
                 UpdateStatusText = "此版本未配置签名更新源。可通过主界面的发行通知查看新版本。";
                 return;
             }
+            _updates.CleanupIdleUpdater();
             _updateSession = _updates.OpenSession();
             if (_updates.ReadPendingInstall() is { } pending)
             {
@@ -133,29 +135,48 @@ public sealed partial class MainViewModel
         IsUpdateCenterOpen = true;
         UpdateStatusText = pending == null
             ? "上次更新未完成，无法确认本机更新文件。请保留安装目录和备份，使用完整安装包修复后再启动。"
-            : "上次更新中断，暂时无法开始游戏。继续安装会关闭启动器，重新核对本机更新包并完成安装。无需重新下载。";
+            : "上次更新中断，暂时无法开始游戏。可继续安装本机更新包，或退出启动器后双击客户端根目录中的 Cylearun.Updater.exe。";
     }
 
-    private void ResumeUpdate()
+    private async Task ResumeUpdateAsync()
     {
         if (_pendingInstall == null || !ResumeUpdateCommand.CanExecute(null)) return;
-        try { StartUpdater("--resume", _pendingInstall.Component, _pendingInstall.Sha256); }
+        var transfer = BeginTransfer(TimeSpan.FromMinutes(30));
+        try { await StartUpdaterAsync(_pendingInstall, null, transfer.Token); }
+        catch (OperationCanceledException) { UpdateStatusText = "已取消本次恢复。可稍后继续安装。"; }
         catch (Exception e) when (UpdateError(e))
         {
             LocalSupport?.Record(SupportEvent.UpdateInstallFailed, e);
-            UpdateStatusText = "无法打开更新程序。请退出启动器，双击 Updater 文件夹内的 Cylearun.Updater.exe，或使用完整安装包修复。";
+            UpdateStatusText = "无法打开更新程序。请退出启动器，双击客户端根目录中的 Cylearun.Updater.exe，或使用完整安装包修复。";
         }
+        finally { EndTransfer(); }
     }
 
-    private static void StartUpdater(string action, UpdateComponent component, string expected)
+    private async Task StartUpdaterAsync(ComponentUpdate offer, long? revision, CancellationToken token)
     {
-        var start = new ProcessStartInfo(UpdateHelper)
+        UpdateStatusText = "正在核对本机更新包并准备重启…";
+        var start = await Task.Run(() => _updates!.PrepareUpdater(offer, revision), token);
+        bool started = false;
+        try
         {
-            UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(UpdateHelper)!,
-            ArgumentList = { action, Environment.ProcessId.ToString(), component.ToString(), expected }
-        };
-        using var worker = Process.Start(start) ?? throw new IOException();
-        Application.Current.Shutdown();
+#if DEVELOPER
+            // Check idle state and window focus after the potentially slow runtime copy.
+            if (_automaticUpdate && !await PrepareDeveloperRestartAsync(token)) return;
+#endif
+            token.ThrowIfCancellationRequested();
+            if (IsInMultiplayerRoom || _skirmishRunning)
+            {
+                UpdateStatusText = "请离开房间并退出对局后重试。";
+                return;
+            }
+            using var worker = Process.Start(start) ?? throw new IOException();
+            started = true;
+            Application.Current.Shutdown();
+        }
+        finally
+        {
+            if (!started) await Task.Run(() => _updates!.CleanupIdleUpdater(cancelled: true));
+        }
     }
 
     private void RefreshUpdatePolicy()
@@ -244,15 +265,7 @@ public sealed partial class MainViewModel
             await _updates.StageAsync(offer, new Progress<int>(value => DownloadPercent = value), pending.Token);
             downloaded = true;
             pending.Token.ThrowIfCancellationRequested();
-#if DEVELOPER
-            if (automatic && !await PrepareDeveloperRestartAsync(pending.Token)) return;
-#endif
-            if (IsInMultiplayerRoom || _skirmishRunning)
-            {
-                UpdateStatusText = "请离开房间并退出对局后重试。";
-                return;
-            }
-            StartUpdater("--install", offer.Component, _revision.ToString());
+            await StartUpdaterAsync(offer, _revision, pending.Token);
         }
         catch (OperationCanceledException)
         {

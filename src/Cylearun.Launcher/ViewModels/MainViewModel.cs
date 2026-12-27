@@ -503,7 +503,7 @@ public sealed partial class MainViewModel : ObservableObject
         set { Settings.CnCNetNickname = value; OnPropertyChanged(); SaveSettings(); }
     }
 
-    private readonly CnCNetLobbyCoordinator _cncnet = new();
+    private readonly CnCNetLobbyCoordinator _cncnet;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherTimer _roomTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
@@ -596,6 +596,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ICommand CancelJoinPasswordCommand { get; }
     public ICommand LeaveMultiplayerRoomCommand { get; }
     public ICommand SendRoomChatCommand { get; }
+    public ICommand RefreshCustomMapsCommand { get; }
     public ICommand ToggleRoomReadyCommand { get; }
     public ICommand ToggleRoomLockCommand { get; }
     public ICommand AddRoomAiSlotCommand { get; }
@@ -659,14 +660,18 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Func<bool> _hasGameProcess;
 
     public MainViewModel(bool offline = false, ComponentUpdateService? updates = null, SupportLog? support = null,
-        SettingsService? settingsService = null, Func<bool>? hasGameProcess = null)
+        SettingsService? settingsService = null, Func<bool>? hasGameProcess = null, MatchHistoryService? history = null,
+        CnCNetLobbyCoordinator? lobby = null)
     {
+        _cncnet = lobby ?? new CnCNetLobbyCoordinator();
+        if (history != null) _history = history;
         _hasGameProcess = hasGameProcess ?? HasRunningGameProcess;
         LocalSupport = support;
         SuppressAutoConnect = offline;
         EncodingInitializer.EnsureRegistered();
         _settingsService = settingsService ?? new SettingsService();
         Settings = _settingsService.Load();
+        if (LocalSupport != null) LocalSupport.GameDirectory = Settings.GameDirectory;
 #if DEVELOPER
         // A copied Debug profile can contain a custom executable for legacy save launches.
         var defaults = new LauncherSettings();
@@ -799,11 +804,12 @@ public sealed partial class MainViewModel : ObservableObject
         CancelJoinPasswordCommand = new RelayCommand(CancelPassword);
         LeaveMultiplayerRoomCommand = LobbyCommand(() => _cncnet.LeaveActiveRoomAsync(_lifetime.Token));
         SendRoomChatCommand = LobbyCommand(() => SendChatAsync(true));
-        ToggleRoomReadyCommand = LobbyCommand(ToggleRoomReadyAsync);
+        RefreshCustomMapsCommand = LobbyCommand(RefreshGuestMapsAsync);
+        ToggleRoomReadyCommand = LobbyCommand(ToggleRoomReadyAsync, CanConfirmRoom);
         ToggleRoomLockCommand = LobbyCommand(_cncnet.ToggleLockAsync);
         AddRoomAiSlotCommand = LobbyCommand(AddRoomAiAsync);
         StartMultiplayerMatchCommand = LobbyCommand(() => IsRoomHost
-            ? StartHostedMatchAsync() : ToggleRoomReadyAsync());
+            ? StartHostedMatchAsync() : ToggleRoomReadyAsync(), CanConfirmRoom);
         QuickMatchCommand = LobbyCommand(QuickMatchAsync);
         OpenLaddersCommand = new RelayCommand(() => StatusMessage = "天梯排位赛季服务即将开放");
         OpenUpdatePageCommand = new RelayCommand(OpenUpdatePage);
@@ -1055,6 +1061,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void RefreshMaps()
     {
+        if (LocalSupport != null) LocalSupport.GameDirectory = Settings.GameDirectory;
         bool lightCone = SettingsService.IsLightCone(Settings.GameDirectory);
         if (IsLightCone != lightCone || SkirmishSlots.Count == 0)
         {
@@ -1068,33 +1075,15 @@ public sealed partial class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(BygoneFactions));
             OnPropertyChanged(nameof(FutureFactions));
         }
-        IReadOnlyList<GameMapInfo> loaded;
-        try
-        {
-            loaded = _mapService.LoadSkirmishMaps(Settings.GameDirectory);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            loaded = Array.Empty<GameMapInfo>();
-        }
-        _previewMapsOnly = loaded.Count == 0;
-        if (_previewMapsOnly)
-            loaded = _mapService.LoadMaps(new[] { Path.Combine(AppContext.BaseDirectory, "Assets", "DefaultMaps") });
+        _mapRefreshGeneration++;
         var previousFile = SelectedMap?.FilePath;
-        _customMaps = _previewMapsOnly ? Array.Empty<GameMapInfo>() : _mapService.LoadCustomMaps(Settings.GameDirectory);
+        var catalog = LoadMapCatalog(Settings.GameDirectory);
         _syncingRoom = true;
         try
         {
-            AllMaps.Clear();
-            foreach (var m in loaded) AllMaps.Add(m);
-            GameModeOptions = GameModeCatalog.Candidates(AllMaps);
-            GameModeChoices = GameModeOptions.Select(mode =>
-            {
-                var label = AllMaps.Select(m => m.GetMode(mode)?.UIName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
-                return new ChoiceOption<string?>(mode, label ?? mode);
-            }).ToArray();
-            OnPropertyChanged(nameof(GameModeChoices));
-            if (_cncnet.ActiveRoom is { } session) SelectedMap = ResolveRoomMap(session.Room);
+            ApplyMapCatalog(catalog);
+            _ = UpdateReadinessMapsAsync();
+            if (_cncnet.ActiveRoom is { } session) SelectedMap = ResolveRoomMap(session);
             else
             {
                 if (!GameModeOptions.Contains(OptGameMode))
@@ -1112,6 +1101,40 @@ public sealed partial class MainViewModel : ObservableObject
         if (IsRaidRoomOpen) RefreshRaid();
         if (CampaignSubPage == CampaignSubPage.FanMissions) RefreshFanMissionAvailability();
         else if (CampaignSubPage != CampaignSubPage.Hub) RefreshInstalledCampaigns();
+    }
+
+    private int _mapRefreshGeneration;
+    private sealed record MapCatalog(IReadOnlyList<GameMapInfo> Official, IReadOnlyList<GameMapInfo> Custom, bool PreviewOnly);
+
+    private MapCatalog LoadMapCatalog(string directory)
+    {
+        IReadOnlyList<GameMapInfo> loaded;
+        try
+        {
+            loaded = _mapService.LoadSkirmishMaps(directory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            loaded = Array.Empty<GameMapInfo>();
+        }
+        if (loaded.Count != 0) return new(loaded, _mapService.LoadCustomMaps(directory), false);
+        var previews = _mapService.LoadMaps(new[] { Path.Combine(AppContext.BaseDirectory, "Assets", "DefaultMaps") });
+        return new(previews, Array.Empty<GameMapInfo>(), true);
+    }
+
+    private void ApplyMapCatalog(MapCatalog catalog)
+    {
+        _previewMapsOnly = catalog.PreviewOnly;
+        _customMaps = catalog.Custom;
+        AllMaps.Clear();
+        foreach (var m in catalog.Official) AllMaps.Add(m);
+        GameModeOptions = GameModeCatalog.Candidates(AllMaps);
+        GameModeChoices = GameModeOptions.Select(mode =>
+        {
+            var label = AllMaps.Select(m => m.GetMode(mode)?.UIName).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+            return new ChoiceOption<string?>(mode, label ?? mode);
+        }).ToArray();
+        OnPropertyChanged(nameof(GameModeChoices));
     }
 
     public void RefreshSaveGames()
@@ -1215,16 +1238,16 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception ex) { LobbyError = ex.Message; }
     }
 
-    private ICommand LobbyCommand(Func<Task> operation)
+    private ICommand LobbyCommand(Func<Task> operation, Func<bool>? canExecute = null)
     {
         bool busy = false;
         return new RelayCommand(async () =>
         {
-            if (busy) return;
+            if (busy || canExecute?.Invoke() == false) return;
             busy = true;
             try { await RunLobbyAsync(operation); }
             finally { busy = false; CommandManager.InvalidateRequerySuggested(); }
-        }, () => !busy);
+        }, () => !busy && canExecute?.Invoke() != false);
     }
 
     private void AppendChat(string channel, string line)
@@ -1287,7 +1310,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_cncnet.ActiveLobbyChannel != CurrentChannel)
             _cncnet.SetActiveLobbyChannel(CurrentChannel);
         await _cncnet.CreateRoomAsync(string.IsNullOrWhiteSpace(NewRoomName) ? $"{ActiveIrcNick} 的房间" : NewRoomName.Trim(),
-            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, map.Map.DisplayName, map.Sha1, options, _lifetime.Token);
+            NewRoomMaxPlayers, NewRoomPassword, SelectedTunnel, map.PublicName, map.Sha1, options, _lifetime.Token);
         NewRoomPassword = "";
         IsCreateRoomOpen = false;
     }
@@ -1358,7 +1381,7 @@ public sealed partial class MainViewModel : ObservableObject
             try
             {
                 SelectedTunnel = AvailableTunnels.FirstOrDefault(t => t.EndpointKey == session.Room.TunnelAddress);
-                if (previewSlots == null) SelectedMap = ResolveRoomMap(session.Room);
+                if (previewSlots == null) SelectedMap = ResolveRoomMap(session);
                 if (!session.IsHost)
                     MatchOptions = session.MatchOptions is { } published ? published with { } :
                         new GameMatchOptions { GameMode = session.Room.GameMode };
@@ -1395,8 +1418,9 @@ public sealed partial class MainViewModel : ObservableObject
                 : s.IsBot && s.SlotIndex == editing.SlotIndex)) : null;
             if (EditingSlot == null) IsSideSelectOpen = false;
         }
+        CommandManager.InvalidateRequerySuggested();
         foreach (var name in new[] { nameof(ActiveRoomSession), nameof(IsInMultiplayerRoom), nameof(IsRoomHost),
-            nameof(IsRoomReady), nameof(IsRoomLocked), nameof(MultiplayerRoomTitle), nameof(MultiplayerRoomChannel),
+            nameof(IsRoomReady), nameof(RoomBlockerPrompt), nameof(IsRoomLocked), nameof(MultiplayerRoomTitle), nameof(MultiplayerRoomChannel),
             nameof(MultiplayerRoomTunnelSummary), nameof(RoomActionText), nameof(RoomLockText),
             nameof(OccupiedRoomSeats), nameof(RoomCapacity), nameof(CanAddRoomAi), nameof(CanAssignSpawn), nameof(LocalSpawnSlot) })
             OnPropertyChanged(name);
@@ -1484,16 +1508,17 @@ public sealed partial class MainViewModel : ObservableObject
         ActiveLobbyChatLines.Add("<Atlas> 我来补位。");
     }
 
-    public void ShowPreviewRoomForScreenshot()
+    public void ShowPreviewRoomForScreenshot(bool isHost = true, RoomReadyBlocker blocker = RoomReadyBlocker.None)
     {
         if (!SuppressAutoConnect || SelectedRoom == null) return;
-        SyncRoom(new CnCNetRoomSession { Room = SelectedRoom, IsHost = true }, new[]
+        SyncRoom(new CnCNetRoomSession { Room = SelectedRoom, IsHost = isHost }, new[]
         {
-            new PlayerSlot { State = SlotState.Human, Username = ActiveIrcNick, IsHost = true, IsLocalPlayer = true, PingMs = 28 },
-            new PlayerSlot { State = SlotState.Human, Username = "Nova", ColorIndex = 2, IsReady = true, PingMs = 42 },
+            new PlayerSlot { State = SlotState.Human, Username = ActiveIrcNick, IsHost = true, IsLocalPlayer = isHost, PingMs = 28 },
+            new PlayerSlot { State = SlotState.Human, Username = "Nova", ColorIndex = 2, IsLocalPlayer = !isHost,
+                ReadyBlocker = blocker, IsReady = blocker == RoomReadyBlocker.None, PingMs = 42 },
             new PlayerSlot { State = SlotState.Bot, IsReady = true, ColorIndex = 4 }
         });
-        RoomChatLines.Add("<Nova> 已准备，等待开始。");
+        if (blocker == RoomReadyBlocker.None) RoomChatLines.Add("<Nova> 已准备，等待开始。");
         RoomChatLines.Add("<CY_Orion> 再等一位指挥官。");
     }
 
@@ -1506,13 +1531,15 @@ public sealed partial class MainViewModel : ObservableObject
     private void LaunchGame(Func<LaunchResult> launch, string map, string mode, string faction)
     {
         if (!CanPlayCurrentVersion()) return;
-        LocalSupport?.Record(SupportEvent.GameLaunchRequested);
+        bool save = mode == "载入存档";
+        var session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, save ? MatchKind.Save : MatchKind.Campaign,
+            save ? "-" : map, "-", mode, new[] { Username }));
         LaunchResult result;
         try { result = launch(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
                                    or System.ComponentModel.Win32Exception or ArgumentException)
         {
-            LocalSupport?.Record(SupportEvent.GameLaunchFailed, ex);
+            session?.LaunchFailed(ex);
             if (CurrentScreen == AppScreen.Campaign && ex is InvalidOperationException &&
                 CampaignSubPage is CampaignSubPage.MainStory or CampaignSubPage.Expansion or CampaignSubPage.Archives)
             {
@@ -1522,7 +1549,8 @@ public sealed partial class MainViewModel : ObservableObject
             else StatusMessage = "启动失败，请检查游戏文件是否完整、可写且未被占用。";
             return;
         }
-        LocalSupport?.Record(result.Launched ? SupportEvent.GameStarted : SupportEvent.GameLaunchFailed);
+        if (result.Launched) session?.Started();
+        else session?.LaunchFailed();
         StatusMessage = result.IsDryRun ? "当前客户端尚未内置游戏本体资源，请安装完整整合包后启动。" : result.Message;
         if (!result.Launched) return;
         try
@@ -1536,7 +1564,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            LocalSupport?.Record(SupportEvent.HistorySaveFailed, ex);
+            session?.HistorySaveFailed(ex);
             StatusMessage = "游戏已启动，作战记录保存失败";
         }
         if (Settings.CloseAfterLaunch) Application.Current.Shutdown();

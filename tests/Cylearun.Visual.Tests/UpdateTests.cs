@@ -7,6 +7,11 @@ namespace Cylearun.Visual.Tests;
 public class UpdateTests
 {
 #if DEVELOPER
+    private const string RequiredVersion = "99.0.0";
+#else
+    private const string RequiredVersion = "v0.4.2.05.D";
+#endif
+#if DEVELOPER
     [TestMethod]
     public void DeveloperCenterIdentifiesTheLauncherOnlyChannelAndExplainsCancellation()
     {
@@ -14,6 +19,12 @@ public class UpdateTests
         StringAssert.Contains(text, "GitHub Releases");
         StringAssert.Contains(text, "仅更新启动器");
         StringAssert.Contains(text, "取消");
+    }
+
+    [TestMethod]
+    public void AutomaticCountdownStartsWithAReadyShadowAndCancellationReclaimsItsRuntime()
+    {
+        Assert.AreEqual("True,False", File.ReadAllText(Path.Combine(Output, "DeveloperShadow.txt")));
     }
 
     [TestMethod]
@@ -42,6 +53,23 @@ public class UpdateTests
     }
 #endif
     [TestMethod]
+    public void OfflineStartupUsesOnlyItsOwnSignedChannelAndPermittedGameRoot()
+    {
+#if DEBUG || DEVELOPER
+        const string root = "ExternalLC";
+#else
+        const string root = "Game";
+#endif
+#if DEVELOPER
+        const string player = "none", developer = "99.0.0";
+#else
+        const string player = "99.0.0", developer = "none";
+#endif
+        CollectionAssert.AreEqual(new[] { $"player {player} {root}", $"developer {developer} {root}" },
+            File.ReadAllLines(Path.Combine(Output, "EditionStartup.txt")));
+    }
+
+    [TestMethod]
     public void UpdateDiagnosticsRecordOfflineFailureAndInterruptedInstallWithoutNetworkDetails()
     {
         var rows = File.ReadAllLines(Path.Combine(Output, "UpdateSupport.txt"));
@@ -62,15 +90,23 @@ public class UpdateTests
     }
 
     [TestMethod]
-    public void ExistingClientChecksNewerVerifiedPolicyBeforeLaunching()
+    public void InterruptedInstallPointsToTheUpdaterBesideTheLauncher()
     {
-        Assert.AreEqual("拦截 True v0.4.2.05.D", File.ReadAllText(Path.Combine(Output, "SecondWindow.txt")));
+        string guidance = File.ReadAllText(Path.Combine(Output, "RecoveryHint.txt"));
+        StringAssert.Contains(guidance, "客户端根目录");
+        StringAssert.Contains(guidance, "Cylearun.Updater.exe");
     }
 
     [TestMethod]
-    public void CachedRequiredGameUpdateInterceptsPlayWhenOffline()
+    public void ExistingClientChecksNewerVerifiedPolicyBeforeLaunching()
     {
-        CollectionAssert.AreEqual(new[] { "战役打开更新 True", "遭遇战打开更新 True", "目标版本 v0.4.2.05.D", "预警 True" },
+        Assert.AreEqual("拦截 True " + RequiredVersion, File.ReadAllText(Path.Combine(Output, "SecondWindow.txt")));
+    }
+
+    [TestMethod]
+    public void CachedRequiredUpdateInterceptsPlayWhenOffline()
+    {
+        CollectionAssert.AreEqual(new[] { "战役打开更新 True", "遭遇战打开更新 True", "目标版本 " + RequiredVersion, "预警 True" },
             File.ReadAllLines(Path.Combine(Output, "RequiredUpdate.txt")));
     }
 }

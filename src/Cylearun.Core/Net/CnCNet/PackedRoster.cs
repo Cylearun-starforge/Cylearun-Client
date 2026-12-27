@@ -27,12 +27,13 @@ public sealed class PackedRoster
         {
             var s = slots[i];
             int faction = Array.IndexOf(Factions, s.F);
-            if (faction < 0 || s.S is < 0 or > 2 || s.D is < 0 or > 2 || s.T is < 0 or > 4 ||
+            if (Factions.Length > 16 || faction < 0 || s.Blocker > RoomReadyBlocker.TunnelUnavailable ||
+                s.S is < 0 or > 2 || s.D is < 0 or > 2 || s.T is < 0 or > 4 ||
                 s.P is < 0 or > 8 || s.C < -1 || s.C >= YrColorPalette.Colors.Count)
                 throw new InvalidOperationException("席位选项无效，请重新选择。");
             seats[3 * i] = (byte)(s.S | (s.R ? 4 : 0) | (s.T << 3) | (s.D << 6));
             seats[3 * i + 1] = (byte)((s.C + 1) | (s.P << 4));
-            seats[3 * i + 2] = (byte)faction;
+            seats[3 * i + 2] = (byte)(((int)s.Blocker << 4) | (faction & 0x0f));
             names[i] = s.S == (int)SlotState.Bot ? s.B : s.N;
         }
         return new PackedRoster { Seats = seats, Names = names };
@@ -45,13 +46,16 @@ public sealed class PackedRoster
         var result = new CympSeat[Names.Length];
         for (int i = 0; i < Names.Length; i++)
         {
-            int seat = Seats[3 * i], location = Seats[3 * i + 1], faction = Seats[3 * i + 2];
-            if (faction >= Factions.Length) throw new InvalidDataException("阵营无效。");
+            int seat = Seats[3 * i], location = Seats[3 * i + 1], status = Seats[3 * i + 2];
+            int faction = status & 0x0f;
+            var blocker = (RoomReadyBlocker)(status >> 4);
+            if (Factions.Length > 16 || faction >= Factions.Length || blocker > RoomReadyBlocker.TunnelUnavailable)
+                throw new InvalidDataException("阵营或准备状态无效。");
             bool bot = (seat & 3) == (int)SlotState.Bot;
             result[i] = new CympSeat
             {
                 S = seat & 3, R = (seat & 4) != 0, T = (seat >> 3) & 7, D = seat >> 6,
-                C = (location & 15) - 1, P = location >> 4, F = Factions[faction],
+                C = (location & 15) - 1, P = location >> 4, F = Factions[faction], Blocker = blocker,
                 N = bot ? "" : Names[i], B = bot ? Names[i] : BotCombatStyles.All[0]
             };
         }

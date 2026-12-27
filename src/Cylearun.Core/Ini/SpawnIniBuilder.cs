@@ -64,6 +64,7 @@ public static class SpawnIniBuilder
         WriteMatchOptions(ini, options);
         WritePlayers(ini, active, new Random(seed), null, map.IsLightCone, traditionalSkirmish: true);
         WriteForcedSettings(ini, map.GetMode(options.GameMode));
+        ini.SetValue("Settings", "WriteStatistics", true, "True", "False");
         return ini;
     }
 
@@ -205,6 +206,7 @@ public static class SpawnIniBuilder
         }
         WritePlayers(ini, activeSlots, rng, networkSession, lightCone, traditionalSkirmish: false);
         if (networkSession != null) WriteForcedSettings(ini, map?.GetMode(options.GameMode));
+        ini.SetValue("Settings", "WriteStatistics", true, "True", "False");
         return ini;
     }
 

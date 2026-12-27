@@ -21,56 +21,50 @@ public sealed class LauncherUpdateService
 
     public static bool IsNewerVersion(string candidateVersion, string currentVersion)
     {
-        if (!TryParseSemVer(candidateVersion, out var cCore, out var cPre)) return false;
-        if (!TryParseSemVer(currentVersion, out var curCore, out var curPre)) return false;
+        if (!TryParseSemVer(candidateVersion, out var candidate, out var pre) ||
+            !TryParseSemVer(currentVersion, out var current, out var currentPre)) return false;
 
-        int coreCmp = cCore.CompareTo(curCore);
-        if (coreCmp != 0) return coreCmp > 0;
-
-        bool cIsStable = string.IsNullOrEmpty(cPre);
-        bool curIsStable = string.IsNullOrEmpty(curPre);
-        if (cIsStable && !curIsStable) return true;
-        if (!cIsStable && curIsStable) return false;
-        if (cIsStable) return false;
-
-        return ComparePrerelease(cPre!, curPre!) > 0;
+        int core = CompareIdentifiers(candidate, current);
+        if (core != 0) return core > 0;
+        if (pre.Length == 0 || currentPre.Length == 0) return pre.Length == 0 && currentPre.Length != 0;
+        return CompareIdentifiers(pre, currentPre) > 0;
     }
 
-    private static bool TryParseSemVer(string raw, out Version core, out string? prerelease)
+    private static bool Numeric(string s) => s.Length > 0 && s.All(c => c is >= '0' and <= '9');
+
+    private static bool TryParseSemVer(string tag, out string[] core, out string[] prerelease)
     {
-        core = new Version(0, 0, 0);
-        prerelease = null;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
+        static bool Identifier(string s) => s.Length > 0 &&
+            s.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-');
+        static bool LeadingZero(string s) => s.Length > 1 && s[0] == '0';
 
-        var trimmed = raw.Trim().TrimStart('v', 'V');
-        var plusIdx = trimmed.IndexOf('+');
-        if (plusIdx >= 0) trimmed = trimmed[..plusIdx];
+        core = prerelease = Array.Empty<string>();
+        if (string.IsNullOrEmpty(tag)) return false;
+        if (tag[0] is 'v' or 'V') tag = tag[1..];
+        var build = tag.Split('+', 2);
+        if (build.Length == 2 && !build[1].Split('.').All(Identifier)) return false;
+        var parts = build[0].Split('-', 2);
+        core = parts[0].Split('.');
+        if (core.Length != 3 || core.Any(s => !Numeric(s) || LeadingZero(s))) return false;
+        if (parts.Length == 1) return true;
 
-        var dashIdx = trimmed.IndexOf('-');
-        string corePart = dashIdx >= 0 ? trimmed[..dashIdx] : trimmed;
-        prerelease = dashIdx >= 0 ? trimmed[(dashIdx + 1)..] : null;
-
-        var segs = corePart.Split('.');
-        if (segs.Length < 2 || segs.Length > 4) return false;
-        if (!int.TryParse(segs[0], out int major) || !int.TryParse(segs[1], out int minor)) return false;
-        int patch = segs.Length >= 3 && int.TryParse(segs[2], out int p) ? p : 0;
-        core = new Version(major, minor, patch);
-        return true;
+        // This release train accepts both dev.10 and dev-10 as a sequence of identifiers.
+        prerelease = parts[1].Split('.', '-');
+        return prerelease.All(s => Identifier(s) && !(Numeric(s) && LeadingZero(s)));
     }
 
-    private static int ComparePrerelease(string a, string b)
+    private static int CompareIdentifiers(string[] left, string[] right)
     {
-        var pa = a.Split('.');
-        var pb = b.Split('.');
-        int len = Math.Min(pa.Length, pb.Length);
-        for (int i = 0; i < len; i++)
+        for (int i = 0; i < Math.Min(left.Length, right.Length); i++)
         {
-            bool na = int.TryParse(pa[i], out int ia);
-            bool nb = int.TryParse(pb[i], out int ib);
-            int cmp = na && nb ? ia.CompareTo(ib) : string.Compare(pa[i], pb[i], StringComparison.OrdinalIgnoreCase);
+            bool numeric = Numeric(left[i]);
+            if (numeric != Numeric(right[i])) return numeric ? -1 : 1;
+            // No leading zeroes, so length then ordinal compares integers of any size.
+            if (numeric && left[i].Length != right[i].Length) return left[i].Length.CompareTo(right[i].Length);
+            int cmp = string.CompareOrdinal(left[i], right[i]);
             if (cmp != 0) return cmp;
         }
-        return pa.Length.CompareTo(pb.Length);
+        return left.Length.CompareTo(right.Length);
     }
 
     public async Task<LauncherUpdateInfo?> CheckForUpdateAsync(

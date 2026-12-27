@@ -50,9 +50,10 @@ internal static partial class Program
         using var key = RSA.Create(2048);
         var channel = new DeveloperChannel();
         using var http = new HttpClient(channel);
-        var service = new ComponentUpdateService(root, new Uri(DeveloperReleases + "latest/download/Developer-win-x64.signed"),
+        var service = new ComponentUpdateService(root, new Uri(DeveloperReleases + "download/v0.0.0-developer-channel/Developer-win-x64.signed"),
             key.ExportSubjectPublicKeyInfo(), http);
-        string policy = $@"Revision=2
+        string policy = $@"Channel='developer'
+Revision=2
 Platform='win-x64'
 [Launcher]
 Version='99.0.0'
@@ -96,6 +97,10 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
         channel.SignedCatalog[^1] ^= 1;
         File.WriteAllText(Path.Combine(output, "DeveloperStale.txt"), Observe(_ => { }));
         channel.SignedCatalog[^1] ^= 1;
+        foreach (string file in new[] { "Cylearun.Updater.exe", "Cylearun.Updater.dll", "Cylearun.Core.dll",
+            "Cylearun.Updater.runtimeconfig.json" }) File.WriteAllText(Path.Combine(root, file), "test");
+        File.WriteAllText(Path.Combine(root, "Cylearun.Updater.deps.json"),
+            @"{""runtimeTarget"":{""name"":""test""},""targets"":{""test"":{}}}");
         File.WriteAllLines(Path.Combine(output, "DeveloperRestart.txt"), new[]
         {
             AfterDownload(_ => { }),
@@ -115,9 +120,13 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
                 {
                     if (args.PropertyName != nameof(client.UpdateStatusText) || !client.UpdateStatusText.Contains("5 秒后")) return;
                     countdown = true;
+                    File.WriteAllText(Path.Combine(output, "DeveloperShadow.txt"),
+                        File.Exists(Path.Combine(root, ".updates", "runner", "Cylearun.Updater.exe")).ToString());
                     client.CloseUpdateCenterCommand.Execute(null);
                 };
                 CheckAtStartup(client);
+                if (countdown) File.AppendAllText(Path.Combine(output, "DeveloperShadow.txt"),
+                    "," + Directory.Exists(Path.Combine(root, ".updates", "runner")));
                 return $"{countdown},{client.IsUpdateCenterOpen},{client.IsUpdating},{client.UpdateStatusText.Contains("取消")}";
             }
             finally { client.Shutdown(); }

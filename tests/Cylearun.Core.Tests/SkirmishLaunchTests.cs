@@ -302,7 +302,10 @@ class Fixture {
         File.WriteAllText(""handoff.txt"", File.ReadAllText(""spawn.ini""));
         if (File.Exists(""early-exit"")) System.Environment.Exit(unchecked((int)0xc0000409));
         foreach (string file in Directory.GetFiles(""."", ""*.next"", SearchOption.AllDirectories))
-            File.AppendAllText(Path.ChangeExtension(file, null), File.ReadAllText(file));
+            if (Path.GetFileName(file) == ""stats.dmp.next"")
+                File.Copy(file, ""stats.dmp"", overwrite: true);
+            else
+                File.AppendAllText(Path.ChangeExtension(file, null), File.ReadAllText(file));
     }
 }");
         using var build = Process.Start(new ProcessStartInfo("dotnet", "build --nologo -o output")
@@ -360,7 +363,7 @@ class Fixture {
         Assert.IsTrue(result.Launched);
         Assert.IsNotNull(result.ProcessId);
         Assert.IsNotNull(result.Completion);
-        Assert.AreEqual(SkirmishOutcome.Unknown, await result.Completion);
+        Assert.AreEqual(SkirmishOutcome.Unknown, (await result.Completion).Outcome);
         StringAssert.Contains(File.ReadAllText(InGame("handoff.txt")), "Scenario=spawnmap.ini");
         Assert.AreEqual("[MultiplayerDialogSettings]\r\nAllyChangeAllowed=yes\r\nAlliesAllowed=yes\r\n\r\n" +
                         "[Map]\r\nSize=0,0,100,100\r\n", File.ReadAllText(InGame("spawnmap.ini")));
@@ -433,6 +436,9 @@ class Fixture {
         var ini = SpawnIniBuilder.BuildMatchIni(slots, options, map, networkSession: new() { LocalPlayerName = "Host" });
         var launched = _launcher.LaunchSkirmish(ini, Settings, map);
         await launched.Completion!;
+        // Independent hashes of the unmodified Roads bytes and the CRLF dialog/header/preview/radar overlay.
+        Assert.AreEqual("adfcfd70d82e9c3b3df911cb9fa87fb20ecc1708", launched.MapSha1);
+        Assert.AreEqual("9ed3e27772c59bfecd09987e3c4a240f1021cd995d05c24a0801dbc87fb5c96f", launched.RuleHash);
         var file = IniDocument.LoadFile(InGame("spawnmap.ini"));
         Assert.AreEqual("0,0,0,0", file.GetValue("Preview", "Size"));
         Assert.AreEqual("yes", file.GetValue("Basic", "FreeRadar"));
@@ -468,7 +474,7 @@ class Fixture {
         File.WriteAllText(InGame("debug/debug.log.next"), newLog);
         var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
-        Assert.AreEqual(expected, await result.Completion!);
+        Assert.AreEqual(expected, (await result.Completion!).Outcome);
     }
 
     [DataTestMethod]
@@ -484,7 +490,116 @@ class Fixture {
         File.AppendAllText(InGame(log + ".next"), text);
         var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
-        Assert.AreEqual(SkirmishOutcome.Crashed, await result.Completion!);
+        Assert.AreEqual(SkirmishOutcome.Crashed, (await result.Completion!).Outcome);
+    }
+
+    [DataTestMethod]
+    [DataRow(0, "主动退出")]
+    [DataRow(1, "完赛")]
+    public async Task Completion_AccessViolationAfterDisconnectStillPersistsMatch(int saw, string expected)
+    {
+        InstallTestProcess(lightCone: true);
+        File.WriteAllText(InGame("debug/debug.log.next"), $"Sending game results.  SawCompletion={saw}\r\n" +
+            "Processing EXIT event on frame 336\r\nDisconnect_Gracefully\r\nGame loop finished.\r\n");
+        File.WriteAllText(InGame("syringe.log.next"), ChildAccessViolation);
+
+        var launch = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
+        var conclusion = await launch.Completion!;
+        Assert.IsTrue(conclusion.SilentShutdownFault);
+        Assert.AreEqual(saw, conclusion.SawCompletion);
+        Assert.AreEqual(336, conclusion.ExitFrame);
+        Assert.IsTrue(conclusion.Duration > TimeSpan.Zero);
+        Assert.AreEqual(expected, conclusion.MatchResult);
+
+        var history = new MatchHistoryService(InGame("records.toml"));
+        history.Add(conclusion.ToRecord("围困之都", "传统", "地联", DateTimeOffset.Now)!);
+        var saved = history.Load().Single();
+        Assert.AreEqual(expected, saved.Result);
+        Assert.AreEqual("围困之都", saved.MapName);
+        StringAssert.Matches(saved.Duration, new(@"^\d\d:[0-5]\d$"));
+    }
+
+    // Captured LC ffa/syringe.log. Earlier first-chance exceptions may be handled.
+    private const string LcAccessViolation =
+        "[22:10:00] SyringeDebugger::HandleException: Exception (Code: 0xC0000005 at 0x76FF430D)!\r\n";
+    private const string ChildExitOne = "[22:10:00] SyringeDebugger::Run: Done with exit code 1 (1).\r\n" +
+        "[22:10:00] WinMain: SyringeDebugger::Run finished.\r\n[22:10:00] WinMain: Exiting on success.\r\n";
+
+    [DataTestMethod]
+    [DataRow("", LcAccessViolation + ChildExitOne, SkirmishOutcome.Crashed, false)]
+    [DataRow(ClosedEngineLog, LcAccessViolation + ChildExitOne, SkirmishOutcome.Exited, true)]
+    [DataRow(ClosedEngineLog, LcAccessViolation + "Continuing\r\n" + ChildExitOne, SkirmishOutcome.Crashed, false)]
+    [DataRow(ClosedEngineLog, ChildExitOne, SkirmishOutcome.Crashed, false)]
+    [DataRow(ClosedEngineLog, LcAccessViolation + "SyringeDebugger::Run: Done with exit code 0 (0).", SkirmishOutcome.Exited, false)]
+    public async Task Completion_OnlyTerminalAccessViolationAfterLoopIsSilent(
+        string engine, string syringe, SkirmishOutcome outcome, bool silent)
+    {
+        InstallTestProcess();
+        File.WriteAllText(InGame("debug/debug.log.next"), engine);
+        File.WriteAllText(InGame("syringe.log.next"), syringe);
+        var conclusion = await _launcher.LaunchSkirmish(_spawn, Settings, ReadMap()).Completion!;
+        Assert.AreEqual(outcome, conclusion.Outcome);
+        Assert.AreEqual(silent, conclusion.SilentShutdownFault);
+        if (outcome == SkirmishOutcome.Crashed)
+            Assert.IsNull(conclusion.ToRecord("围困之都", "传统", "地联", DateTimeOffset.Now));
+    }
+
+    [DataTestMethod]
+    [DataRow("debug/debug.log", "Exception handler fired!\r\nException C0000005 at 004F671D", "0x004F671D")]
+    [DataRow("syringe.log", LcAccessViolation + ChildExitOne, "0x76FF430D")]
+    [DataRow("debug/snapshot-20230321-000642/except.txt",
+        "Internal Error encountered!\r\nEIP: 0x006847A2\r\nC:\\Games\\gamemd.exe+0x2847A2\r\n", "0x006847A2 gamemd.exe+0x2847A2")]
+    [DataRow("debug/debug.log", "Exception handler fired!\nEIP: 0x006847A2\ngamemd.exe+0x2847A2\nCall stack\nKERNEL32.DLL+0x1234", "0x006847A2 gamemd.exe+0x2847A2")]
+    [DataRow("debug/debug.log", "Exception handler fired!\nEIP: 0x006847A2\nCall stack\nKERNEL32.DLL+0x1234", "0x006847A2")]
+    public async Task Completion_OnlySummarizesCrashAddressAndModuleFromCurrentRun(string log, string text, string summary)
+    {
+        InstallTestProcess();
+        Directory.CreateDirectory(InGame("debug/snapshot-20230321-000642"));
+        File.WriteAllText(InGame("debug/debug.log"), "Exception C0000005 at 005BDCEB\r\n");
+        File.WriteAllText(InGame(log + ".next"), text);
+        var conclusion = await _launcher.LaunchSkirmish(_spawn, Settings, ReadMap()).Completion!;
+        Assert.AreEqual(SkirmishOutcome.Crashed, conclusion.Outcome);
+        Assert.AreEqual(summary, conclusion.CrashSummary);
+        Assert.IsNull(conclusion.MatchResult);
+        Assert.IsFalse(conclusion.SilentShutdownFault);
+    }
+
+    // PacketClass fields NAM3="Pilot\0", CMP3=0x0100. Same-size defeat packet changes only CMP3.
+    private const string WinPacket = "002000004E414D330007000650696C6F74000000434D50330005000400000100";
+    private const string LossPacket = "002000004E414D330007000650696C6F74000000434D50330005000400000200";
+
+    [DataTestMethod]
+    [DataRow(null, WinPacket, "", false, "胜利")]
+    [DataRow(WinPacket, null, "Sending game results.  SawCompletion=1\r\n", false, "完赛")]
+    [DataRow(WinPacket, LossPacket, "Sending game results.  SawCompletion=1\r\n", false, "失败")]
+    [DataRow(WinPacket, WinPacket, "Sending game results.  SawCompletion=1\r\n", false, "完赛")]
+    [DataRow(null, WinPacket, "Sending game results.  SawCompletion=0\r\n", false, "主动退出")]
+    [DataRow(null, WinPacket, "Sending game results.  SawCompletion=1\r\n", true, "完赛")]
+    public async Task Completion_OnlyUsesCurrentStatisticsForLocalCombatant(
+        string? oldPacket, string? newPacket, string results, bool observer, string expected)
+    {
+        InstallTestProcess();
+        var ini = IniDocument.Parse($"[Settings]\nScenario=spawnmap.ini\nName=Pilot\nPlayerCount=2\nIsSpectator={observer}");
+        var timestamp = new DateTime(2025, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        if (oldPacket != null)
+        {
+            File.WriteAllBytes(InGame("stats.dmp"), Convert.FromHexString(oldPacket));
+            File.SetLastWriteTimeUtc(InGame("stats.dmp"), timestamp);
+        }
+        if (newPacket != null)
+        {
+            File.WriteAllBytes(InGame("stats.dmp.next"), Convert.FromHexString(newPacket));
+            // Identical bytes with a new timestamp are ambiguous. Changed bytes
+            // with the same timestamp (e.g. coarse filesystem resolution) are fresh.
+            File.SetLastWriteTimeUtc(InGame("stats.dmp.next"), oldPacket == newPacket ? timestamp.AddMinutes(1) : timestamp);
+        }
+        File.WriteAllText(InGame("debug/debug.log.next"), results + ClosedEngineLog);
+        File.WriteAllText(InGame("syringe.log.next"), ChildAccessViolation);
+        var conclusion = await _launcher.LaunchSkirmish(ini, Settings, ReadMap()).Completion!;
+        Assert.AreEqual(SkirmishOutcome.Exited, conclusion.Outcome);
+        Assert.IsTrue(conclusion.SilentShutdownFault);
+        Assert.AreEqual(expected, conclusion.MatchResult);
+        Assert.AreEqual(expected, conclusion.ToRecord("围困之都", "传统", "地联", DateTimeOffset.Now)!.Result);
     }
 
     private const string ClosedEngineLog =
@@ -494,9 +609,9 @@ class Fixture {
         "WinMain: Exiting on success.\r\n";
 
     [DataTestMethod]
-    [DataRow(ClosedEngineLog, ChildAccessViolation, SkirmishOutcome.CrashedDuringShutdown)]
-    [DataRow("Sending game results.  SawCompletion=1\r\nProcessing EXIT event on frame 448\r\nDisconnect_Gracefully\r\nGame loop finished. Average FPS = 50\r\nMessageListClass::Init(Width: 632)\r\n", ChildAccessViolation, SkirmishOutcome.CrashedDuringShutdown)]
-    [DataRow("Sending game results.  SawCompletion=0\r\nProcessing EXIT event on frame 448\r\nDisconnect_Gracefully\r\nGame loop finished.\r\nMessageListClass::Init(Width: 632)\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
+    [DataRow(ClosedEngineLog, ChildAccessViolation, SkirmishOutcome.Exited)]
+    [DataRow("Sending game results.  SawCompletion=1\r\nProcessing EXIT event on frame 448\r\nDisconnect_Gracefully\r\nGame loop finished. Average FPS = 50\r\nMessageListClass::Init(Width: 632)\r\n", ChildAccessViolation, SkirmishOutcome.Exited)]
+    [DataRow("Sending game results.  SawCompletion=0\r\nProcessing EXIT event on frame 448\r\nDisconnect_Gracefully\r\nGame loop finished.\r\n", ChildAccessViolation, SkirmishOutcome.Exited)]
     [DataRow("Processing EXIT event on frame 448\r\nMessageListClass::Init(Width: 632)\r\nGame loop finished.\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
     [DataRow("Game loop finished.\r\nMessageListClass::Init(Width: 632)\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
     [DataRow(ClosedEngineLog + "Exception handler fired!\r\n", ChildAccessViolation, SkirmishOutcome.Crashed)]
@@ -515,7 +630,7 @@ class Fixture {
 
         var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
-        Assert.AreEqual(expected, await result.Completion!);
+        Assert.AreEqual(expected, (await result.Completion!).Outcome);
     }
 
     [TestMethod]
@@ -529,7 +644,7 @@ class Fixture {
 
         var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
-        Assert.AreEqual(SkirmishOutcome.Crashed, await result.Completion!);
+        Assert.AreEqual(SkirmishOutcome.Crashed, (await result.Completion!).Outcome);
     }
 
     [TestMethod]
@@ -539,6 +654,6 @@ class Fixture {
         File.WriteAllText(InGame("early-exit"), "");
         var result = _launcher.LaunchSkirmish(_spawn, Settings, ReadMap());
 
-        Assert.AreEqual(SkirmishOutcome.Crashed, await result.Completion!);
+        Assert.AreEqual(SkirmishOutcome.Crashed, (await result.Completion!).Outcome);
     }
 }

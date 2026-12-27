@@ -29,7 +29,9 @@ public sealed class LaunchResult
     public string Message { get; init; } = string.Empty;
     public LaunchCommandInfo Command { get; init; } = new();
     public int? ProcessId { get; init; }
-    public Task<SkirmishOutcome>? Completion { get; init; }
+    public string MapSha1 { get; init; } = "";
+    public string RuleHash { get; init; } = "";
+    public Task<MatchConclusion>? Completion { get; init; }
 }
 
 public sealed partial class YrGameLauncherService
