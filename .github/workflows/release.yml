@@ -49,7 +49,7 @@ jobs:
           gh release view v0.0.0-developer-channel --repo $env:GITHUB_REPOSITORY --json tagName
           if ($LASTEXITCODE) { throw 'Missing developer channel release' }
           "channel=$route" >> $env:GITHUB_OUTPUT
-          "VERSION=$($env:RELEASE_TAG.Substring(1))" >> $env:GITHUB_ENV
+          "RELEASE_VERSION=$($env:RELEASE_TAG.Substring(1))" >> $env:GITHUB_ENV
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -65,7 +65,7 @@ jobs:
       - name: Build and check both player architectures and the launcher installer
         if: steps.route.outputs.channel == 'stable'
         run: |
-          ./scripts/build_release.ps1 -Version $env:VERSION -Destination dist/Player
+          ./scripts/build_release.ps1 -Version $env:RELEASE_VERSION -Destination dist/Player
           foreach ($runtime in 'win-x64','win-x86') {
             ./scripts/build_update_client.ps1 -Runtime $runtime -Version 0.4.0 -Destination ".scratch/base-$runtime"
           }
@@ -73,7 +73,7 @@ jobs:
       - name: Build and check the developer client
         run: |
           ./scripts/build_developer.ps1 -Version 0.4.0 -Destination .scratch/base-developer
-          ./scripts/build_developer.ps1 -Version $env:VERSION -Destination dist/Developer
+          ./scripts/build_developer.ps1 -Version $env:RELEASE_VERSION -Destination dist/Developer
 
       - name: Check rejection of contaminated player packages
         if: steps.route.outputs.channel == 'stable'

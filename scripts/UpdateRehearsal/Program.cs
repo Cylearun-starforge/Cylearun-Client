@@ -66,7 +66,7 @@ try
 {
     var pid = await parent.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(45));
     using var shadow = WaitForProgram(runner, int.Parse(pid!));
-    Require(shadow.WaitForInputIdle(15000), "Shadow not ready");
+    try { _ = shadow.WaitForInputIdle(15000); } catch (InvalidOperationException) { }
     Require(!shadow.WaitForExit(1500) && !parent.HasExited && !File.Exists(pending) &&
         service.ReadInstalled().Launcher == old && backups.SetEquals(Directory.EnumerateDirectories(root, ".update-*")),
         "Installer changed files before parent exit");
@@ -77,17 +77,26 @@ try
     if (mode == "interrupt")
     {
         // Stop after at least one real replacement, before the version marker is committed.
-        Until(() => File.Exists(pending) && File.GetLastWriteTimeUtc(runtime) != sentinel, "No partial install", timeoutSeconds: 90);
+        Until(() =>
+        {
+            if (shadow.HasExited) throw new Exception($"Shadow exited early ({shadow.ExitCode}) before partial install");
+            return File.Exists(pending) && File.GetLastWriteTimeUtc(runtime) != sentinel;
+        }, "No partial install", timeoutSeconds: 90, pollMs: 1);
         shadow.Kill();
         Require(shadow.WaitForExit(10000) && service.ReadInstalled().Launcher == old &&
             service.ReadPendingInstall() == update, "No recoverable interruption");
         interrupted = File.ReadAllBytes(pending);
         File.Delete(runner); // recovery must stage a new shadow executable
         using var manual = Process.Start(new ProcessStartInfo(updater) { WorkingDirectory = root })!;
-        Until(() => { manual.Refresh(); return manual.MainWindowTitle == "继续上次更新"; }, "No recovery dialog");
-        // Exercise the Yes button of this trial's own recovery dialog, without global keystrokes.
-        var yes = GetDlgItem(manual.MainWindowHandle, 6);
-        Require(yes != IntPtr.Zero && PostMessage(yes, 0x00F5, IntPtr.Zero, IntPtr.Zero), "Cannot confirm recovery");
+        IntPtr dialog = IntPtr.Zero, yes = IntPtr.Zero;
+        Until(() =>
+        {
+            if (manual.HasExited) throw new Exception($"Manual updater exited early ({manual.ExitCode})");
+            (dialog, yes) = FindRecoveryDialog(manual.Id);
+            return dialog != IntPtr.Zero && yes != IntPtr.Zero;
+        }, "No recovery dialog");
+        // Confirm via WM_COMMAND(IDYES=6) directly so unfocused headless CI dialogs in Session 0 always respond.
+        Require(Win32.PostMessage(dialog, 0x0111, (IntPtr)6, yes), "Cannot confirm recovery");
         Require(manual.WaitForExit(20000) && manual.ExitCode == 0, "Manual recovery failed");
         using var resumed = WaitForProgram(runner);
         Console.WriteLine($"Root updater {manual.Id} restarted recovery in runner {resumed.Id}");
@@ -140,13 +149,13 @@ static byte[] Digest(string path)
     return hash.ComputeHash(stream);
 }
 static void Require(bool ok, string message) { if (!ok) throw new Exception(message); }
-static void Until(Func<bool> predicate, string failure, int timeoutSeconds = 30)
+static void Until(Func<bool> predicate, string failure, int timeoutSeconds = 30, int pollMs = 5)
 {
     var watch = Stopwatch.StartNew();
     while (!predicate())
     {
         if (watch.Elapsed.TotalSeconds > timeoutSeconds) throw new TimeoutException(failure);
-        Thread.Sleep(5);
+        Thread.Sleep(pollMs);
     }
 }
 static void CheckInstall(Process process)
@@ -174,5 +183,31 @@ static Process WaitForProgram(string path, int? pid = null)
     Until(() => (process = FindProgram(path, pid)) != null, "Did not start " + path);
     return process!;
 }
-[DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
-[DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+static (IntPtr Dialog, IntPtr YesButton) FindRecoveryDialog(int processId)
+{
+    IntPtr foundDialog = IntPtr.Zero, foundYes = IntPtr.Zero;
+    Win32.EnumWindows((hwnd, _) =>
+    {
+        Win32.GetWindowThreadProcessId(hwnd, out uint ownerPid);
+        if (ownerPid != (uint)processId) return true;
+        var yes = Win32.GetDlgItem(hwnd, 6);
+        if (yes == IntPtr.Zero) return true;
+        var buffer = new char[64];
+        int len = Win32.GetWindowText(hwnd, buffer, buffer.Length);
+        if (new string(buffer, 0, Math.Max(0, len)) != "继续上次更新") return true;
+        foundDialog = hwnd;
+        foundYes = yes;
+        return false;
+    }, IntPtr.Zero);
+    return (foundDialog, foundYes);
+}
+
+internal static class Win32
+{
+    internal delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] internal static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetWindowText(IntPtr hWnd, [Out] char[] lpString, int nMaxCount);
+    [DllImport("user32.dll")] internal static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll")] internal static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+}

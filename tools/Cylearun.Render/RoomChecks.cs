@@ -20,8 +20,9 @@ internal static partial class Program
         var row = new PlayerSlotRow { DataContext = new PlayerSlotViewModel(guest, 1, _ => { }) { IsRoomSlot = true } };
         var path = Path.Combine(output, "PlayerSlotRow.RoomGuest");
         Measure(row, path);
+        Measure(row, path + ".fit", includeText: true);
         row.Width = 340;
-        Measure(row, path + ".340");
+        Measure(row, path + ".fit.340", includeText: true);
     }
 
     private static void InspectRoomReadiness(MultiplayerLobbyView room, MainViewModel vm, string output)

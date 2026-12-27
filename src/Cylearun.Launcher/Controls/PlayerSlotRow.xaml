@@ -95,7 +95,8 @@
                         <TextBlock Canvas.Left="24" Canvas.Top="77" Width="212" Text="{Binding Title}"
                                    FontFamily="{DynamicResource FontBodyZh}" FontSize="20" Foreground="#C9EBF5" TextTrimming="CharacterEllipsis"/>
                     </Canvas>
-                    <StackPanel Canvas.Left="24" Canvas.Top="63" Orientation="Horizontal" TextElement.FontSize="19"
+                    <StackPanel AutomationProperties.AutomationId="RoomStatus" Canvas.Left="24" Canvas.Top="63" Width="212" Height="28"
+                                Orientation="Horizontal" TextElement.FontFamily="{DynamicResource FontBodyZh}" TextElement.FontSize="19"
                                 Visibility="{Binding IsRoomSlot, Converter={StaticResource BoolToVis}}">
                         <TextBlock AutomationProperties.AutomationId="RoomReadiness" ToolTipService.ShowOnDisabled="True">
                             <TextBlock.Style>
