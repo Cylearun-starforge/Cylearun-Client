@@ -250,7 +250,8 @@ public sealed class CnCNetProtocolAndMultiplayerTests
         bridge.Start();
         Assert.IsTrue(bridge.IsRunning);
         var registration = await server.ReceiveAsync(ct);
-        Assert.AreEqual(me, BinaryPrimitives.ReadUInt32LittleEndian(registration.Buffer));
+        // Rowtag v4.2.x registers the sender when the target is zero.
+        CollectionAssert.AreEqual(new byte[] { 0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0 }, registration.Buffer);
         var local = new IPEndPoint(IPAddress.Loopback, bridge.LocalBridgePort);
         await game.SendAsync(new byte[4], local, ct);
         byte[] packet = { 0, 1, 0x12, 0x34, 7, 9 };
@@ -259,16 +260,18 @@ public sealed class CnCNetProtocolAndMultiplayerTests
         Assert.AreEqual(me, BinaryPrimitives.ReadUInt32LittleEndian(frame.Buffer));
         Assert.AreEqual(peer, BinaryPrimitives.ReadUInt32LittleEndian(frame.Buffer.AsSpan(4)));
         CollectionAssert.AreEqual(packet, frame.Buffer[8..]);
-        var response = new byte[11];
+        var response = new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0x12, 0x34, 0, 1, 40 };
         BinaryPrimitives.WriteUInt32LittleEndian(response.AsSpan(4), me);
         await server.SendAsync(response, frame.RemoteEndPoint, ct);
         BinaryPrimitives.WriteUInt32LittleEndian(response, peer);
         BinaryPrimitives.WriteUInt32LittleEndian(response.AsSpan(4), peer);
+        response[12] = 41;
         await server.SendAsync(response, frame.RemoteEndPoint, ct);
         BinaryPrimitives.WriteUInt32LittleEndian(response.AsSpan(4), me);
-        response[8] = 42;
+        await server.SendAsync(response.AsMemory(0, 11), frame.RemoteEndPoint, ct);
+        response[12] = 42;
         await server.SendAsync(response, frame.RemoteEndPoint, ct);
-        CollectionAssert.AreEqual(new byte[] { 42, 0, 0 }, (await game.ReceiveAsync(ct)).Buffer);
+        CollectionAssert.AreEqual(new byte[] { 0x12, 0x34, 0, 1, 42 }, (await game.ReceiveAsync(ct)).Buffer);
         bridge.Stop();
         Assert.IsFalse(bridge.IsRunning);
     }
@@ -377,8 +380,10 @@ public sealed class CnCNetProtocolAndMultiplayerTests
             using var output = new StreamWriter(receiver.GetStream(), new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = true };
             var probe = guest.RefreshTunnelsAsync(ct: ct);
             var request = await tunnel.ReceiveAsync(ct);
-            Assert.AreEqual(version == 3 ? 50 : 20, request.Buffer.Length);
-            await tunnel.SendAsync(request.Buffer, request.RemoteEndPoint, ct);
+            Assert.AreEqual(50, request.Buffer.Length);
+            int idBytes = version == 3 ? 8 : 4;
+            CollectionAssert.AreEqual(new byte[idBytes], request.Buffer[..idBytes]);
+            await tunnel.SendAsync(request.Buffer.AsMemory(0, 12), request.RemoteEndPoint, ct);
             await probe;
             Assert.IsTrue(guest.Tunnels.Single().PingMs > 0);
             const string mapHash = "a9993e364706816aba3e25717850c26c9cd0d89d";

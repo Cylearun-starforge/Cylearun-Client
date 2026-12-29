@@ -10,5 +10,5 @@ Creating a room on GameSurge IRC previously caused `Excess Flood` disconnects be
 
 ## Consequences
 - Host slot edits use a `450ms` trailing debounce for `CYMP` and a `2.5s` trailing debounce for `#cylearun-games` room advertisements (with `30s` periodic rebroadcasts), coalescing rapid UI clicks into one state packet and one directory update.
-- Unexpected disconnects back off exponentially (`3s`, `6s`, `12s`, `24s`, max 4 retries) instead of leaving players stranded.
+- Guest sessions retry unexpected disconnects with exponential backoff (`3s`, `6s`, `12s`, `24s`, max 4 retries). [Self-hosted SASL sessions](../cncnet-self-hosting.md) require a fresh password after disconnection. The launcher discards the password after the login attempt.
 - Non-empty `#cylearun` room broadcasts remain protocol-compatible with CnCNet's 15-field `CTCP GAME` directory format.

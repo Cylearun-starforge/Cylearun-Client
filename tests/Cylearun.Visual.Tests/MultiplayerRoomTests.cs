@@ -7,6 +7,35 @@ namespace Cylearun.Visual.Tests;
 public class MultiplayerRoomTests
 {
     [TestMethod]
+    public void ConfiguredLobbyConnectsIndependentlyOfRelayProbesAndTracksNicknameChanges() =>
+        CollectionAssert.AreEqual(new[] { "NICK LocalPlayer", "JOIN #cylearun", "JOIN #cylearun-games",
+            "LocalPlayer False 0", "Pilot 3 True True" }, File.ReadAllLines(Path.Combine(Output, "NetworkConnection.txt")));
+
+    [TestMethod]
+    public void PrivateIrcLoginCanCancelAPendingTlsHandshakeAndRetryWithAnEmptyPasswordBox() =>
+        CollectionAssert.AreEqual(new[] { "True False False True", "False False 0 0", "True 0 True" },
+            File.ReadAllLines(Path.Combine(Output, "IrcCancel.txt")));
+
+    [TestMethod]
+    public void PrivateIrcPromptShowsTheDestinationAndClearsThePasswordOnCancel() =>
+        CollectionAssert.AreEqual(new[] { "True True False", "False True", "0 0", "1 False" },
+            File.ReadAllLines(Path.Combine(Output, "IrcLogin.txt")));
+
+    [TestMethod]
+    public void LobbyShowsTheConfiguredNetworkAndDoesNotFallBackOnInvalidConfiguration()
+    {
+        var observations = File.ReadAllLines(Path.Combine(Output, "NetworkProfiles.txt"));
+        StringAssert.Contains(observations[0], "虚幻官方大厅 #cylearun");
+        StringAssert.Contains(observations[1], "自建大厅 #cylearun");
+        StringAssert.Contains(observations[1], "localhost:6697");
+        StringAssert.Contains(observations[2], "cncnet.toml");
+        Assert.IsFalse(observations[2].Contains("invalid-configuration-marker"));
+        Assert.IsFalse(observations[2].Contains("官方大厅"));
+        StringAssert.Contains(observations[3], "虚幻官方大厅 #cylearun");
+        StringAssert.Contains(observations[3], "irc.cncnet.org:6667");
+    }
+
+    [TestMethod]
     public void HostCanRefreshRelaysFromInsideTheRoom() =>
         CollectionAssert.AreEqual(new[] { "刷新中继" },
             File.ReadAllLines(Path.Combine(Output, "RoomHostRefresh.txt")));

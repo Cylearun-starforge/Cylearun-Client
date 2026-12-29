@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using Cylearun.Core.Ini;
@@ -81,6 +82,9 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     private CnCNetRoomSession? active;
     private (string Directory, GameMapInfo[] Maps)? readinessCatalog;
     private long probeGeneration;
+    private readonly Dictionary<string, uint> relayIds = new(IgnoreCase);
+    private string? relayIdEndpoint;
+    private V3TunnelConnection? relayConnection;
     private V3LocalTunnelBridge? bridge;
     private (NetworkMatchSessionConfig Config, GameMatchOptions? Options)? pendingMatch;
     private string? cache;
@@ -108,12 +112,14 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     public bool IsLightCone { get; set; }
     public bool IncludeOfficialYrChannels { get; private set; }
     public string CurrentNick => irc.CurrentNick;
+    public string? AuthenticatedAccount => irc.AuthenticatedAccount;
     public bool IsConnected => irc.IsConnected;
     public CnCNetRoomSession? ActiveRoom { get { lock (gate) return active?.Snapshot(); } }
     public IReadOnlyList<MultiplayerRoomInfo> Rooms { get { lock (gate) return rooms.Values.Select(r => r.Copy()).ToArray(); } }
     public IReadOnlyList<CnCNetTunnelInfo> Tunnels { get { lock (gate) return tunnels.Values.Select(t => t.Copy()).ToArray(); } }
 
     public event Action<bool, string>? ConnectionStateChanged;
+    public event Action<string>? NicknameChanged;
     public event Action<IReadOnlyList<CnCNetTunnelInfo>>? TunnelsUpdated;
     public event Action<IReadOnlyList<MultiplayerRoomInfo>>? RoomsUpdated;
     public event Action<string, string>? ChatLineAdded;
@@ -148,12 +154,14 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             RoomsUpdated?.Invoke(Rooms);
             RoomStateChanged?.Invoke(null);
             ConnectionStateChanged?.Invoke(false, reason);
-            if (!manualDisconnect && disposed == 0 && !string.IsNullOrEmpty(lastDisplayUsername))
+            // A password is supplied for a single login. Only guest sessions can reconnect unattended.
+            if (!irc.RequiresCredentials && !manualDisconnect && disposed == 0 && !string.IsNullOrEmpty(lastDisplayUsername))
                 _ = TryAutoReconnectAsync();
         };
         irc.ChatMessageReceived += (channel, nick, text) => ChatLineAdded?.Invoke(channel, $"<{nick}> {text}");
         irc.ChannelUsersReceived += (channel, names) => UpdateUsers(channel, names);
         irc.UserJoined += (channel, nick) => UpdateUsers(channel, null, nick);
+        irc.UserRenamed += RenameUser;
         irc.UserParted += Part;
         irc.UserKicked += (channel, nick, _) =>
         {
@@ -186,9 +194,10 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         _ = MaintainAsync(lifetime.Token);
     }
 
-    private async Task ObserveAsync(Task task)
+    private async Task ObserveAsync(Task task, CancellationToken ct = default)
     {
         try { await task.ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) { if (disposed == 0) JoinError?.Invoke(ex.Message); }
     }
 
@@ -252,7 +261,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         IncludeOfficialYrChannels = includeOfficialYrChannels;
         if (!includeOfficialYrChannels) ActiveLobbyChannel = CylearunChannel;
 
-        var refresh = ObserveAsync(RefreshTunnelsAsync(cache, ct));
+        var refresh = ObserveAsync(RefreshTunnelsAsync(cache, ct), ct);
         await irc.ConnectAsync(SanitizeIrcNickname(displayUsername, preferredIrcNick), DefaultGameVersion, ct).ConfigureAwait(false);
 
         await irc.JoinChannelAsync(CylearunChannel).ConfigureAwait(false);
@@ -393,6 +402,15 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         seenLaunchIds.Clear();
         lastGame = 0;
         hostedGame = null;
+        ReleasePendingMatch();
+        relayIdEndpoint = null;
+        relayIds.Clear();
+        relayConnection?.Dispose();
+        relayConnection = null;
+    }
+
+    private void ReleasePendingMatch()
+    {
         bridge?.Dispose();
         bridge = null;
         pendingMatch = null;
@@ -407,6 +425,59 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             users.Remove(channel);
         }
         RoomStateChanged?.Invoke(null);
+    }
+
+    private void RenameUser(string oldNick, string newNick)
+    {
+        bool Rename(MultiplayerRoomInfo room)
+        {
+            bool host = IgnoreCase.Equals(room.HostName, oldNick);
+            if (!host && !room.PlayerNames.Contains(oldNick, IgnoreCase)) return false;
+            if (host) room.HostName = newNick;
+            room.PlayerNames = room.PlayerNames.Select(n => IgnoreCase.Equals(n, oldNick) ? newNick : n).ToArray();
+            return true;
+        }
+
+        var changed = new List<(string Channel, string[] Users)>();
+        CnCNetRoomSession? session = null;
+        bool listings = false;
+        lock (gate)
+        {
+            foreach (var (channel, members) in users)
+            {
+                if (!members.Remove(oldNick)) continue;
+                members.Add(newNick);
+                changed.Add((channel, members.OrderBy(n => n, IgnoreCase).ToArray()));
+            }
+            foreach (var room in rooms.Values) listings |= Rename(room);
+            if (active != null)
+            {
+                var seat = active.Slots.FirstOrDefault(s => s.State == SlotState.Human && IgnoreCase.Equals(s.Username, oldNick));
+                if (Rename(active.Room) || seat != null)
+                {
+                    // WPF refuses a queued launch if its host no longer matches the room.
+                    if (IgnoreCase.Equals(active.Room.HostName, newNick)) ReleasePendingMatch();
+                    if (seat != null) seat.Username = newNick;
+                    if (relayIds.Remove(oldNick, out var id)) relayIds[newNick] = id;
+                    // Only the host advances the rules revision. Guests wait for its new roster.
+                    if (active.IsHost) active.InvalidateReadiness();
+                    else
+                    {
+                        foreach (var player in active.Slots) player.IsReady = false;
+                    }
+                    active.LocalReady = null;
+                    active.PendingSeat = null;
+                    pending = null;
+                    session = active.Snapshot();
+                }
+            }
+        }
+        if (IgnoreCase.Equals(newNick, CurrentNick)) NicknameChanged?.Invoke(newNick);
+        foreach (var (channel, names) in changed) UsersUpdated?.Invoke(channel, names);
+        if (listings) RoomsUpdated?.Invoke(Rooms);
+        if (session == null) return;
+        RoomStateChanged?.Invoke(session);
+        if (session.IsHost) _ = ObserveAsync(SendStateAsync(session));
     }
 
     private void Part(string channel, string nick)
@@ -457,6 +528,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 var room = active.Room;
                 if (active.IsHost && !set.SetEquals(room.PlayerNames))
                 {
+                    foreach (var departed in relayIds.Keys.Where(n => !set.Contains(n)).ToArray())
+                        relayIds.Remove(departed);
                     active.HostReadyRevision++;
                     // A guest already in the first NAMES response may have no subsequent JOIN.
                     broadcastRoster = (active.IsLightCone || active.UsesFullOptions) && names != null;
@@ -1312,6 +1385,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             channel = active.Room.ChannelName;
             game = hostedGame;
             game.Finishing = true;
+            if (pendingMatch?.Config.GameId == gameId) ReleasePendingMatch();
         }
         try
         {
@@ -1384,13 +1458,34 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         string start;
         if (tunnel.Version == 3)
         {
-            start = "STARTV3 " + launch.Id + string.Concat(names.Select(n => $";{CalculateV3PlayerId(n)};{n};{tunnel.EndpointKey}"));
+            lock (gate)
+            {
+                ValidateHostedLaunch(session, ct);
+                // Merely browsing other relays must not consume another set of mappings.
+                if (!IgnoreCase.Equals(relayIdEndpoint, tunnel.EndpointKey))
+                {
+                    relayIds.Clear();
+                    relayIdEndpoint = tunnel.EndpointKey;
+                }
+                // A mapping belongs to one continuous room membership, never to a global nickname.
+                foreach (var name in names)
+                {
+                    if (relayIds.ContainsKey(name)) continue;
+                    uint id;
+                    do { id = (uint)Random.Shared.NextInt64(1, 1L << 32); } while (relayIds.ContainsValue(id));
+                    relayIds.Add(name, id);
+                }
+                start = "STARTV3 " + launch.Id + string.Concat(names.Select(n => $";{relayIds[n]};{n};{tunnel.EndpointKey}"));
+            }
         }
         else
         {
             var ports = await service.RequestV2PortsAsync(tunnel, humans.Length, ct).ConfigureAwait(false);
             start = "STARTV2 " + launch.Id + string.Concat(names.Select((n, i) => $";{n};{tunnel.Address}:{ports[i]}"));
         }
+        var longest = tunnel.Version == 3 && !session.UsesFullOptions ? "CY" + start : start;
+        if (!CnCNetIrcClient.FitsRoomNotice(session.Room.ChannelName, longest))
+            throw new InvalidOperationException("开局消息超过 IRC 单行限制，请改用 IPv4 地址或较短的中继域名和昵称。");
         await stateWriter.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -1417,6 +1512,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         if (fields.Length != 1 + stride * humans.Count || !humans.TryGetValue(CurrentNick, out var local) ||
             tunnel.Version != (v3 ? 3 : 2)) throw new InvalidDataException("Mismatched start message.");
         var seen = new HashSet<string>(IgnoreCase);
+        var v2Ports = new HashSet<int>();
         for (int i = 1; i < fields.Length; i += stride)
         {
             string name = fields[i + stride - 2];
@@ -1435,7 +1531,9 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             {
                 var pair = address.Split(':');
                 if (pair.Length != 2 || !IgnoreCase.Equals(pair[0], tunnel.Address) ||
-                    !ushort.TryParse(pair[1], out ushort port) || port == 0) throw new InvalidDataException("Invalid V2 port.");
+                    !int.TryParse(pair[1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int rawPort) ||
+                    !CnCNetTunnelService.TryNormalizeV2Port(rawPort, out int port) || !v2Ports.Add(port))
+                    throw new InvalidDataException("Invalid V2 port.");
                 s.RemotePort = port;
             }
         }
@@ -1448,9 +1546,23 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             {
                 if (humans.Values.Select(s => s.V3TunnelPlayerId).Distinct().Count() != humans.Count)
                     throw new InvalidDataException("Duplicate V3 player ID.");
-                next = new V3LocalTunnelBridge(local.V3TunnelPlayerId, new IPEndPoint(ip, tunnel.Port),
-                    humans.Values.Select(s => (s.V3TunnelPlayerId, (ushort)s.RemotePort)));
-                next.Start();
+                var endpoint = new IPEndPoint(ip, tunnel.Port);
+                lock (gate)
+                {
+                    if (active?.Room.ChannelName != session.Room.ChannelName || disposed != 0) return;
+                    if (session.IsHost) ValidateHostedLaunch(session, ct);
+                    else if (launch.LocalReady == null || !ReferenceEquals(launch.LocalReady, active.LocalReady))
+                        throw new InvalidOperationException("本机准备状态已改变，请重新准备。");
+                    ReleasePendingMatch();
+                    if (relayConnection?.Matches(local.V3TunnelPlayerId, endpoint) != true)
+                    {
+                        relayConnection?.Dispose();
+                        relayConnection = new V3TunnelConnection(local.V3TunnelPlayerId, endpoint);
+                    }
+                    next = new V3LocalTunnelBridge(relayConnection,
+                        humans.Values.Select(s => (s.V3TunnelPlayerId, (ushort)s.RemotePort)));
+                    next.Start();
+                }
             }
             var map = LocalMap ?? new GameMapInfo { DisplayName = launch.Map, IsLightCone = session.IsLightCone };
             var config = new NetworkMatchSessionConfig

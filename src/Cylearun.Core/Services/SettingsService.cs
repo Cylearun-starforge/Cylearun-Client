@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Cylearun.Core.Models;
+using Cylearun.Core.Net.CnCNet;
 using Tomlyn;
 
 namespace Cylearun.Core.Services;
@@ -49,6 +50,18 @@ public sealed class SettingsService
             Directory.CreateDirectory(appData);
             return Path.Combine(appData, fileName);
         }
+    }
+
+    public CnCNetNetworkProfile LoadNetworkProfile()
+    {
+        // The install directory may be readable even when settings must go to LocalAppData.
+        const string fileName = "cncnet.toml";
+        var selected = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(SettingsFilePath))!, fileName);
+        var installed = Path.GetFullPath(Path.Combine(_baseDirectory, "userdata", fileName));
+        var profile = CnCNetNetworkProfile.Load(selected);
+        if (profile.IsDefault && !string.Equals(selected, installed, StringComparison.OrdinalIgnoreCase))
+            return CnCNetNetworkProfile.Load(installed);
+        return profile;
     }
 
     public LauncherSettings Load()

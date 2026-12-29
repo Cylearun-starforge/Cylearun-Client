@@ -10,7 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Cylearun.Core.Tests;
 
 [TestClass]
-public sealed class RoomMapLobbyTests
+public sealed partial class RoomMapLobbyTests
 {
     // SHA-1 test vectors for "abc" and "The quick brown fox jumps over the lazy dog".
     private const string Original = "a9993e364706816aba3e25717850c26c9cd0d89d";
@@ -121,7 +121,7 @@ public sealed class RoomMapLobbyTests
         _guest.IsLightCone = _host.IsLightCone = lightCone;
         var refresh = _guest.RefreshTunnelsAsync(ct: Token);
         var packet = await _relay.ReceiveAsync(Token);
-        await _relay.SendAsync(packet.Buffer, packet.RemoteEndPoint, Token);
+        await _relay.SendAsync(packet.Buffer.AsMemory(0, 12), packet.RemoteEndPoint, Token);
         await refresh;
         if (custom != null) _host.LocalMap = custom.Map;
         await _host.CreateRoomAsync("Test", 8, null, _guest.Tunnels.Single(),
@@ -200,6 +200,45 @@ public sealed class RoomMapLobbyTests
         await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
             $":server 353 Alice = {channel} :@Alice Bob\r\n:server 366 Alice {channel} :End\r\n"), Token);
         return await DeliverState(await ReadNotice("LCMP"));
+    }
+
+    [TestMethod]
+    public async Task TaggedNickChangesKeepTheHostAndSeatButRequireNewReadiness()
+    {
+        var before = await PrepareRulesRoom(new());
+        using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+        await _guest.ToggleReadyAsync();
+        await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY"));
+        Assert.IsTrue(_host.ActiveRoom!.Slots.Single(s => s.Username == "Bob").IsReady);
+        var newNames = new List<string>();
+        _host.UsersUpdated += (channel, names) =>
+        {
+            if (channel != before.Room.ChannelName) return;
+            newNames.Clear();
+            newNames.AddRange(names);
+        };
+        var renamed = "@account=playerA :Alice!u@h NICK :AliceNew\r\n@account=playerB :Bob!u@h NICK :BobNew\r\n";
+        await _sender.GetStream().WriteAsync(Encoding.UTF8.GetBytes(renamed), Token);
+        await RelayGuestNotice("PRIVMSG #cylearun :barrier");
+        Assert.AreEqual("AliceNew", _host.CurrentNick);
+        CollectionAssert.AreEquivalent(new[] { "AliceNew", "BobNew" }, newNames);
+        var room = _host.ActiveRoom!;
+        Assert.AreEqual("AliceNew", room.Room.HostName);
+        Assert.IsTrue(room.Slots.Single(s => s.Username == "AliceNew").IsHost);
+        Assert.IsFalse(room.Slots.Single(s => s.Username == "BobNew").IsReady);
+        Assert.AreEqual(before.Slots.Single(s => s.Username == "Bob").ColorIndex,
+            room.Slots.Single(s => s.Username == "BobNew").ColorIndex);
+
+        var refreshed = new TaskCompletionSource<CnCNetRoomSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _guest.RoomStateChanged += updated =>
+        {
+            if (updated?.Slots.Any(s => s.Username == "BobNew") == true) refreshed.TrySetResult(updated);
+        };
+        await _output.WriteAsync(renamed);
+        var guest = await refreshed.Task.WaitAsync(Token);
+        Assert.AreEqual("AliceNew", guest.Room.HostName);
+        Assert.IsFalse(guest.IsReady);
+        Assert.IsTrue(guest.Slots.Single(s => s.Username == "BobNew").IsLocalPlayer);
     }
 
     private async Task RelayGuestNotice(string line)

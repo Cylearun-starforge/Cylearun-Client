@@ -519,7 +519,11 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _isCnCNetConnected;
     public bool IsCnCNetConnected { get => _isCnCNetConnected; private set => SetProperty(ref _isCnCNetConnected, value); }
     private bool _isCnCNetConnecting;
-    public bool IsCnCNetConnecting { get => _isCnCNetConnecting; private set => SetProperty(ref _isCnCNetConnecting, value); }
+    public bool IsCnCNetConnecting
+    {
+        get => _isCnCNetConnecting;
+        private set { if (SetProperty(ref _isCnCNetConnecting, value)) OnPropertyChanged(nameof(CanSubmitIrcLogin)); }
+    }
     private bool _isPasswordModalOpen;
     public bool IsPasswordModalOpen { get => _isPasswordModalOpen; private set => SetProperty(ref _isPasswordModalOpen, value); }
     private string _lobbyChatInput = "";
@@ -537,10 +541,6 @@ public sealed partial class MainViewModel : ObservableObject
     private string _lobbyError = "";
     public string LobbyError { get => _lobbyError; private set => SetProperty(ref _lobbyError, value); }
     public int OnlineChannelCount => OnlineChannelUsers.Count;
-    public string CnCNetStatusText => IsCnCNetConnected
-        ? $"已连接 · 在线 {OnlineChannelCount} 人 · 昵称 {ActiveIrcNick}"
-        : IsCnCNetConnecting ? "正在连接 CnCNet 全球服务器..."
-        : string.IsNullOrEmpty(_disconnectReason) ? "未连接 CnCNet" : $"连接中断 · {_disconnectReason}";
     public string EmptyRoomHint => IsCnCNetConnected ? "当前筛选下暂无房间，可点击「创建房间」发起对局"
         : IsCnCNetConnecting ? "正在连接 CnCNet 获取实时房间..." : CnCNetStatusText;
     private sealed class ChannelHistory
@@ -663,13 +663,15 @@ public sealed partial class MainViewModel : ObservableObject
         SettingsService? settingsService = null, Func<bool>? hasGameProcess = null, MatchHistoryService? history = null,
         CnCNetLobbyCoordinator? lobby = null)
     {
-        _cncnet = lobby ?? new CnCNetLobbyCoordinator();
         if (history != null) _history = history;
         _hasGameProcess = hasGameProcess ?? HasRunningGameProcess;
         LocalSupport = support;
         SuppressAutoConnect = offline;
         EncodingInitializer.EnsureRegistered();
         _settingsService = settingsService ?? new SettingsService();
+        try { _network = lobby == null ? _settingsService.LoadNetworkProfile() : CnCNetNetworkProfile.Public; }
+        catch (InvalidDataException ex) { _networkError = ex.Message; }
+        _cncnet = lobby ?? CreateLobby();
         Settings = _settingsService.Load();
         if (LocalSupport != null) LocalSupport.GameDirectory = Settings.GameDirectory;
 #if DEVELOPER
@@ -895,6 +897,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsRecordsDrawerOpen = false;
         IsCreateRoomOpen = false;
         CancelPassword();
+        CancelIrcLogin();
     }
 
     private void InitializeSkirmishSlots()
@@ -1173,12 +1176,19 @@ public sealed partial class MainViewModel : ObservableObject
             ApplyRoomFilter();
             RefreshWatchlist();
         };
+        _cncnet.NicknameChanged += nickname => OnUi(() => { ActiveIrcNick = nickname; UpdateStatus(); });
         _cncnet.ConnectionStateChanged += (connected, reason) => OnUi(() =>
         {
             IsCnCNetConnected = connected;
             ActiveIrcNick = connected ? _cncnet.CurrentNick : "";
-            _disconnectReason = connected ? "" : reason;
-            if (!connected)
+            _disconnectReason = connected ? "" : IrcAccount == null ? reason : "请点击「刷新/重连」重新登录";
+            if (connected)
+            {
+                // IRC registration completes independently of the HTTP directory and UDP probes.
+                IsCnCNetConnecting = false;
+                CancelIrcLogin();
+            }
+            else
             {
                 foreach (var history in _channels.Values) history.Users.Clear();
                 AllRooms.Clear();
@@ -1207,18 +1217,6 @@ public sealed partial class MainViewModel : ObservableObject
         _cncnet.RoomStateChanged += OnRoomStateChanged;
         _cncnet.JoinError += error => OnUi(() => LobbyError = error);
         _cncnet.MatchLaunchReady += OnMatchLaunchReady;
-    }
-
-    private async Task ConnectCnCNetAsync()
-    {
-        if (IsCnCNetConnecting || _cncnet.IsConnected || SuppressAutoConnect) return;
-        IsCnCNetConnecting = true;
-        LobbyError = "";
-        UpdateStatus();
-        _roomTimer.Start();
-        try { await _cncnet.ConnectAsync(Username, CnCNetNickname, TunnelCache, includeOfficialYrChannels: false, ct: _lifetime.Token); }
-        catch (Exception ex) { _disconnectReason = ex.Message; }
-        finally { IsCnCNetConnecting = false; UpdateStatus(); }
     }
 
     public void Shutdown()

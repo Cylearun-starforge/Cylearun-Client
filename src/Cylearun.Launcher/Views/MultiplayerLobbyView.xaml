@@ -34,6 +34,15 @@
     </UserControl.Resources>
     <Grid>
         <Grid Visibility="{Binding IsInMultiplayerRoom, Converter={StaticResource InvBoolToVis}}">
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsIrcLoginOpen}" Value="True">
+                        <Setter Property="IsEnabled" Value="False"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
         <Canvas Width="1920" Height="1080">
             <!-- Top Header -->
             <StackPanel Canvas.Left="46" Canvas.Top="36" Orientation="Horizontal">
@@ -72,7 +81,7 @@
             </StackPanel>
             <StackPanel Canvas.Left="636" Canvas.Top="86" Orientation="Horizontal">
                 <Border Background="#99071D2E" BorderBrush="#7739BEF1" BorderThickness="1" Padding="14,5" Margin="0,0,16,0">
-                    <TextBlock Text="当前频道：虚幻官方大厅 #cylearun" Foreground="#73F4FF" FontSize="{DynamicResource FontSizeSm}"/>
+                    <TextBlock Text="{Binding LobbyChannelLabel}" ToolTip="{Binding ServerName}" Foreground="#73F4FF" FontSize="{DynamicResource FontSizeSm}"/>
                 </Border>
                 <TextBlock FontSize="17" Foreground="#C8EEFA" VerticalAlignment="Center" Text="{Binding ActiveIrcNick, StringFormat='昵称  {0}'}"/>
             </StackPanel>
@@ -675,5 +684,45 @@
         <TextBlock Text="{Binding LobbyError}" Foreground="#FFD187" Background="#F0091A24" FontSize="18" Padding="16,5"
                    HorizontalAlignment="Center" VerticalAlignment="Bottom" MaxWidth="1080" TextWrapping="Wrap"
                    Visibility="{Binding LobbyError, Converter={StaticResource NotEmptyToVis}}"/>
+        <Grid Background="#CE020B14" KeyboardNavigation.TabNavigation="Cycle" KeyDown="OnIrcLoginKeyDown"
+              Visibility="{Binding IsIrcLoginOpen, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+            <Border Width="570" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource PanelCard}"
+                    Background="#FF081D2D" Padding="36,30">
+                <StackPanel>
+                    <TextBlock Text="登录自建大厅" FontFamily="{DynamicResource FontTitleZh}" FontSize="30" Foreground="White"/>
+                    <Grid Margin="0,22,0,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="100"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="IRC 服务器" FontSize="17" Foreground="#9CE2F5"/>
+                        <TextBlock Grid.Column="1" Text="{Binding ServerName}" TextWrapping="Wrap" FontSize="18" Foreground="White"/>
+                        <TextBlock Grid.Row="1" Text="账号" FontSize="17" Foreground="#9CE2F5" Margin="0,10,0,0"/>
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding IrcAccount}" TextWrapping="Wrap"
+                                   FontSize="18" Foreground="White" Margin="0,10,0,0"/>
+                    </Grid>
+                    <TextBlock Text="密码" FontSize="17" Foreground="#9CE2F5"/>
+                    <PasswordBox x:Name="IrcPassword" Height="46" FontSize="21" Padding="10,0" Margin="0,7,0,0"
+                                 VerticalContentAlignment="Center" Background="#FF03121E" Foreground="White" CaretBrush="White"
+                                 BorderBrush="#9339BEF1" AutomationProperties.Name="IRC 账号密码" IsEnabled="{Binding CanSubmitIrcLogin}"
+                                 IsVisibleChanged="IrcPasswordVisibilityChanged"/>
+                    <TextBlock Text="请确认服务器地址。密码仅用于本次 TLS 登录，不会保存到本机。"
+                               TextWrapping="Wrap" Margin="0,12,0,0" FontSize="16" Foreground="#A2C5D7"/>
+                    <TextBlock Text="{Binding IrcLoginError}" Foreground="#FFD187" FontSize="17" Margin="0,10,0,0" TextWrapping="Wrap"
+                               Visibility="{Binding IrcLoginError, Converter={StaticResource NotEmptyToVis}}"/>
+                    <TextBlock Text="正在登录…" FontSize="17" Foreground="#7FE3FF" Margin="0,10,0,0"
+                               Visibility="{Binding IsCnCNetConnecting, Converter={StaticResource BoolToVis}}"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,26,0,0">
+                        <Button x:Name="IrcCancel" Content="暂不登录" Click="CancelIrcLogin" Style="{StaticResource HudPillButtonStyle}" Width="130" Height="44"/>
+                        <Button Content="登录大厅" Click="SubmitIrcLogin" Style="{StaticResource HudPillButtonStyle}"
+                                IsEnabled="{Binding CanSubmitIrcLogin}" Width="150" Height="44" Margin="14,0,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </UserControl>

@@ -12,6 +12,38 @@ public partial class MultiplayerLobbyView : UserControl
         InitializeComponent();
     }
 
+    private async void SubmitIrcLogin(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm || vm.IsCnCNetConnecting) return;
+        using var password = IrcPassword.SecurePassword;
+        IrcPassword.Clear();
+        var login = vm.SubmitIrcLoginAsync(password);
+        if (vm.IsCnCNetConnecting) IrcCancel.Focus();
+        await login;
+        if (vm.IsIrcLoginOpen) IrcPassword.Focus();
+    }
+
+    private void CancelIrcLogin(object sender, RoutedEventArgs e)
+    {
+        IrcPassword.Clear();
+        if (DataContext is MainViewModel vm) vm.CancelIrcLogin();
+    }
+
+    private void IrcPasswordVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        var input = (PasswordBox)sender;
+        if (input.IsVisible) input.Focus();
+        else input.Clear();
+    }
+
+    private void OnIrcLoginKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && IrcPassword.IsKeyboardFocusWithin) SubmitIrcLogin(sender, e);
+        else if (e.Key == Key.Escape) CancelIrcLogin(sender, e);
+        else return;
+        e.Handled = true;
+    }
+
     private void ToggleRules(object sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel vm) vm.ShowRoomRules = !vm.ShowRoomRules;

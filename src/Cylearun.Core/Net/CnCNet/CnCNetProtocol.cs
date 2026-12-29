@@ -32,6 +32,9 @@ public static class CnCNetProtocol
         ("irc.cncnet.org", new[] { 6667, 6660, 6666, 6668 })
     };
 
+    internal static bool IsPublicIrcHost(string asciiHost) => DefaultIrcServers.Any(s =>
+        s.Host.Equals(asciiHost.TrimEnd('.'), StringComparison.OrdinalIgnoreCase));
+
     private static byte[] Hash(string input) => SHA1.HashData(Encoding.ASCII.GetBytes(input));
     public static string CalculateSha1HexLower(string asciiInput) => Convert.ToHexString(Hash(asciiInput)).ToLowerInvariant();
     public static string DeriveDefaultChannelKey(string channelName) => CalculateSha1HexLower(channelName)[..10];

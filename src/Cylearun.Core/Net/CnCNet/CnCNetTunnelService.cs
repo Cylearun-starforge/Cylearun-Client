@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace Cylearun.Core.Net.CnCNet;
@@ -34,8 +36,13 @@ public sealed class CnCNetTunnelService
         { Timeout = TimeSpan.FromSeconds(8) };
 
     private readonly HttpClient http;
+    private readonly CnCNetNetworkProfile profile;
 
-    public CnCNetTunnelService(HttpClient? client = null) => http = client ?? DefaultClient;
+    public CnCNetTunnelService(HttpClient? client = null, CnCNetNetworkProfile? profile = null)
+    {
+        http = client ?? DefaultClient;
+        this.profile = profile ?? CnCNetNetworkProfile.Public;
+    }
 
     public static IReadOnlyList<CnCNetTunnelInfo> ParseMasterList(string rawContent)
     {
@@ -63,14 +70,32 @@ public sealed class CnCNetTunnelService
         return result;
     }
 
-    public async Task<IReadOnlyList<CnCNetTunnelInfo>> FetchAndPingTunnelsAsync(string? cacheFilePath = null,
-        int maxPingCount = 24, CancellationToken ct = default)
+    private async Task<IReadOnlyList<CnCNetTunnelInfo>> GetTunnelListAsync(string? cacheFilePath, CancellationToken ct)
     {
-        IReadOnlyList<CnCNetTunnelInfo> list;
+        ct.ThrowIfCancellationRequested();
+        if (profile.StaticTunnel is { } relay)
+        {
+            return new[]
+            {
+                new CnCNetTunnelInfo
+                {
+                    Address = relay.Host, Port = relay.Port, Version = 3,
+                    Name = $"{relay.Host}:{relay.Port}", CountryCode = "自建"
+                }
+            };
+        }
+
+        // Both cache writes and offline reads must stay within this IRC network and directory.
+        if (!profile.IsDefault && !string.IsNullOrWhiteSpace(cacheFilePath))
+        {
+            string identity = $"{profile.UseTls}:{profile.IrcHost}:{profile.IrcPort}\n{profile.MasterList!.AbsoluteUri}";
+            cacheFilePath += "." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..32];
+        }
+
         try
         {
-            var raw = await http.GetStringAsync(CnCNetProtocol.MasterTunnelListUrl, ct).ConfigureAwait(false);
-            list = ParseMasterList(raw);
+            var raw = await http.GetStringAsync(profile.MasterList, ct).ConfigureAwait(false);
+            var list = ParseMasterList(raw);
             if (list.Count == 0) throw new InvalidDataException("Empty tunnel list.");
             if (!string.IsNullOrWhiteSpace(cacheFilePath))
             {
@@ -81,13 +106,19 @@ public sealed class CnCNetTunnelService
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Optional cache. */ }
             }
+            return list;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && File.Exists(cacheFilePath)
             && ex is HttpRequestException or OperationCanceledException or InvalidDataException)
         {
-            list = ParseMasterList(await File.ReadAllTextAsync(cacheFilePath!, ct).ConfigureAwait(false));
+            return ParseMasterList(await File.ReadAllTextAsync(cacheFilePath!, ct).ConfigureAwait(false));
         }
+    }
 
+    public async Task<IReadOnlyList<CnCNetTunnelInfo>> FetchAndPingTunnelsAsync(string? cacheFilePath = null,
+        int maxPingCount = 24, CancellationToken ct = default)
+    {
+        var list = await GetTunnelListAsync(cacheFilePath, ct).ConfigureAwait(false);
         using var gate = new SemaphoreSlim(8);
         var candidates = list.OrderByDescending(t => t.Official).ThenByDescending(t => t.Version).Take(maxPingCount);
         await Task.WhenAll(candidates.Select(async t =>
@@ -113,14 +144,16 @@ public sealed class CnCNetTunnelService
         {
             using var udp = new UdpClient();
             udp.Connect(await ResolveAsync(t.Address, timeout.Token).ConfigureAwait(false), t.Port);
-            var packet = new byte[t.Version == 3 ? 50 : 20];
-            if (t.Version == 3) Random.Shared.NextBytes(packet.AsSpan(8, 4));
+            // Rowtag 4.2.x echoes the first 12 bytes for V2 and V3. Keep both route IDs zero.
+            var packet = new byte[50];
+            Random.Shared.NextBytes(packet.AsSpan(8, 4));
             var watch = Stopwatch.StartNew();
             await udp.SendAsync(packet, timeout.Token).ConfigureAwait(false);
             while (true)
             {
                 var response = await udp.ReceiveAsync(timeout.Token).ConfigureAwait(false);
-                if (t.Version == 3 ? response.Buffer.AsSpan().StartsWith(packet.AsSpan(0, 12)) : response.Buffer.Length >= 4)
+                if (t.Version == 2 && response.Buffer.Length != 12) continue;
+                if (response.Buffer.AsSpan().StartsWith(packet.AsSpan(0, 12)))
                     return Math.Max(1, (int)watch.ElapsedMilliseconds);
             }
         }
@@ -144,8 +177,19 @@ public sealed class CnCNetTunnelService
         var url = new UriBuilder("http", tunnel.Address, tunnel.Port, "request") { Query = $"clients={clientCount}" };
         string response = await http.GetStringAsync(url.Uri, ct).ConfigureAwait(false);
         var ports = JsonSerializer.Deserialize<int[]>(response);
-        if (ports == null || ports.Distinct().Count() != clientCount || ports.Length != clientCount
-            || ports.Any(p => p is < 1 or > 65535)) throw new InvalidDataException("Invalid V2 tunnel ports.");
+        if (ports == null || ports.Length != clientCount)
+            throw new InvalidDataException("Invalid V2 tunnel ports.");
+        var seen = new HashSet<int>();
+        for (int i = 0; i < ports.Length; i++)
+            if (!TryNormalizeV2Port(ports[i], out ports[i]) || !seen.Add(ports[i]))
+                throw new InvalidDataException("Invalid or duplicate V2 tunnel port.");
         return ports;
+    }
+
+    internal static bool TryNormalizeV2Port(int value, out int port)
+    {
+        // Rowtag sends signed shorts. STARTV2 and spawn.ini use the same 16 bits as unsigned IDs.
+        port = value is >= short.MinValue and <= ushort.MaxValue ? unchecked((ushort)value) : 0;
+        return port != 0;
     }
 }

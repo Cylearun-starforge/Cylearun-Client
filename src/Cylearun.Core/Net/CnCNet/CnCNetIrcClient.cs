@@ -1,10 +1,31 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
+
+[assembly: InternalsVisibleTo("Cylearun.Core.Tests")]
 
 namespace Cylearun.Core.Net.CnCNet;
 
 public sealed class CnCNetIrcClient : IDisposable
 {
+    // Keep a writer bound to the same transport for the whole connection, including login and reconnect.
+    private sealed class Connection : IDisposable
+    {
+        public TcpClient Tcp { get; } = new();
+        public Stream? Transport { get; set; }
+
+        public void Dispose()
+        {
+            Tcp.Dispose();
+            Transport?.Dispose();
+        }
+    }
+
     private sealed class QueuedLine
     {
         public string Line { get; set; } = string.Empty;
@@ -14,6 +35,8 @@ public sealed class CnCNetIrcClient : IDisposable
     }
 
     private readonly (string Host, int[] Ports)[] servers;
+    private readonly bool useTls;
+    private readonly Func<NetworkCredential>? credentials;
     private readonly int burstCapacity;
     private readonly int refillIntervalMs;
     private readonly SemaphoreSlim writer = new(1);
@@ -22,7 +45,7 @@ public sealed class CnCNetIrcClient : IDisposable
     private readonly SemaphoreSlim queueSignal = new(0);
     private readonly Dictionary<string, List<string>> names = new(StringComparer.OrdinalIgnoreCase);
 
-    private TcpClient? socket;
+    private Connection? socket;
     private CancellationTokenSource? pumpCts;
     private double tokens;
     private long lastRefillTick;
@@ -31,22 +54,43 @@ public sealed class CnCNetIrcClient : IDisposable
     public bool IsConnected { get; private set; }
     public string CurrentNick { get; private set; } = "";
     public string ConnectedHost { get; private set; } = "";
+    public string? AuthenticatedAccount { get; private set; }
+    internal bool RequiresCredentials => credentials != null;
+    internal X509Certificate2? TrustedLoopbackCertificate { get; init; }
 
     public event Action<string>? Connected, Disconnected;
     public event Action<string, IReadOnlyList<string>>? ChannelUsersReceived;
-    public event Action<string, string>? UserJoined, UserParted, UserQuit;
+    public event Action<string, string>? UserJoined, UserParted, UserQuit, UserRenamed;
     public event Action<string, string, string>? UserKicked, ChatMessageReceived;
     public event Action<string, int, string>? ChannelJoinFailed;
     public event Action<string, string, string, bool>? CtcpReceived;
-    /// <summary>Raised for every raw IRC line: (isOutbound, line).</summary>
+    /// <summary>Diagnostic IRC traffic (isOutbound, line), excluding account negotiation and channel keys.</summary>
     public event Action<bool, string>? RawTraffic;
 
     public CnCNetIrcClient(
         (string Host, int[] Ports)[]? servers = null,
         int burstCapacity = 2,
-        int refillIntervalMs = 2000)
+        int refillIntervalMs = 2000,
+        bool useTls = false,
+        Func<NetworkCredential>? credentials = null)
     {
+        if (credentials != null)
+        {
+            if (!useTls || servers is not { Length: 1 } || servers[0].Ports is not { Length: > 0 } ||
+                Uri.CheckHostName(servers[0].Host) == UriHostNameType.Unknown)
+                throw new ArgumentException("IRC credentials require TLS and a single explicit private server.", nameof(servers));
+
+            // Bind the credentials to this endpoint even if the caller later edits its settings.
+            var (host, ports) = servers[0];
+            if (!IPAddress.TryParse(host, out _))
+                host = new IdnMapping { UseStd3AsciiRules = true }.GetAscii(host);
+            if (CnCNetProtocol.IsPublicIrcHost(host))
+                throw new ArgumentException("IRC credentials cannot be used on the public network.", nameof(servers));
+            servers = new[] { (host, ports.ToArray()) };
+        }
         this.servers = servers ?? CnCNetProtocol.DefaultIrcServers;
+        this.useTls = useTls;
+        this.credentials = credentials;
         this.burstCapacity = Math.Max(1, burstCapacity);
         this.refillIntervalMs = Math.Max(1, refillIntervalMs);
         tokens = this.burstCapacity;
@@ -64,11 +108,36 @@ public sealed class CnCNetIrcClient : IDisposable
             ct.ThrowIfCancellationRequested();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(12));
-            var client = new TcpClient();
-            socket = client;
+            var client = new Connection();
+            if (Interlocked.CompareExchange(ref socket, client, null) != null)
+            {
+                client.Dispose();
+                throw new InvalidOperationException("Already connecting or connected.");
+            }
             try
             {
-                await client.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
+                await client.Tcp.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
+                Stream transport = client.Tcp.GetStream();
+                if (useTls)
+                {
+                    var tls = new SslStream(transport);
+                    var options = new SslClientAuthenticationOptions { TargetHost = host };
+                    // Tests can trust one self-signed loopback leaf without changing the OS trust store.
+                    if (TrustedLoopbackCertificate is { } trusted && host is "127.0.0.1" or "::1")
+                        options.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                            certificate != null && chain != null &&
+                            (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) == 0 &&
+                            chain.ChainStatus.All(s => s.Status == X509ChainStatusFlags.UntrustedRoot) &&
+                            trusted.RawData.AsSpan().SequenceEqual(certificate.GetRawCertData());
+                    try { await tls.AuthenticateAsClientAsync(options, timeout.Token).ConfigureAwait(false); }
+                    catch
+                    {
+                        tls.Dispose();
+                        throw;
+                    }
+                    transport = tls;
+                }
+                client.Transport = transport;
                 CurrentNick = nickname;
                 ConnectedHost = host;
                 lock (queueLock)
@@ -78,16 +147,32 @@ public sealed class CnCNetIrcClient : IDisposable
                 }
 
                 var hash = CnCNetProtocol.CalculateSha1HexLower(nickname + Environment.MachineName)[..9];
-                await SendRawAsync($"USER yr.{hash} 0 * :{gameVersion} yr CnCNet", urgent: true).ConfigureAwait(false);
-                await SendRawAsync($"NICK {nickname}", urgent: true).ConfigureAwait(false);
-                var reader = new StreamReader(client.GetStream(), new UTF8Encoding(false), false);
+                var userLine = $"USER yr.{hash} 0 * :{gameVersion} yr CnCNet";
+                IrcSaslLogin? login = null;
+                if (credentials == null)
+                {
+                    await SendRawAsync(userLine, urgent: true).ConfigureAwait(false);
+                    await SendRawAsync($"NICK {nickname}", urgent: true).ConfigureAwait(false);
+                }
+                else
+                {
+                    Task SendLoginLine(string line)
+                    {
+                        ValidateIrcLine(line);
+                        return WriteWireAsync(client, line, sensitive: true, ct: timeout.Token);
+                    }
+
+                    login = new IrcSaslLogin(credentials, SendLoginLine, nickname, userLine);
+                    await SendLoginLine("CAP LS 302").ConfigureAwait(false);
+                }
+                var reader = new StreamReader(transport, new UTF8Encoding(false), false);
                 names.Clear();
                 while (!IsConnected)
                 {
                     var line = await reader.ReadLineAsync().WaitAsync(timeout.Token).ConfigureAwait(false);
                     if (line == null) throw new EndOfStreamException();
-                    RawTraffic?.Invoke(false, line);
-                    await HandleAsync(line).ConfigureAwait(false);
+                    if (login == null) RawTraffic?.Invoke(false, DiagnosticLine(line, false));
+                    await HandleAsync(line, login).ConfigureAwait(false);
                 }
 
                 pumpCts = new CancellationTokenSource();
@@ -95,19 +180,27 @@ public sealed class CnCNetIrcClient : IDisposable
                 _ = ReadAsync(client, reader);
                 return;
             }
-            catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException)
+            catch (Exception ex)
             {
                 lastError = ex;
                 client.Dispose();
                 if (Interlocked.CompareExchange(ref socket, null, client) != client || disposed)
                     throw;
+                IsConnected = false;
+                AuthenticatedAccount = null;
+                ConnectedHost = "";
                 ct.ThrowIfCancellationRequested();
+                if (ex is not (SocketException or IOException or OperationCanceledException or AuthenticationException))
+                    throw;
+                // Never submit the same credentials to another port after a TLS or login failure.
+                if (credentials != null && (client.Transport != null || ex is AuthenticationException))
+                    throw new IOException("IRC account login failed. Check TLS, SASL PLAIN support and credentials.", ex);
             }
         }
         throw new IOException("Unable to register with CnCNet IRC.", lastError);
     }
 
-    private async Task PumpOutboundAsync(TcpClient client, CancellationToken ct)
+    private async Task PumpOutboundAsync(Connection client, CancellationToken ct)
     {
         try
         {
@@ -169,7 +262,7 @@ public sealed class CnCNetIrcClient : IDisposable
         lastRefillTick = now;
     }
 
-    private async Task ReadAsync(TcpClient client, StreamReader reader)
+    private async Task ReadAsync(Connection client, StreamReader reader)
     {
         string reason = "Connection closed";
         try
@@ -177,7 +270,7 @@ public sealed class CnCNetIrcClient : IDisposable
             using (reader)
                 while (await reader.ReadLineAsync().ConfigureAwait(false) is string line && socket == client)
                 {
-                    RawTraffic?.Invoke(false, line);
+                    RawTraffic?.Invoke(false, DiagnosticLine(line, false));
                     await HandleAsync(line).ConfigureAwait(false);
                 }
         }
@@ -188,8 +281,14 @@ public sealed class CnCNetIrcClient : IDisposable
         finally { Close(client, reason); }
     }
 
-    private async Task HandleAsync(string line)
+    private async Task HandleAsync(string line, IrcSaslLogin? login = null)
     {
+        if (line.StartsWith('@'))
+        {
+            int end = line.IndexOf(' ');
+            if (end < 1) return;
+            line = line[(end + 1)..].TrimStart(' ');
+        }
         string nick = "";
         if (line.StartsWith(':'))
         {
@@ -203,12 +302,22 @@ public sealed class CnCNetIrcClient : IDisposable
         if (args.Length == 0) return;
         string text = trailing < 0 ? args[^1] : line[(trailing + 2)..];
         string target = args.Length > 1 ? args[1] : text;
+        if (login != null && args[0] is not ("PING" or "433"))
+        {
+            await login.ReceiveAsync(args, text).ConfigureAwait(false);
+            if (args[0] != "001") return;
+            AuthenticatedAccount = login.Account;
+        }
         switch (args[0])
         {
             case "PING":
                 await SendRawAsync("PONG :" + text, urgent: true).ConfigureAwait(false);
                 break;
             case "ERROR": throw new IOException(text);
+            case "901" when AuthenticatedAccount != null:
+            case "ACCOUNT" when AuthenticatedAccount != null && nick.Equals(CurrentNick, StringComparison.OrdinalIgnoreCase)
+                && !text.Equals(AuthenticatedAccount, StringComparison.OrdinalIgnoreCase):
+                throw new IOException("IRC account session ended.");
             case "001":
                 CurrentNick = target;
                 IsConnected = true;
@@ -228,6 +337,13 @@ public sealed class CnCNetIrcClient : IDisposable
                 ChannelUsersReceived?.Invoke(args[2], users?.ToArray() ?? Array.Empty<string>());
                 break;
             case "JOIN": UserJoined?.Invoke(target, nick); break;
+            case "NICK" when IsConnected && nick.Length > 0 && text.Length > 0:
+                if (nick.Equals(CurrentNick, StringComparison.OrdinalIgnoreCase)) CurrentNick = text;
+                foreach (var pending in names.Values)
+                    for (int i = 0; i < pending.Count; i++)
+                        if (pending[i].Equals(nick, StringComparison.OrdinalIgnoreCase)) pending[i] = text;
+                UserRenamed?.Invoke(nick, text);
+                break;
             case "PART": UserParted?.Invoke(target, nick); break;
             case "QUIT": UserQuit?.Invoke(nick, text); break;
             case "KICK" when args.Length >= 3: UserKicked?.Invoke(target, args[2], nick); break;
@@ -249,11 +365,20 @@ public sealed class CnCNetIrcClient : IDisposable
         SendQueuedAsync("JOIN " + channel + (string.IsNullOrEmpty(key) ? "" : " " + key));
     public Task PartChannelAsync(string channel) => SendQueuedAsync("PART " + channel);
     public Task SendChatAsync(string target, string text) => SendQueuedAsync($"PRIVMSG {target} :{text}");
+    private static string NoticeLine(string target, string payload) => $"NOTICE {target} :\u0001{payload}\u0001";
+
+    internal static bool FitsRoomNotice(string target, string payload)
+    {
+        // Reserve space for the server's ":nick!user@host " prefix in the forwarded line.
+        const int prefixAllowance = 64;
+        return Encoding.UTF8.GetByteCount(NoticeLine(target, payload)) <= 510 - prefixAllowance;
+    }
+
     public Task SendCtcpNoticeAsync(string target, string payload, string? coalesceKey = null) =>
-        SendQueuedAsync($"NOTICE {target} :\u0001{payload}\u0001", coalesceKey);
+        SendQueuedAsync(NoticeLine(target, payload), coalesceKey);
 
     internal Task SendCheckedNoticeAsync(string target, string payload, Action beforeWrite) =>
-        QueueLineAsync($"NOTICE {target} :\u0001{payload}\u0001", null, default, beforeWrite);
+        QueueLineAsync(NoticeLine(target, payload), null, default, beforeWrite);
 
     internal Task KickAsync(string channel, string nick, Action beforeWrite) =>
         QueueLineAsync($"KICK {channel} {nick} :Removed by host", null, default, beforeWrite);
@@ -305,17 +430,36 @@ public sealed class CnCNetIrcClient : IDisposable
         await WriteWireAsync(client, line).ConfigureAwait(false);
     }
 
-    private async Task WriteWireAsync(TcpClient client, string line, Action? beforeWrite = null)
+    private async Task WriteWireAsync(Connection client, string line, Action? beforeWrite = null,
+        bool sensitive = false, CancellationToken ct = default)
     {
-        await writer.WaitAsync().ConfigureAwait(false);
+        await writer.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (client != socket) throw new IOException("IRC session ended.");
+            if (client != socket || client.Transport == null) throw new IOException("IRC session ended.");
             beforeWrite?.Invoke();
-            RawTraffic?.Invoke(true, line);
-            await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes(line + "\r\n")).ConfigureAwait(false);
+            if (!sensitive && (credentials == null || IsConnected)) RawTraffic?.Invoke(true, DiagnosticLine(line, true));
+            await client.Transport.WriteAsync(Encoding.UTF8.GetBytes(line + "\r\n"), ct).ConfigureAwait(false);
         }
         finally { writer.Release(); }
+    }
+
+    private static string DiagnosticLine(string line, bool outbound)
+    {
+        var fields = line.Split(' ', 7, StringSplitOptions.RemoveEmptyEntries);
+        int command = line.StartsWith('@') ? 1 : 0;
+        if (command < fields.Length && fields[command].StartsWith(':')) command++;
+        if (command >= fields.Length) return line;
+        // A combined MODE can put the key anywhere among its arguments. Keep the flags only.
+        int firstPrivate = fields[command].ToUpperInvariant() switch
+        {
+            "PASS" or "AUTHENTICATE" => command + 1,
+            "JOIN" when outbound => command + 2,
+            "MODE" when fields.Length > command + 2 && fields[command + 2].Contains('k') => command + 3,
+            "324" when fields.Length > command + 3 && fields[command + 3].Contains('k') => command + 4,
+            _ => fields.Length
+        };
+        return firstPrivate < fields.Length ? string.Join(" ", fields, 0, firstPrivate) + " [redacted]" : line;
     }
 
     private static void ValidateIrcLine(string line)
@@ -324,7 +468,7 @@ public sealed class CnCNetIrcClient : IDisposable
             throw new ArgumentException("Invalid IRC line.", nameof(line));
     }
 
-    private void Close(TcpClient client, string reason)
+    private void Close(Connection client, string reason)
     {
         if (Interlocked.CompareExchange(ref socket, null, client) != client) return;
         try { pumpCts?.Cancel(); } catch { }
@@ -342,6 +486,7 @@ public sealed class CnCNetIrcClient : IDisposable
 
         client.Dispose();
         IsConnected = false;
+        AuthenticatedAccount = null;
         ConnectedHost = "";
         Disconnected?.Invoke(reason);
     }
