@@ -15,6 +15,7 @@ public partial class DiagnosticsWindow : Window
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private byte[] _lastSpawnMapBytes = Array.Empty<byte>();
     private string _lastSpawnMapSummary = "";
+    private bool _previewValid;
 
     public DiagnosticsWindow(IDiagnosticsHost host)
     {
@@ -35,15 +36,15 @@ public partial class DiagnosticsWindow : Window
         Wireframe.IsChecked = host.ShowPolygonWireframes;
         Status.Text = host.CurrentStatusSummary;
 
-        RebuildOverlayCheckboxes();
+        Run(RebuildOverlayCheckboxes);
         RefreshPreview();
-        ExecuteRuleQuery();
+        Run(ExecuteRuleQuery);
 
         host.RawIrcTraffic += Traffic;
         _timer.Tick += (_, _) =>
         {
             Official.IsChecked = host.OfficialYrChannelsEnabled;
-            if (SpawnTab.IsSelected) Run(RefreshPreview);
+            if (SpawnTab.IsSelected) RefreshPreview();
         };
         Loaded += (_, _) => _timer.Start();
         Closed += (_, _) =>
@@ -67,34 +68,44 @@ public partial class DiagnosticsWindow : Window
             {
                 var text = _host.GenerateCurrentSpawnMapPreview(out var raw, out var summary);
                 _lastSpawnMapBytes = raw;
+                _previewValid = raw.Length > 0;
                 if (summary != _lastSpawnMapSummary || Preview.Text != text)
                 {
                     _lastSpawnMapSummary = summary;
                     CommandLine.Text = summary;
                     Preview.Text = text;
                 }
-                return;
             }
-
-            _lastSpawnMapSummary = "";
-            var spawnText = _host.GenerateCurrentSpawnIniPreview(out var command);
-            CommandLine.Text = string.IsNullOrEmpty(command) ? "暂无启动命令" : command;
-            if (Preview.Text != spawnText) Preview.Text = spawnText;
+            else
+            {
+                _lastSpawnMapBytes = Array.Empty<byte>();
+                _lastSpawnMapSummary = "";
+                var spawnText = _host.GenerateCurrentSpawnIniPreview(out var command);
+                _previewValid = !string.IsNullOrEmpty(command) && !string.IsNullOrWhiteSpace(spawnText);
+                CommandLine.Text = string.IsNullOrEmpty(command) ? "暂无启动命令" : command;
+                if (Preview.Text != spawnText) Preview.Text = spawnText;
+            }
         }
         catch (Exception ex)
         {
             _lastSpawnMapBytes = Array.Empty<byte>();
             _lastSpawnMapSummary = "";
+            _previewValid = false;
             CommandLine.Text = "无法生成预览";
             Preview.Text = ex.Message;
             Status.Text = ex.Message;
+        }
+        finally
+        {
+            if (CopyButton != null) CopyButton.IsEnabled = _previewValid;
+            if (ExportButton != null) ExportButton.IsEnabled = _previewValid;
         }
     }
 
     private void PreviewModeChanged(object sender, RoutedEventArgs e)
     {
         if (!IsInitialized) return;
-        Run(RefreshPreview);
+        RefreshPreview();
     }
 
     private void Browse(object sender, RoutedEventArgs e) => Run(() =>
@@ -169,13 +180,14 @@ public partial class DiagnosticsWindow : Window
 
     private void FilterOverlays(object sender, TextChangedEventArgs e)
     {
-        if (IsInitialized) RebuildOverlayCheckboxes();
+        if (IsInitialized) Run(RebuildOverlayCheckboxes);
     }
 
     private void RefreshOverlays(object sender, RoutedEventArgs e) => Run(() =>
     {
         _host.RefreshRuleOverlays();
         RebuildOverlayCheckboxes();
+        if (SpawnTab.IsSelected) RefreshPreview();
     });
 
     private void AddCustomOverlay(object sender, RoutedEventArgs e) => Run(() =>
@@ -243,6 +255,7 @@ public partial class DiagnosticsWindow : Window
     private void Copy(object sender, RoutedEventArgs e) => Run(() =>
     {
         RefreshPreview();
+        if (!_previewValid) return;
         Clipboard.SetText(Preview.Text);
         Status.Text = "已将当前预览复制到剪贴板。";
     });
@@ -250,15 +263,22 @@ public partial class DiagnosticsWindow : Window
     private void Export(object sender, RoutedEventArgs e) => Run(() =>
     {
         RefreshPreview();
+        if (!_previewValid)
+        {
+            Status.Text = "当前预览无效，无法导出。";
+            return;
+        }
         bool isMap = PreviewSpawnMapRadio.IsChecked == true;
+        byte[] mapSnapshot = _lastSpawnMapBytes;
+        string textSnapshot = Preview.Text;
         var dialog = new SaveFileDialog
         {
             FileName = isMap ? "spawnmap.ini" : "spawn.ini",
             Filter = "INI 配置文件 (*.ini)|*.ini|文本文件 (*.txt)|*.txt"
         };
         if (dialog.ShowDialog(this) != true) return;
-        if (isMap) File.WriteAllBytes(dialog.FileName, _lastSpawnMapBytes);
-        else File.WriteAllText(dialog.FileName, Preview.Text);
+        if (isMap) File.WriteAllBytes(dialog.FileName, mapSnapshot);
+        else File.WriteAllText(dialog.FileName, textSnapshot);
         Status.Text = $"已导出 {Path.GetFileName(dialog.FileName)}。";
     });
 

@@ -69,13 +69,12 @@ public static class CampaignMissions
                 }
                 if (chapter.Length == 0 || title.Length == 0) continue;
                 // LC's prequel headings both say Side=0, while the YR missions use Side=2.
+#if !DEBUG && !DEVELOPER
+                if (group == "TEXT_TEST") continue;
+#endif
                 if (lightCone)
                 {
-#if DEBUG || DEVELOPER
                     if (side is < 0 or > 2) continue;
-#else
-                    if (group == "TEXT_TEST" || side is < 0 or > 2) continue;
-#endif
                 }
 #if DEBUG || DEVELOPER
                 else if (group == "TEXT_TEST")

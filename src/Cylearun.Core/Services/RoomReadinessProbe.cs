@@ -6,15 +6,30 @@ namespace Cylearun.Core.Services;
 public static class RoomReadinessProbe
 {
     internal static (GameMapInfo? Map, RoomReadyBlocker Blocker) Evaluate(
+        CnCNetRoomSession session, string directory, IReadOnlyList<GameMapInfo> maps) =>
+#if DEBUG || DEVELOPER
+        Evaluate(session, directory, maps, null);
+
+    internal static (GameMapInfo? Map, RoomReadyBlocker Blocker) Evaluate(
         CnCNetRoomSession session, string directory, IReadOnlyList<GameMapInfo> maps,
-        IReadOnlyList<string>? diagnosticOverlays = null)
+        IReadOnlyList<string>? diagnosticOverlays)
+#else
+        EvaluateCore(session, directory, maps);
+
+    private static (GameMapInfo? Map, RoomReadyBlocker Blocker) EvaluateCore(
+        CnCNetRoomSession session, string directory, IReadOnlyList<GameMapInfo> maps)
+#endif
     {
         using var file = RoomMapFile.FindForRoom(maps, session.Room, out var blocker);
         if (file == null) return (null, blocker);
         if (session.MatchOptions?.RuleHash is not { Length: 64 }) return (file.Map, RoomReadyBlocker.RuleMismatch);
         try
         {
+#if DEBUG || DEVELOPER
             MatchRuleFiles.Load(directory, file.Map, session.MatchOptions, network: true, diagnosticOverlays);
+#else
+            MatchRuleFiles.Load(directory, file.Map, session.MatchOptions, network: true);
+#endif
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
                                    or ArgumentException or InvalidDataException or NotSupportedException)

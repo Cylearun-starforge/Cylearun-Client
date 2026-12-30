@@ -1,4 +1,6 @@
+#if DEBUG || DEVELOPER
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using Cylearun.Core.Ini;
 using Cylearun.Core.Models;
@@ -151,9 +153,7 @@ public sealed class DiagnosticsWorkbenchTests
         var selectedOverlays = new[]
         {
             @"INI\Game Options\SWAll.ini",
-            @"INI\Game Options\DebugMode.ini",
             @"INI\Game Options\SWNoBSW.ini",
-            @"INI\Game Options\RB\RandomBoxGO_1.ini",
             @"INI\Game Options\ConYard Start.ini",
             @"INI\Game Options\Limited MCV.ini",
             @"INI\Game Options\CIV Building Returnable.ini",
@@ -165,8 +165,6 @@ public sealed class DiagnosticsWorkbenchTests
         Assert.AreNotEqual(baseline.Hash, hostRules.Hash);
 
         var merged = IniDocument.Parse(Encoding.ASCII.GetString(hostRules.Apply(sourceMap)));
-        Assert.AreEqual(@"INI\Debug\DebugINI.ini", merged.GetValue("#include", "9999"));
-        Assert.AreEqual("RandomBoxGO_A.ini", merged.GetValue("#include", "RBGO01"));
         Assert.AreEqual("11", merged.GetValue("GAWEAT", "TechLevel"));
         Assert.AreEqual("yes", merged.GetValue("Americans", "StartInMultiplayer.WithConst"));
         Assert.AreEqual("1", merged.GetValue("AMCV", "BuildLimitGroup.Nums"));
@@ -174,6 +172,28 @@ public sealed class DiagnosticsWorkbenchTests
         Assert.AreEqual("yes", merged.GetValue("CAOILD", "HunterSeeker.Ignore"));
         Assert.AreEqual("concrete", merged.GetValue("CAOILD", "Armor"));
         Assert.AreEqual("0.450000", merged.GetValue("Lighting", "Ambient"));
+
+        // Include-based overlays (DebugMode.ini, RB\RandomBox*.ini) work in single-player skirmish
+        // but are refused in R2 network rooms because peers' external/MIX include targets cannot be verified.
+        var skirmishWithIncludes = MatchRuleFiles.Load(_root, map, options, network: false, new[]
+        {
+            @"INI\Game Options\DebugMode.ini",
+            @"INI\Game Options\RB\RandomBoxGO_1.ini"
+        });
+        var skirmishMerged = IniDocument.Parse(Encoding.ASCII.GetString(skirmishWithIncludes.Apply(sourceMap)));
+        Assert.AreEqual(@"INI\Debug\DebugINI.ini", skirmishMerged.GetValue("#include", "9999"));
+        Assert.AreEqual("RandomBoxGO_A.ini", skirmishMerged.GetValue("#include", "RBGO01"));
+
+        foreach (string includeOverlay in new[]
+        {
+            @"INI\Game Options\DebugMode.ini",
+            @"INI\Game Options\RB\RandomBoxGO_1.ini"
+        })
+        {
+            Assert.ThrowsException<InvalidOperationException>(
+                () => MatchRuleFiles.Load(_root, map, options, network: true, new[] { includeOverlay }),
+                includeOverlay);
+        }
 
         // An R2 peer without matching overlays must be refused so peers cannot silently desync.
         var hostPublished = options with { RuleHash = hostRules.Hash };
@@ -261,10 +281,12 @@ CustomIniPath=INI\Map Code\DoesNotExist.ini");
         Assert.AreEqual("0.550000", mpLayer.ValueAfter);
         Assert.IsTrue(single.Layers.Single(l => l.Kind == RuleLayerKind.DebugOverlay).Skipped);
 
-        // Missing mode INI and missing required option INI surface FileMissing with their referenced paths.
+        // Missing mode INI and missing required option INI surface FileMissing with their referenced paths,
+        // and EngineGameMode indicates omission when ForcedSpawnIniOptions defines no GameMode key.
         var missingTrace = MatchRuleFiles.QuerySource(_root, map,
             new GameMatchOptions { GameMode = "MissingMode", BrutalAi = true }, network: false, "Lighting", "Red");
         Assert.AreEqual("0.900000", missingTrace.FinalValue);
+        Assert.AreEqual("(省略)", missingTrace.EngineGameMode);
         var missingMode = missingTrace.Layers.Single(l => l.Kind == RuleLayerKind.Mode);
         Assert.IsTrue(missingMode.FileMissing);
         StringAssert.Contains(missingMode.Source, @"INI\Map Code\DoesNotExist.ini");
@@ -273,9 +295,8 @@ CustomIniPath=INI\Map Code\DoesNotExist.ini");
         StringAssert.Contains(missingOpt.Source, "BrutalAI.ini");
     }
 
-#if DEBUG || DEVELOPER
     [TestMethod]
-    public void LauncherAndRoomProbeApplyDiagnosticOverlaysHookAndPreventSilentPeerDesync()
+    public void LauncherSkirmishAppliesDiagnosticOverlaysHookIntoSpawnMapAndRuleHash()
     {
         Write(@"INI\Game Options\ConYard Start.ini", "[Americans]\r\nStartInMultiplayer.WithConst=yes\r\n");
         string mapPath = Write(@"Maps\Battle\Arena.map", "[Header]\r\nWaypoint1=10,10\r\nWaypoint2=50,50\r\n[Basic]\r\nName=Arena\r\n");
@@ -284,35 +305,10 @@ CustomIniPath=INI\Map Code\DoesNotExist.ini");
 
         var hostOverlays = new[] { @"INI\Game Options\ConYard Start.ini" };
         var baseOptions = new GameMatchOptions();
-        string hostHash = MatchRuleFiles.Load(_root, map, baseOptions, network: true, hostOverlays).Hash;
-        string vanillaHash = MatchRuleFiles.Load(_root, map, baseOptions, network: true).Hash;
-        Assert.AreNotEqual(vanillaHash, hostHash);
+        // Independent SHA-256 of single-player overlay:
+        // [Basic] OriginalFilename=Arena.map + [MultiplayerDialogSettings] (yes/yes) + [Americans] StartInMultiplayer.WithConst=yes
+        const string expectedSinglePlayerOverlayHash = "427dddc1c422f34aa15a99f794b044e2ab24eaa96273abada5ee49e1c9a73831";
 
-        var tunnel = new Cylearun.Core.Net.CnCNet.CnCNetTunnelInfo
-        {
-            Name = "Local", Address = "127.0.0.1", Port = 50000, Version = 3
-        };
-        var room = new MultiplayerRoomInfo
-        {
-            ChannelName = "#cy-room1", HostName = "Host", MapName = map.DisplayName,
-            MapSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(mapPath))).ToLowerInvariant(),
-            GameMode = GameMatchOptions.TraditionalMode, TunnelAddress = tunnel.EndpointKey, MaxPlayers = 2
-        };
-        var session = new Cylearun.Core.Net.CnCNet.CnCNetRoomSession
-        {
-            Room = room, IsHost = false, Tunnel = tunnel,
-            MatchOptions = baseOptions with { RuleHash = hostHash }
-        };
-
-        // Without the overlay checked, guest readiness probe blocks with RuleMismatch.
-        var (_, mismatchBlocker) = RoomReadinessProbe.Evaluate(session, _root, new[] { map }, Array.Empty<string>());
-        Assert.AreEqual(RoomReadyBlocker.RuleMismatch, mismatchBlocker);
-
-        // With the same overlay checked via diagnostics hook, guest readiness probe succeeds.
-        var (_, matchingBlocker) = RoomReadinessProbe.Evaluate(session, _root, new[] { map }, hostOverlays);
-        Assert.AreEqual(RoomReadyBlocker.None, matchingBlocker);
-
-        // Verify LaunchSkirmish applies the DiagnosticOverlays hook into spawnmap.ini and RuleHash.
         foreach (string required in new[]
         {
             "Syringe.exe", "gamemd.exe", "BINKW32.dll", "Blowfish.dll", "language.mix", "langmd.mix",
@@ -340,10 +336,46 @@ CustomIniPath=INI\Map Code\DoesNotExist.ini");
         var launched = launcher.LaunchSkirmish(spawn, settings, map);
         launched.Completion!.GetAwaiter().GetResult();
 
+        Assert.AreEqual(expectedSinglePlayerOverlayHash, launched.RuleHash);
         var spawnMap = IniDocument.LoadFile(Path.Combine(_root, "spawnmap.ini"));
         Assert.AreEqual("yes", spawnMap.GetValue("Americans", "StartInMultiplayer.WithConst"));
     }
-#endif
+
+    [TestMethod]
+    public void DiagnosticDialogOverlayOnNoForcedMapWithAllyInGameFalseChangesRuleHashWithoutAlteringLegacyHash()
+    {
+        Write(@"INI\Custom\ForceDialogNo.ini",
+            "[MultiplayerDialogSettings]\r\nAllyChangeAllowed=no\r\nAlliesAllowed=no\r\n");
+        var map = new GameMapInfo
+        {
+            DisplayName = "PlainArena",
+            Modes = new[] { GameMatchOptions.TraditionalMode },
+            MaxPlayers = 2,
+            SpawnPoints = new[] { new MapWaypointMarker { Index = 1 }, new MapWaypointMarker { Index = 2 } }
+        };
+        var options = new GameMatchOptions { AllyInGame = false };
+        var sourceMapWithoutDialog = Encoding.ASCII.GetBytes("[Basic]\r\nName=PlainArena\r\n");
+
+        // Independent legacy SHA-256 of "[MultiplayerDialogSettings]\r\nAllyChangeAllowed=no\r\nAlliesAllowed=no\r\n\r\n"
+        string expectedLegacyHash = Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes("[MultiplayerDialogSettings]\r\nAllyChangeAllowed=no\r\nAlliesAllowed=no\r\n\r\n")))
+            .ToLowerInvariant();
+
+        var legacy = MatchRuleFiles.Load(_root, map, options, network: true);
+        Assert.AreEqual(expectedLegacyHash, legacy.Hash);
+        Assert.IsFalse(Encoding.ASCII.GetString(legacy.Apply(sourceMapWithoutDialog))
+            .Contains("[MultiplayerDialogSettings]", StringComparison.Ordinal));
+
+        var withOverlay = MatchRuleFiles.Load(_root, map, options, network: true,
+            new[] { @"INI\Custom\ForceDialogNo.ini" });
+        StringAssert.Contains(Encoding.ASCII.GetString(withOverlay.Apply(sourceMapWithoutDialog)),
+            "[MultiplayerDialogSettings]");
+        Assert.AreNotEqual(legacy.Hash, withOverlay.Hash);
+
+        // Peer without the overlay must reject the host's RuleHash instead of silently desyncing.
+        Assert.ThrowsException<InvalidOperationException>(
+            () => MatchRuleFiles.Load(_root, map, options with { RuleHash = withOverlay.Hash }, network: true));
+    }
 
     private static void CreateJunction(string link, string target)
     {
@@ -360,3 +392,4 @@ CustomIniPath=INI\Map Code\DoesNotExist.ini");
         }
     }
 }
+#endif

@@ -1,7 +1,9 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Resources;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Cylearun.Visual.Tests;
@@ -26,9 +28,10 @@ public class BuildEditionTests
             "Overlays ConYard Start.ini,DebugMode.ini,NoSpawnPreview.ini",
             @"CustomAdded INI\Custom\ExtraLight.ini",
             "SpawnIni [Settings] True",
-            "SpawnMap StartInMultiplayer.WithConst=yes Ambient=0.200000",
+            "SpawnMap StartInMultiplayer.WithConst=yes Ambient=0.200000 ExportGuard=True",
             "RuleHashChanged True",
-            "RuleSource 1.000000->0.650000->0.200000",
+            "RuleSourceUI True",
+            "LockedOpenSafe True",
             "Wireframe True"
         }, File.ReadAllLines(Path.Combine(VisualTestRun.Output, "ModDiagnostics.txt")));
     }
@@ -62,16 +65,49 @@ public class BuildEditionTests
 
         if (hasDiagnostics)
         {
-            using var diagStream = File.OpenRead(module);
-            using var diagPe = new PEReader(diagStream);
-            var diagMeta = diagPe.GetMetadataReader();
-            Assert.IsFalse(diagMeta.TypeDefinitions.Any(handle =>
-                diagMeta.GetString(diagMeta.GetTypeDefinition(handle).Name) == "DeveloperWindow"));
+            // Verify compiled WPF BAML contains the unified DiagnosticsWindow and omits deleted DeveloperWindow.
+            var bamlNames = ReadEmbeddedResourceKeys(module, "Cylearun.Diagnostics.g.resources");
+            CollectionAssert.Contains(bamlNames, "diagnosticswindow.baml");
+            CollectionAssert.DoesNotContain(bamlNames, "developerwindow.baml");
+        }
+
+        using (var coreStream = File.OpenRead(Path.Combine(folder, "Cylearun.Core.dll")))
+        using (var corePe = new PEReader(coreStream))
+        {
+            var coreMeta = corePe.GetMetadataReader();
+            Assert.AreEqual(hasDiagnostics, coreMeta.TypeDefinitions.Any(handle =>
+                coreMeta.GetString(coreMeta.GetTypeDefinition(handle).Name) is
+                    "RuleOverlayCatalog" or "RuleOverlayEntry" or "RuleSourceTrace" or "RuleLayerEntry" or "RuleLayerKind"));
+            Assert.AreEqual(hasDiagnostics, coreMeta.MethodDefinitions.Any(handle =>
+                coreMeta.GetString(coreMeta.GetMethodDefinition(handle).Name) == "QuerySource"));
+            var matchRuleType = coreMeta.TypeDefinitions.Select(coreMeta.GetTypeDefinition)
+                .Single(t => coreMeta.GetString(t.Name) == "MatchRuleFiles");
+            int loadOverloads = matchRuleType.GetMethods().Select(coreMeta.GetMethodDefinition)
+                .Count(m => coreMeta.GetString(m.Name) == "Load");
+            Assert.AreEqual(hasDiagnostics ? 2 : 1, loadOverloads);
         }
 
         if (configuration != "Developer") return;
         string launcher = Path.Combine(folder, "Cylearun.Launcher.dll");
         StringAssert.Contains(FileVersionInfo.GetVersionInfo(launcher).ProductName, "MOD 开发者版");
         CollectionAssert.AreEqual(Array.Empty<string>(), Directory.GetFiles(folder, "Cylearun.*.pdb"));
+    }
+
+    private static List<string> ReadEmbeddedResourceKeys(string assemblyPath, string resourceStreamName)
+    {
+        using var stream = File.OpenRead(assemblyPath);
+        using var pe = new PEReader(stream);
+        var metadata = pe.GetMetadataReader();
+        var resource = metadata.ManifestResources.Select(metadata.GetManifestResource)
+            .Single(r => metadata.GetString(r.Name) == resourceStreamName);
+        int rva = pe.PEHeaders.CorHeader!.ResourcesDirectory.RelativeVirtualAddress + (int)resource.Offset;
+        var section = pe.GetSectionData(rva);
+        int length = BitConverter.ToInt32(section.GetContent(0, 4).ToArray(), 0);
+        using var mem = new MemoryStream(section.GetContent(4, length).ToArray());
+        using var reader = new ResourceReader(mem);
+        var keys = new List<string>();
+        foreach (DictionaryEntry entry in reader)
+            keys.Add(entry.Key.ToString()!);
+        return keys;
     }
 }

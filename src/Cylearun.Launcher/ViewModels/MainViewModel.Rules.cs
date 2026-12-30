@@ -232,9 +232,11 @@ public sealed partial class MainViewModel
             RuleHash = ""
         };
         choices = map.ApplyForcedOptions(choices, network);
-        IReadOnlyList<string>? diagnosticOverlays = null;
-        CollectDiagnosticOverlays(ref diagnosticOverlays);
-        if (network) choices.RuleHash = MatchRuleFiles.Load(Settings.GameDirectory, map, choices, true, diagnosticOverlays).Hash;
+#if DEBUG || DEVELOPER
+        if (network) choices.RuleHash = MatchRuleFiles.Load(Settings.GameDirectory, map, choices, true, _activeDiagnosticOverlays).Hash;
+#else
+        if (network) choices.RuleHash = MatchRuleFiles.Load(Settings.GameDirectory, map, choices, true).Hash;
+#endif
         return choices;
     }
 }

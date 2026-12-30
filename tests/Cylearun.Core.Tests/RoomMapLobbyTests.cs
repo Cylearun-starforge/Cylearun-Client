@@ -1538,4 +1538,68 @@ public sealed partial class RoomMapLobbyTests
         StringAssert.Contains(advertisement, ";围困之都;标准对决;");
         StringAssert.Contains(advertisement, ";" + NewMap + ";");
     }
+
+#if DEBUG || DEVELOPER
+    [TestMethod]
+    public async Task GuestDiagnosticOverlaysSyncReadinessAndRejectIncludeDirectivesOverLoopback()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root.FullName, "INI", "Game Options"));
+            string conYardPath = Path.Combine(root.FullName, "INI", "Game Options", "ConYard Start.ini");
+            File.WriteAllText(conYardPath, "[Americans]\r\nStartInMultiplayer.WithConst=yes\r\n");
+            File.WriteAllText(Path.Combine(root.FullName, "INI", "Game Options", "DebugMode.ini"),
+                "[#include]\r\n9999=INI\\Debug\\DebugINI.ini\r\n");
+            var map = new GameMapInfo { DisplayName = "冰天雪地", FilePath = Path.Combine(root.FullName, "ice.map") };
+            File.WriteAllText(map.FilePath, "abc");
+
+            var hostOverlays = new[] { @"INI\Game Options\ConYard Start.ini" };
+            var options = new GameMatchOptions
+            {
+                RuleHash = MatchRuleFiles.Load(root.FullName, map, new GameMatchOptions(), network: true, hostOverlays).Hash
+            };
+            using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            var session = await PrepareRulesRoom(options);
+
+            async Task ExpectStatus(string fields, RoomReadyBlocker expected)
+            {
+                var line = await ReadGuestNotice(input, "LCREADY");
+                Assert.AreEqual($"NOTICE {session.Room.ChannelName} :\u0001LCREADY {fields}\u0001", line);
+                await RelayGuestNotice(line);
+                var bob = _host.ActiveRoom!.Slots.Single(s => s.Username == "Bob");
+                Assert.AreEqual(expected, bob.ReadyBlocker);
+                Assert.IsFalse(bob.IsReady);
+                var echoed = await DeliverState(await ReadNotice("LCMP"));
+                Assert.AreEqual(expected, echoed.Slots.Single(s => s.IsLocalPlayer).ReadyBlocker);
+                Assert.IsFalse(echoed.IsReady);
+            }
+
+            await ExpectStatus("0 2 0 3", RoomReadyBlocker.RuleMismatch);
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.ToggleReadyAsync());
+
+            _guest.DiagnosticOverlays = () => hostOverlays;
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            await ExpectStatus("0 2 0 0", RoomReadyBlocker.None);
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY 1"));
+            Assert.IsTrue(_host.ActiveRoom!.Slots.Single(s => s.Username == "Bob").IsReady);
+
+            // Editing the checked overlay on disk and refreshing readiness revokes ready status with RuleMismatch.
+            File.WriteAllText(conYardPath, "[Americans]\r\nStartInMultiplayer.WithConst=no\r\n");
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            await ExpectStatus("0 2 0 3", RoomReadyBlocker.RuleMismatch);
+
+            // Restore matching content, re-ready, then switch to an [#include] overlay -> rejected with RuleMismatch.
+            File.WriteAllText(conYardPath, "[Americans]\r\nStartInMultiplayer.WithConst=yes\r\n");
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            await ExpectStatus("0 2 0 0", RoomReadyBlocker.None);
+            _guest.DiagnosticOverlays = () => new[] { @"INI\Game Options\DebugMode.ini" };
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            await ExpectStatus("0 2 0 3", RoomReadyBlocker.RuleMismatch);
+        }
+        finally { root.Delete(true); }
+    }
+#endif
 }

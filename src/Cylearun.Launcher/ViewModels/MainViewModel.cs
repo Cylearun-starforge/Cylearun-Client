@@ -52,7 +52,6 @@ public sealed class WatchlistItem
 public sealed partial class MainViewModel : ObservableObject
 {
     partial void AttachDiagnosticsHooks();
-    partial void CollectDiagnosticOverlays(ref IReadOnlyList<string>? overlays);
 
     private readonly SettingsService _settingsService;
     private readonly MapCatalogService _mapService = new();

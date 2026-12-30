@@ -19,11 +19,8 @@ public sealed partial class MainViewModel : IDiagnosticsHost
     {
         _launcherService.DiagnosticOverlays = () => _activeDiagnosticOverlays;
         _cncnet.DiagnosticOverlays = () => _activeDiagnosticOverlays;
-        RefreshRuleOverlays();
+        RefreshRuleOverlaysCore(notifyRoom: false);
     }
-
-    partial void CollectDiagnosticOverlays(ref IReadOnlyList<string>? overlays) =>
-        overlays = _activeDiagnosticOverlays;
 
     public string CurrentStatusSummary
     {
@@ -53,7 +50,10 @@ public sealed partial class MainViewModel : IDiagnosticsHost
 
     public IReadOnlyList<string> ActiveDiagnosticOverlays => _activeDiagnosticOverlays;
 
-    public IReadOnlyList<RuleOverlayEntry> RefreshRuleOverlays()
+    public IReadOnlyList<RuleOverlayEntry> RefreshRuleOverlays() =>
+        RefreshRuleOverlaysCore(notifyRoom: true);
+
+    private IReadOnlyList<RuleOverlayEntry> RefreshRuleOverlaysCore(bool notifyRoom)
     {
         _scannedOverlays = RuleOverlayCatalog.ScanGameOptions(Settings.GameDirectory);
         _customOverlays.RemoveAll(c =>
@@ -70,7 +70,7 @@ public sealed partial class MainViewModel : IDiagnosticsHost
                 return true;
             }
         });
-        RebuildActiveOverlaySnapshot(notifyRoom: false);
+        RebuildActiveOverlaySnapshot(notifyRoom);
         return AvailableRuleOverlays;
     }
 
@@ -143,26 +143,18 @@ public sealed partial class MainViewModel : IDiagnosticsHost
     public string GenerateCurrentSpawnMapPreview(out byte[] rawBytes, out string summary)
     {
         if (string.IsNullOrWhiteSpace(Settings.GameDirectory) || !Directory.Exists(Settings.GameDirectory))
-        {
-            rawBytes = Array.Empty<byte>();
-            summary = "尚未配置有效的游戏根目录";
-            return "请先设置有效的游戏目录后再预览 spawnmap.ini。";
-        }
+            throw new DirectoryNotFoundException("请先设置有效的游戏目录后再预览 spawnmap.ini。");
+
         bool raid = !IsInMultiplayerRoom && IsRaidRoomOpen;
         var map = raid ? RaidMap : SelectedMap;
-        if (map == null)
-        {
-            rawBytes = Array.Empty<byte>();
-            summary = "当前未选择遭遇战或房间地图";
-            return "请先选择地图。";
-        }
+        if (map == null || string.IsNullOrWhiteSpace(map.FilePath) || !File.Exists(map.FilePath))
+            throw new FileNotFoundException("未找到所选地图文件，无法生成 spawnmap.ini 预览。");
+
         var options = raid
             ? MatchOptions with { GameMode = GameMatchOptions.TraditionalMode }
             : EffectiveOptions(map, network: IsInMultiplayerRoom);
         var rules = MatchRuleFiles.Load(Settings.GameDirectory, map, options, IsInMultiplayerRoom, _activeDiagnosticOverlays);
-        byte[] source = !string.IsNullOrWhiteSpace(map.FilePath) && File.Exists(map.FilePath)
-            ? File.ReadAllBytes(map.FilePath)
-            : Array.Empty<byte>();
+        byte[] source = File.ReadAllBytes(map.FilePath);
         rawBytes = rules.Apply(source);
         summary = $"地图: {map.DisplayName}  ·  RuleHash: {rules.Hash[..12]}…  ·  叠加: {_activeDiagnosticOverlays.Length} 项  ·  {rawBytes.Length:N0} 字节";
         if (rawBytes.Length <= 131_072)
@@ -244,8 +236,12 @@ public sealed partial class MainViewModel : IDiagnosticsHost
         _activeDiagnosticOverlays = Array.Empty<string>();
         RefreshMaps();
         RefreshSaveGames();
-        RefreshRuleOverlays();
-        if (IsInMultiplayerRoom) RebuildActiveOverlaySnapshot(notifyRoom: true);
+        RefreshRuleOverlaysCore(notifyRoom: IsInMultiplayerRoom);
+        if (IsSettingsOpen)
+        {
+            IsSettingsOpen = false;
+            IsSettingsOpen = true;
+        }
     }
 
     public string? AutoDetectGameDirectory() => SettingsService.AutoDetectGameDirectory();

@@ -23,7 +23,8 @@ internal static partial class Program
         Directory.CreateDirectory(Path.Combine(game, "INI", "Custom"));
 
         File.WriteAllText(Path.Combine(game, "ruleslc.ini"), "[#include]");
-        File.WriteAllText(Path.Combine(game, "Maps", "Battle", "冷战.map"),
+        string mapPath = Path.Combine(game, "Maps", "Battle", "冷战.map");
+        File.WriteAllText(mapPath,
             "[Header]\r\nWaypoint1=10,10\r\nWaypoint2=40,40\r\n[Lighting]\r\nAmbient=1.000000\r\n");
         File.WriteAllText(Path.Combine(game, "INI", "LightConeMaps.ini"),
             "[MultiMaps]\r\n1=Maps\\Battle\\冷战\r\n[Maps\\Battle\\冷战]\r\nGameModes=NightOps\r\n" +
@@ -56,6 +57,18 @@ internal static partial class Program
             IDiagnosticsHost host = vm;
             host.ApplyGameDirectoryOverride(game);
 
+            // Verify opening F12 while an editor holds an exclusive lock on the map or GlobalCode.ini never crashes.
+            string globalCode = Path.Combine(game, "INI", "Map Code", "GlobalCode.ini");
+            File.WriteAllText(globalCode, "[Lighting]\r\nRed=0.950000\r\n");
+            bool lockedOpenSafe;
+            using (new FileStream(globalCode, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var lockedWindow = new DiagnosticsWindow(host);
+                lockedOpenSafe = lockedWindow.Content != null;
+                lockedWindow.Close();
+            }
+            File.Delete(globalCode);
+
             var window = new DiagnosticsWindow(host);
             var view = (FrameworkElement)window.Content;
             Arrange(view, new Size(window.Width, window.Height));
@@ -80,7 +93,25 @@ internal static partial class Program
             string overlayHash = MatchRuleFiles.Load(game, vm.SelectedMap!, new GameMatchOptions { GameMode = "NightOps" },
                 network: true, host.ActiveDiagnosticOverlays).Hash;
 
-            // Tab 3: Spawn / Map & Save preview
+            // Tab 2: Rule-Source Query (exercise real UI inputs + Query button + rendered TextBlocks)
+            tabs.SelectedIndex = 2;
+            Arrange(view, new Size(window.Width, window.Height));
+            var queryInputs = VisibleParts(view).OfType<TextBox>().ToArray();
+            queryInputs[0].Text = "Lighting";
+            queryInputs[1].Text = "Ambient";
+            var queryBtn = VisibleParts(view).OfType<Button>().Single(b => b.Content is "查询来源");
+            queryBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Arrange(view, new Size(window.Width, window.Height));
+            var queryTexts = VisibleParts(view).OfType<TextBlock>().Select(t => t.Text).ToArray();
+            bool hasRenderedSummary = queryTexts.Any(t =>
+                t.Contains("[Lighting] Ambient = 0.200000", StringComparison.Ordinal) &&
+                t.Contains("名称: 极夜行动", StringComparison.Ordinal) &&
+                t.Contains("引擎 GameMode: (省略)", StringComparison.Ordinal));
+            bool hasRenderedMapLayer = queryTexts.Any(t => t.Contains("原图 Map", StringComparison.Ordinal) && t.Contains("<未定义> -> 1.000000", StringComparison.Ordinal));
+            bool hasRenderedModeLayer = queryTexts.Any(t => t.Contains("模式 Mode", StringComparison.Ordinal) && t.Contains("1.000000 -> 0.650000", StringComparison.Ordinal));
+            bool hasRenderedOverlayLayer = queryTexts.Any(t => t.Contains("调试叠加 DebugOverlay", StringComparison.Ordinal) && t.Contains("0.650000 -> 0.200000", StringComparison.Ordinal));
+
+            // Tab 3: Spawn / Map & Save preview (including export button gating when source map disappears)
             tabs.SelectedIndex = 3;
             window.RefreshPreview();
             Arrange(view, new Size(window.Width, window.Height));
@@ -90,17 +121,15 @@ internal static partial class Program
             var radios = VisibleParts(view).OfType<RadioButton>().ToArray();
             radios.Single(r => r.Content?.ToString()?.Contains("spawnmap.ini") == true).IsChecked = true;
             Arrange(view, new Size(window.Width, window.Height));
+            var exportBtn = VisibleParts(view).OfType<Button>().Single(b => b.Content is "导出当前预览");
+            bool validExportEnabled = exportBtn.IsEnabled;
             bool hasConYard = previewBox.Text.Contains("StartInMultiplayer.WithConst=yes", StringComparison.Ordinal);
             bool hasExtraLight = previewBox.Text.Contains("Ambient=0.200000", StringComparison.Ordinal);
 
-            // Tab 2: Rule-Source Query
-            tabs.SelectedIndex = 2;
-            window.ExecuteRuleQuery();
+            File.Delete(mapPath);
+            window.RefreshPreview();
             Arrange(view, new Size(window.Width, window.Height));
-            var trace = host.QueryCurrentRuleSource("Lighting", "Ambient");
-            string mapAfter = trace.Layers.First(l => l.Kind == RuleLayerKind.Map).ValueAfter ?? "";
-            string modeAfter = trace.Layers.First(l => l.Kind == RuleLayerKind.Mode).ValueAfter ?? "";
-            string finalAfter = trace.FinalValue ?? "";
+            bool missingMapExportDisabled = !exportBtn.IsEnabled;
 
             // Tab 5: Polygon Wireframe
             tabs.SelectedIndex = 5;
@@ -115,9 +144,10 @@ internal static partial class Program
                 $"Overlays {scannedLabels}",
                 $"CustomAdded {custom.RelativePath}",
                 $"SpawnIni [Settings] {hasSpawnSettings}",
-                $"SpawnMap {(hasConYard ? "StartInMultiplayer.WithConst=yes" : "missing")} {(hasExtraLight ? "Ambient=0.200000" : "missing")}",
+                $"SpawnMap {(hasConYard ? "StartInMultiplayer.WithConst=yes" : "missing")} {(hasExtraLight ? "Ambient=0.200000" : "missing")} ExportGuard={validExportEnabled && missingMapExportDisabled}",
                 $"RuleHashChanged {overlayHash != baseHash}",
-                $"RuleSource {mapAfter}->{modeAfter}->{finalAfter}",
+                $"RuleSourceUI {hasRenderedSummary && hasRenderedMapLayer && hasRenderedModeLayer && hasRenderedOverlayLayer}",
+                $"LockedOpenSafe {lockedOpenSafe}",
                 $"Wireframe {wireframeEnabled}"
             });
 

@@ -1,3 +1,4 @@
+#if DEBUG || DEVELOPER
 namespace Cylearun.Core.Services;
 
 public enum RuleLayerKind
@@ -31,3 +32,4 @@ public sealed record RuleSourceTrace(
     string ModeUiName = "",
     string EngineGameMode = "",
     IReadOnlyDictionary<string, string>? LockedOptions = null);
+#endif

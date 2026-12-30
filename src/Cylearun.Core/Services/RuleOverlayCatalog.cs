@@ -1,3 +1,4 @@
+#if DEBUG || DEVELOPER
 namespace Cylearun.Core.Services;
 
 public sealed record RuleOverlayEntry(string RelativePath, string DisplayName, bool IsCustom = false);
@@ -55,28 +56,14 @@ public static class RuleOverlayCatalog
         if (Path.IsPathRooted(relative) || relative == "." ||
             relative.Equals("..", StringComparison.Ordinal) ||
             relative.StartsWith(@"..\", StringComparison.Ordinal) ||
-            relative.StartsWith("../", StringComparison.Ordinal) ||
-            !relative.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
+            relative.StartsWith("../", StringComparison.Ordinal))
             throw new InvalidOperationException("仅支持挂载游戏根目录内的 .ini 规则文件。");
 
-        var parts = relative.Split('/', '\\');
-        if (parts.Any(p => p.Length == 0 || p is "." or ".." || p.EndsWith('.') || p.EndsWith(' ') ||
-                           p.Contains(':') || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
-            throw new InvalidOperationException("仅支持挂载游戏根目录内的 .ini 规则文件。");
-
-        string current = fullRoot;
-        foreach (string part in parts)
-        {
-            current = Path.Combine(current, part);
-            if ((Directory.Exists(current) || File.Exists(current)) &&
-                File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidOperationException("规则文件路径不能包含符号链接或目录联接。");
-        }
-
-        if (!File.Exists(current))
+        string verified = MatchRuleFiles.SafePath(fullRoot, relative);
+        if (!File.Exists(verified))
             throw new InvalidOperationException("所选规则文件不存在。");
 
-        string normalized = string.Join('\\', parts);
+        string normalized = Path.GetRelativePath(fullRoot, verified).Replace('/', '\\');
         if (normalized.StartsWith(GameOptionsPrefix, StringComparison.OrdinalIgnoreCase) &&
             normalized.Length > GameOptionsPrefix.Length)
             return new RuleOverlayEntry(normalized, normalized[GameOptionsPrefix.Length..], IsCustom: false);
@@ -102,3 +89,4 @@ public static class RuleOverlayCatalog
 
     private static bool IsLink(FileSystemInfo entry) => entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
 }
+#endif
