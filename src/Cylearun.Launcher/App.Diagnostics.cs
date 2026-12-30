@@ -27,12 +27,7 @@ public partial class App
             }
         }
 
-        window.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key != Key.F12) return;
-            e.Handled = true;
-            Open();
-        };
+        BindWorkbenchShortcut(window, Open);
         var logo = window.HomeViewControl.BrandLogoImage;
         logo.IsHitTestVisible = true;
         logo.Cursor = Cursors.Hand;
@@ -41,7 +36,7 @@ public partial class App
         {
 #if DEVELOPER
             Content = "MOD 开发者版  ·  F12", HorizontalAlignment = HorizontalAlignment.Center,
-            ToolTip = "打开对局诊断，查看 spawn.ini 预览和按钮命中轮廓",
+            ToolTip = "打开 F12 调试工作台（目录与协议、规则叠加、来源查询、对局预览与热区轮廓）",
 #else
             Content = "DIAGNOSTICS · F12", HorizontalAlignment = HorizontalAlignment.Right,
 #endif
@@ -56,5 +51,17 @@ public partial class App
         button.Click += (_, _) => Open();
         Panel.SetZIndex(button, 1000);
         window.DesignStage.Children.Add(button);
+    }
+
+    public static void BindWorkbenchShortcut(UIElement root, Action open)
+    {
+        // Bind to bubbling KeyDown so an active hotkey recorder (such as LC Taunt_8 = F12)
+        // can handle PreviewKeyDown / KeyDown first without opening the diagnostics window.
+        root.KeyDown += (_, e) =>
+        {
+            if (e.Handled || e.Key != Key.F12) return;
+            e.Handled = true;
+            open();
+        };
     }
 }

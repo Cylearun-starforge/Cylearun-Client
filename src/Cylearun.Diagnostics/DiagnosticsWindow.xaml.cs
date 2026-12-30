@@ -1,8 +1,11 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Cylearun.Core.Models;
-using Forms = System.Windows.Forms;
+using Cylearun.Core.Services;
+using Microsoft.Win32;
 
 namespace Cylearun.Diagnostics;
 
@@ -10,11 +13,18 @@ public partial class DiagnosticsWindow : Window
 {
     private readonly IDiagnosticsHost _host;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(600) };
+    private byte[] _lastSpawnMapBytes = Array.Empty<byte>();
+    private string _lastSpawnMapSummary = "";
+    private bool _previewValid;
 
     public DiagnosticsWindow(IDiagnosticsHost host)
     {
         _host = host;
         InitializeComponent();
+#if DEVELOPER
+        Title = "MOD 开发者版 · F12 调试工作台";
+        Banner.Text = "CYLEARUN  /  MOD DEVELOPER WORKBENCH (F12)";
+#endif
         var settings = host.Settings;
         GamePath.Text = settings.GameDirectory;
         Method.ItemsSource = Enum.GetValues<GameLaunchMethod>();
@@ -25,13 +35,18 @@ public partial class DiagnosticsWindow : Window
         Official.IsChecked = host.OfficialYrChannelsEnabled;
         Wireframe.IsChecked = host.ShowPolygonWireframes;
         Status.Text = host.CurrentStatusSummary;
+
+        Run(RebuildOverlayCheckboxes);
+        RefreshPreview();
+        Run(ExecuteRuleQuery);
+
         host.RawIrcTraffic += Traffic;
         _timer.Tick += (_, _) =>
         {
             Official.IsChecked = host.OfficialYrChannelsEnabled;
-            if (SpawnTab.IsSelected) Run(RefreshPreview);
+            if (SpawnTab.IsSelected) RefreshPreview();
         };
-        _timer.Start();
+        Loaded += (_, _) => _timer.Start();
         Closed += (_, _) =>
         {
             _timer.Stop();
@@ -45,18 +60,59 @@ public partial class DiagnosticsWindow : Window
         catch (Exception ex) { Status.Text = ex.Message; }
     }
 
-    private void RefreshPreview()
+    public void RefreshPreview()
     {
-        var text = _host.GenerateCurrentSpawnIniPreview(out var command);
-        CommandLine.Text = command;
-        if (Preview.Text != text) Preview.Text = text;
+        try
+        {
+            if (PreviewSpawnMapRadio?.IsChecked == true)
+            {
+                var text = _host.GenerateCurrentSpawnMapPreview(out var raw, out var summary);
+                _lastSpawnMapBytes = raw;
+                _previewValid = raw.Length > 0;
+                if (summary != _lastSpawnMapSummary || Preview.Text != text)
+                {
+                    _lastSpawnMapSummary = summary;
+                    CommandLine.Text = summary;
+                    Preview.Text = text;
+                }
+            }
+            else
+            {
+                _lastSpawnMapBytes = Array.Empty<byte>();
+                _lastSpawnMapSummary = "";
+                var spawnText = _host.GenerateCurrentSpawnIniPreview(out var command);
+                _previewValid = !string.IsNullOrEmpty(command) && !string.IsNullOrWhiteSpace(spawnText);
+                CommandLine.Text = string.IsNullOrEmpty(command) ? "暂无启动命令" : command;
+                if (Preview.Text != spawnText) Preview.Text = spawnText;
+            }
+        }
+        catch (Exception ex)
+        {
+            _lastSpawnMapBytes = Array.Empty<byte>();
+            _lastSpawnMapSummary = "";
+            _previewValid = false;
+            CommandLine.Text = "无法生成预览";
+            Preview.Text = ex.Message;
+            Status.Text = ex.Message;
+        }
+        finally
+        {
+            if (CopyButton != null) CopyButton.IsEnabled = _previewValid;
+            if (ExportButton != null) ExportButton.IsEnabled = _previewValid;
+        }
     }
 
-    private void Browse(object sender, RoutedEventArgs e)
+    private void PreviewModeChanged(object sender, RoutedEventArgs e)
     {
-        using var dialog = new Forms.FolderBrowserDialog { SelectedPath = GamePath.Text };
-        if (dialog.ShowDialog() == Forms.DialogResult.OK) GamePath.Text = dialog.SelectedPath;
+        if (!IsInitialized) return;
+        RefreshPreview();
     }
+
+    private void Browse(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        if (FolderPicker.Pick(this, GamePath.Text) is string path)
+            GamePath.Text = path;
+    });
 
     private void Detect(object sender, RoutedEventArgs e)
     {
@@ -67,27 +123,169 @@ public partial class DiagnosticsWindow : Window
     private void Apply(object sender, RoutedEventArgs e) => Run(() =>
     {
         _host.ApplyGameDirectoryOverride(GamePath.Text.Trim());
-        _host.UpdateLaunchProtocol((GameLaunchMethod)Method.SelectedItem, Exe.Text, Args.Text);
+        if (Method.SelectedItem is GameLaunchMethod method)
+            _host.UpdateLaunchProtocol(method, Exe.Text, Args.Text);
         _host.Settings.SyncVideoSettingsToRa2MdIni = Sync.IsChecked == true;
         _host.SaveSettings();
+        RebuildOverlayCheckboxes();
+        RefreshPreview();
+        ExecuteRuleQuery();
         Status.Text = _host.CurrentStatusSummary;
     });
+
+    public void RebuildOverlayCheckboxes()
+    {
+        if (OverlayList == null) return;
+        string filter = OverlayFilter?.Text.Trim() ?? "";
+        OverlayList.Children.Clear();
+        foreach (var entry in _host.AvailableRuleOverlays)
+        {
+            if (filter.Length > 0 &&
+                !entry.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                !entry.RelativePath.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var checkbox = new CheckBox
+            {
+                Content = entry.IsCustom ? $"[自定义] {entry.DisplayName}" : entry.DisplayName,
+                Tag = entry.RelativePath,
+                ToolTip = entry.RelativePath,
+                IsChecked = _host.IsDiagnosticOverlayActive(entry.RelativePath),
+                Foreground = Brushes.AliceBlue,
+                Margin = new Thickness(0, 3, 0, 3)
+            };
+            checkbox.Checked += ToggleOverlayCheckbox;
+            checkbox.Unchecked += ToggleOverlayCheckbox;
+            OverlayList.Children.Add(checkbox);
+        }
+        UpdateOverlaySummary();
+    }
+
+    private void ToggleOverlayCheckbox(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        if (sender is not CheckBox { Tag: string relativePath } cb) return;
+        _host.SetDiagnosticOverlay(relativePath, cb.IsChecked == true);
+        UpdateOverlaySummary();
+        if (SpawnTab.IsSelected) RefreshPreview();
+    });
+
+    private void UpdateOverlaySummary()
+    {
+        int active = _host.ActiveDiagnosticOverlays.Count;
+        int total = _host.AvailableRuleOverlays.Count;
+        OverlaySummary.Text = active == 0
+            ? $"共发现 {total} 份可用规则 INI。未勾选任何调试叠加层（按标准规则启动）。"
+            : $"已勾选 {active} / {total} 项调试叠加层（单机直接生效；R2 联机将直接键值计入 RuleHash，含 [#include] 的叠加层在联机时将被拒绝）。";
+    }
+
+    private void FilterOverlays(object sender, TextChangedEventArgs e)
+    {
+        if (IsInitialized) Run(RebuildOverlayCheckboxes);
+    }
+
+    private void RefreshOverlays(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        _host.RefreshRuleOverlays();
+        RebuildOverlayCheckboxes();
+        if (SpawnTab.IsSelected) RefreshPreview();
+    });
+
+    private void AddCustomOverlay(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择游戏根目录内的 INI 规则文件",
+            Filter = "INI 规则文件 (*.ini)|*.ini",
+            InitialDirectory = Directory.Exists(_host.Settings.GameDirectory) ? _host.Settings.GameDirectory : ""
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        var added = _host.AddCustomDiagnosticOverlay(dialog.FileName);
+        RebuildOverlayCheckboxes();
+        Status.Text = $"已挂载规则文件：{added.RelativePath}";
+    });
+
+    private void ClearOverlays(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        _host.ClearDiagnosticOverlays();
+        RebuildOverlayCheckboxes();
+        Status.Text = "已清空所有调试规则叠加。";
+    });
+
+    private void RunRuleQuery(object sender, RoutedEventArgs e) => Run(ExecuteRuleQuery);
+
+    public void ExecuteRuleQuery()
+    {
+        if (QueryLayersPanel == null) return;
+        var trace = _host.QueryCurrentRuleSource(QuerySection.Text, QueryKey.Text);
+        string finalVal = trace.FinalValue ?? "<未定义>";
+        string locks = trace.LockedOptions is { Count: > 0 }
+            ? "  ·  锁定: " + string.Join(", ", trace.LockedOptions.Select(kv => $"{kv.Key}={kv.Value}"))
+            : "";
+        QuerySummary.Text = $"[{trace.Section}] {trace.Key} = {finalVal}   |   模式 ID: {trace.ModeId}  ·  名称: {trace.ModeUiName}  ·  引擎 GameMode: {trace.EngineGameMode}{locks}";
+
+        QueryLayersPanel.Children.Clear();
+        foreach (var layer in trace.Layers)
+        {
+            string kindLabel = layer.Kind switch
+            {
+                RuleLayerKind.Map => "原图 Map",
+                RuleLayerKind.Mode => "模式 Mode",
+                RuleLayerKind.GlobalCode => "全局 GlobalCode",
+                RuleLayerKind.MultiplayerGlobalCode => "联机 MultiplayerGlobalCode",
+                RuleLayerKind.Options => "选项 Options",
+                RuleLayerKind.DebugOverlay => "调试叠加 DebugOverlay",
+                _ => layer.Kind.ToString()
+            };
+            string badge = layer.Rejected ? $" [已拒绝: {layer.RejectionReason}]" :
+                layer.FileMissing ? " [缺文件]" : layer.Skipped ? " [跳过]" : layer.DefinesKey ? " [写入]" : "";
+            string before = layer.ValueBefore ?? "<未定义>";
+            string after = layer.ValueAfter ?? "<未定义>";
+            var row = new TextBlock
+            {
+                FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+                FontSize = 14,
+                Margin = new Thickness(0, 3, 0, 3),
+                Foreground = (layer.FileMissing || layer.Rejected) ? Brushes.Salmon :
+                             layer.DefinesKey ? Brushes.Khaki : Brushes.LightSteelBlue,
+                Text = $"{kindLabel,-26} | {layer.Source}{badge} | {before} -> {after}"
+            };
+            QueryLayersPanel.Children.Add(row);
+        }
+    }
 
     private void Copy(object sender, RoutedEventArgs e) => Run(() =>
     {
         RefreshPreview();
+        if (!_previewValid) return;
         Clipboard.SetText(Preview.Text);
+        Status.Text = "已将当前预览复制到剪贴板。";
     });
 
     private void Export(object sender, RoutedEventArgs e) => Run(() =>
     {
-        var dialog = new Microsoft.Win32.SaveFileDialog { FileName = "spawn.ini", Filter = "INI|*.ini" };
-        if (dialog.ShowDialog(this) == true) File.WriteAllText(dialog.FileName, Preview.Text);
+        RefreshPreview();
+        if (!_previewValid)
+        {
+            Status.Text = "当前预览无效，无法导出。";
+            return;
+        }
+        bool isMap = PreviewSpawnMapRadio.IsChecked == true;
+        byte[] mapSnapshot = _lastSpawnMapBytes;
+        string textSnapshot = Preview.Text;
+        var dialog = new SaveFileDialog
+        {
+            FileName = isMap ? "spawnmap.ini" : "spawn.ini",
+            Filter = "INI 配置文件 (*.ini)|*.ini|文本文件 (*.txt)|*.txt"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        if (isMap) File.WriteAllBytes(dialog.FileName, mapSnapshot);
+        else File.WriteAllText(dialog.FileName, textSnapshot);
+        Status.Text = $"已导出 {Path.GetFileName(dialog.FileName)}。";
     });
 
     private void LoadSave(object sender, RoutedEventArgs e) => Run(() =>
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "游戏存档|*.sav" };
+        var dialog = new OpenFileDialog { Filter = "游戏存档 (*.sav)|*.sav" };
         if (dialog.ShowDialog(this) == true) _host.LoadExternalSaveFile(dialog.FileName);
     });
 
@@ -100,6 +298,7 @@ public partial class DiagnosticsWindow : Window
     }
 
     private void Demo(object sender, RoutedEventArgs e) => Run(_host.InjectOfflineDemoRooms);
+
     private void ToggleWireframe(object sender, RoutedEventArgs e) =>
         _host.ShowPolygonWireframes = Wireframe.IsChecked == true;
 

@@ -51,8 +51,11 @@ public sealed partial class YrGameLauncherService
         }
 
         bool useModCommand = SettingsService.IsLightCone(gameDirectory);
-#if DEBUG
+#if DEBUG || DEVELOPER
         useModCommand &= settings.LaunchMethod is GameLaunchMethod.Auto or GameLaunchMethod.Syringe;
+#else
+        if (settings.LaunchMethod is not (GameLaunchMethod.Auto or GameLaunchMethod.Syringe))
+            settings = new LauncherSettings { GameDirectory = gameDirectory };
 #endif
         if (useModCommand) return ResolveModCommand(gameDirectory);
 

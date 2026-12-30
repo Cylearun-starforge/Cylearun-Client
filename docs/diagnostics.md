@@ -54,4 +54,4 @@
 
 同一次启动器崩溃可能同时经过 WPF 和应用域的异常回调。只记录一次，保留运行时的终止行为。游戏进程异常不会触发启动器崩溃提醒。启用「启动游戏后自动关闭启动器（联机除外）」时，启动器退出后无法继续观察单机对局。判断对局是否可玩仍需遵循 [ADR 0004](adr/0004-cylearun-skirmish-engine-boundary.md)。
 
-玩家版不加载 [ADR 0002](adr/0002-compile-time-diagnostics-isolation.md) 中的调试模块。运行 `--verify-screenshots` 时跳过日志和提醒，不消耗玩家的崩溃标记。
+玩家版不加载 [ADR 0007](adr/0007-shared-diagnostics-workbench-and-fixed-player-controls.md) 中的调试模块。运行 `--verify-screenshots` 时跳过日志和提醒，不消耗玩家的崩溃标记。

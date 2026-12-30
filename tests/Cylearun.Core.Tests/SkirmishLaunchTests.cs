@@ -66,7 +66,7 @@ public sealed class SkirmishLaunchTests
         var settings = Settings;
         settings.LaunchMethod = GameLaunchMethod.DirectGamemd;
         var preview = _launcher.Launch(SpawnIniBuilder.BuildLoadSaveIni("BATTLE.SAV", "Commander"), settings, dryRunOnly: true);
-#if DEBUG
+#if DEBUG || DEVELOPER
         Assert.AreEqual(InGame("gamemd.exe"), preview.Command.ExecutablePath);
 #else
         Assert.AreEqual(InGame("Syringe.exe"), preview.Command.ExecutablePath);
@@ -114,7 +114,7 @@ public sealed class SkirmishLaunchTests
         settings.CustomExecutable = "Example.exe";
         settings.CustomArguments = "-fixture";
         var command = _launcher.ResolveSkirmishCommand(settings);
-#if DEBUG
+#if DEBUG || DEVELOPER
         Assert.AreEqual(InGame("Example.exe"), command.ExecutablePath);
         Assert.AreEqual("-fixture", command.Arguments);
 #else
