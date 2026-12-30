@@ -293,6 +293,22 @@ CustomIniPath=INI\Map Code\DoesNotExist.ini");
         var missingOpt = missingTrace.Layers.Single(l => l.Kind == RuleLayerKind.Options);
         Assert.IsTrue(missingOpt.FileMissing);
         StringAssert.Contains(missingOpt.Source, "BrutalAI.ini");
+
+        // Network QuerySource marks [#include] overlays as rejected without applying their keys,
+        // while single-player QuerySource applies them normally.
+        Write(@"INI\Game Options\DebugMode.ini", "[#include]\r\n9999=INI\\Debug\\DebugINI.ini\r\n");
+        var rejectedNetwork = MatchRuleFiles.QuerySource(_root, map, options, network: true,
+            "#include", "9999", new[] { @"INI\Game Options\DebugMode.ini" });
+        Assert.IsNull(rejectedNetwork.FinalValue);
+        var rejectedLayer = rejectedNetwork.Layers.Single(l => l.Kind == RuleLayerKind.DebugOverlay);
+        Assert.IsTrue(rejectedLayer.Rejected);
+        Assert.IsFalse(rejectedLayer.DefinesKey);
+        StringAssert.Contains(rejectedLayer.RejectionReason, "#include");
+
+        var acceptedLocal = MatchRuleFiles.QuerySource(_root, map, options, network: false,
+            "#include", "9999", new[] { @"INI\Game Options\DebugMode.ini" });
+        Assert.AreEqual(@"INI\Debug\DebugINI.ini", acceptedLocal.FinalValue);
+        Assert.IsFalse(acceptedLocal.Layers.Single(l => l.Kind == RuleLayerKind.DebugOverlay).Rejected);
     }
 
     [TestMethod]

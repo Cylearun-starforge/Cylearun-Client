@@ -112,7 +112,7 @@ public sealed partial class YrGameLauncherService
         }
     }
 
-    private static byte[] ReadVerifiedMap(GameMapInfo source)
+    public static byte[] ReadVerifiedMap(GameMapInfo source)
     {
         var changed = source.IsOfficial ? "所选地图已变更，请重启客户端后重新选图。"
             : "所选地图已变更，请在非官方地图页刷新地图后重新选择。";

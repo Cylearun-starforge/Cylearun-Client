@@ -175,7 +175,7 @@ public partial class DiagnosticsWindow : Window
         int total = _host.AvailableRuleOverlays.Count;
         OverlaySummary.Text = active == 0
             ? $"共发现 {total} 份可用规则 INI。未勾选任何调试叠加层（按标准规则启动）。"
-            : $"已勾选 {active} / {total} 项调试叠加层（下次启动生效；R2 房间自动计入 RuleHash 防失步）。";
+            : $"已勾选 {active} / {total} 项调试叠加层（单机直接生效；R2 联机将直接键值计入 RuleHash，含 [#include] 的叠加层在联机时将被拒绝）。";
     }
 
     private void FilterOverlays(object sender, TextChangedEventArgs e)
@@ -236,7 +236,8 @@ public partial class DiagnosticsWindow : Window
                 RuleLayerKind.DebugOverlay => "调试叠加 DebugOverlay",
                 _ => layer.Kind.ToString()
             };
-            string badge = layer.FileMissing ? " [缺文件]" : layer.Skipped ? " [跳过]" : layer.DefinesKey ? " [写入]" : "";
+            string badge = layer.Rejected ? $" [已拒绝: {layer.RejectionReason}]" :
+                layer.FileMissing ? " [缺文件]" : layer.Skipped ? " [跳过]" : layer.DefinesKey ? " [写入]" : "";
             string before = layer.ValueBefore ?? "<未定义>";
             string after = layer.ValueAfter ?? "<未定义>";
             var row = new TextBlock
@@ -244,7 +245,7 @@ public partial class DiagnosticsWindow : Window
                 FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
                 FontSize = 14,
                 Margin = new Thickness(0, 3, 0, 3),
-                Foreground = layer.FileMissing ? Brushes.Salmon :
+                Foreground = (layer.FileMissing || layer.Rejected) ? Brushes.Salmon :
                              layer.DefinesKey ? Brushes.Khaki : Brushes.LightSteelBlue,
                 Text = $"{kindLabel,-26} | {layer.Source}{badge} | {before} -> {after}"
             };

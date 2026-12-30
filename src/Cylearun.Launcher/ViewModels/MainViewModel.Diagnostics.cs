@@ -150,11 +150,11 @@ public sealed partial class MainViewModel : IDiagnosticsHost
         if (map == null || string.IsNullOrWhiteSpace(map.FilePath) || !File.Exists(map.FilePath))
             throw new FileNotFoundException("未找到所选地图文件，无法生成 spawnmap.ini 预览。");
 
+        byte[] source = YrGameLauncherService.ReadVerifiedMap(map);
         var options = raid
             ? MatchOptions with { GameMode = GameMatchOptions.TraditionalMode }
             : EffectiveOptions(map, network: IsInMultiplayerRoom);
         var rules = MatchRuleFiles.Load(Settings.GameDirectory, map, options, IsInMultiplayerRoom, _activeDiagnosticOverlays);
-        byte[] source = File.ReadAllBytes(map.FilePath);
         rawBytes = rules.Apply(source);
         summary = $"地图: {map.DisplayName}  ·  RuleHash: {rules.Hash[..12]}…  ·  叠加: {_activeDiagnosticOverlays.Length} 项  ·  {rawBytes.Length:N0} 字节";
         if (rawBytes.Length <= 131_072)

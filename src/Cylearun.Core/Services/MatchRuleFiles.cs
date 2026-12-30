@@ -66,7 +66,7 @@ public sealed class MatchRuleFiles
             ini.SetValue(Dialog, "AllyChangeAllowed", "no");
             ini.SetValue(Dialog, "AlliesAllowed", "no");
         }
-        foreach (var (relative, required) in EnumerateOptionFiles(folder, map, options))
+        foreach (var (relative, required) in EnumerateOptionFiles(map, options))
         {
             if (required) Require(relative);
             else Optional(Path.Combine(folder, relative));
@@ -91,7 +91,7 @@ public sealed class MatchRuleFiles
     }
 
     private static IEnumerable<(string RelativeToGameOptions, bool Required)> EnumerateOptionFiles(
-        string folder, GameMapInfo map, GameMatchOptions effective)
+        GameMapInfo map, GameMatchOptions effective)
     {
         if (!effective.NavalCombat) yield return ("NavalCombat.ini", true);
         if (effective.BrutalAi) yield return ("BrutalAI.ini", true);
@@ -178,6 +178,12 @@ public sealed class MatchRuleFiles
             }
 
             var parsed = IniDocument.LoadFile(fullPath);
+            if (kind == RuleLayerKind.DebugOverlay && network && HasIncludeDirective(parsed))
+            {
+                layers.Add(new RuleLayerEntry(kind, normalized, current, current,
+                    DefinesKey: false, RejectionReason: "联机房间拒绝 [#include]"));
+                return;
+            }
             hasDialogSection |= parsed.ContainsSection(Dialog);
             string? before = current;
             bool defines = section.Length > 0 && key.Length > 0 &&
@@ -280,7 +286,7 @@ public sealed class MatchRuleFiles
             }
         }
 
-        foreach (var (relative, required) in EnumerateOptionFiles(folder, activeMap, effective))
+        foreach (var (relative, required) in EnumerateOptionFiles(activeMap, effective))
             ApplyOptionFile(Path.Combine(folder, relative), required);
 
         if (optionEntries.Count == 0)
@@ -350,10 +356,13 @@ public sealed class MatchRuleFiles
         return result;
     }
 
+    private static bool HasIncludeDirective(IniDocument parsed) =>
+        parsed.Sections.Any(s => s.Name.TrimStart('+').Equals("#include", StringComparison.OrdinalIgnoreCase));
+
     private void MergeDiagnosticOverlay(string path, bool network)
     {
         var parsed = ParseRuleIni(path, allowEmpty: true);
-        if (network && parsed.Sections.Any(s => s.Name.TrimStart('+').Equals("#include", StringComparison.OrdinalIgnoreCase)))
+        if (network && HasIncludeDirective(parsed))
             throw new InvalidOperationException($"联机房间不支持挂载含 [#include] 的调试规则文件 {Path.GetFileName(path)}。");
         if (parsed.Sections.Count == 0) return;
         if (keepDialogOnlyIfPresent && parsed.ContainsSection(Dialog))
@@ -361,9 +370,7 @@ public sealed class MatchRuleFiles
             keepDialogOnlyIfPresent = false;
             dialogForcedByDiagnosticOverlay = true;
         }
-        foreach (var section in parsed.Sections)
-            foreach (var entry in section.Entries)
-                overlay.SetValue(section.Name, entry.Key, entry.Value);
+        CopySections(parsed);
     }
 #endif
 
@@ -436,9 +443,10 @@ public sealed class MatchRuleFiles
         return parsed;
     }
 
-    private void Merge(string path)
+    private void Merge(string path) => CopySections(ParseRuleIni(path, allowEmpty: false));
+
+    private void CopySections(IniDocument parsed)
     {
-        var parsed = ParseRuleIni(path, allowEmpty: false);
         foreach (var section in parsed.Sections)
             foreach (var entry in section.Entries)
                 overlay.SetValue(section.Name, entry.Key, entry.Value);

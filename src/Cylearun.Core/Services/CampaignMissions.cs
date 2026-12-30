@@ -69,19 +69,14 @@ public static class CampaignMissions
                 }
                 if (chapter.Length == 0 || title.Length == 0) continue;
                 // LC's prequel headings both say Side=0, while the YR missions use Side=2.
-#if !DEBUG && !DEVELOPER
-                if (group == "TEXT_TEST") continue;
-#endif
                 if (lightCone)
                 {
-                    if (side is < 0 or > 2) continue;
-                }
 #if DEBUG || DEVELOPER
-                else if (group == "TEXT_TEST")
-                {
                     if (side is < 0 or > 2) continue;
-                }
+#else
+                    if (group == "TEXT_TEST" || side is < 0 or > 2) continue;
 #endif
+                }
                 else if (side is not (1 or 2) || side != category) continue;
                 if (onlyCode != null && !string.Equals(onlyCode, code, StringComparison.OrdinalIgnoreCase)) continue;
                 files.TryGetValue(scenario.Replace('/', '\\'), out var file);

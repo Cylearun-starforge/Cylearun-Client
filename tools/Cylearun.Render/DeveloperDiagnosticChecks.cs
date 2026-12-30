@@ -129,6 +129,11 @@ internal static partial class Program
             bool hasConYard = previewBox.Text.Contains("StartInMultiplayer.WithConst=yes", StringComparison.Ordinal);
             bool hasExtraLight = previewBox.Text.Contains("Ambient=0.200000", StringComparison.Ordinal);
 
+            File.WriteAllBytes(mapPath, Array.Empty<byte>());
+            window.RefreshPreview();
+            Arrange(view, new Size(window.Width, window.Height));
+            bool truncatedMapExportDisabled = !exportBtn.IsEnabled;
+
             File.Delete(mapPath);
             window.RefreshPreview();
             Arrange(view, new Size(window.Width, window.Height));
@@ -186,7 +191,7 @@ internal static partial class Program
                 $"Overlays {scannedLabels}",
                 $"CustomAdded {custom.RelativePath}",
                 $"SpawnIni [Settings] {hasSpawnSettings}",
-                $"SpawnMap {(hasConYard ? "StartInMultiplayer.WithConst=yes" : "missing")} {(hasExtraLight ? "Ambient=0.200000" : "missing")} ExportGuard={validExportEnabled && missingMapExportDisabled}",
+                $"SpawnMap {(hasConYard ? "StartInMultiplayer.WithConst=yes" : "missing")} {(hasExtraLight ? "Ambient=0.200000" : "missing")} ExportGuard={validExportEnabled && truncatedMapExportDisabled && missingMapExportDisabled}",
                 $"RuleHashChanged {overlayHash != baseHash}",
                 $"RuleSourceUI {hasRenderedSummary && hasRenderedMapLayer && hasRenderedModeLayer && hasRenderedOverlayLayer}",
                 $"LockedOpenSafe {lockedOpenSafe}",

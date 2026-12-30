@@ -1591,10 +1591,13 @@ public sealed partial class RoomMapLobbyTests
             await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
             await ExpectStatus("0 2 0 3", RoomReadyBlocker.RuleMismatch);
 
-            // Restore matching content, re-ready, then switch to an [#include] overlay -> rejected with RuleMismatch.
+            // Restore matching content, re-ready, then switch to an [#include] overlay -> revokes readiness with RuleMismatch.
             File.WriteAllText(conYardPath, "[Americans]\r\nStartInMultiplayer.WithConst=yes\r\n");
             await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
             await ExpectStatus("0 2 0 0", RoomReadyBlocker.None);
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY 1"));
+            Assert.IsTrue(_host.ActiveRoom!.Slots.Single(s => s.Username == "Bob").IsReady);
             _guest.DiagnosticOverlays = () => new[] { @"INI\Game Options\DebugMode.ini" };
             await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
             await ExpectStatus("0 2 0 3", RoomReadyBlocker.RuleMismatch);

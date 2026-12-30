@@ -300,5 +300,22 @@ Side=0");
         CollectionAssert.AreEqual(new[] { "RR01", "RR_TEST_PATH" }, entries.Select(m => m.Code).ToArray());
         Assert.IsFalse(entries.Single(m => m.Code == "RR_TEST_PATH").Available);
 #endif
+
+        // CY BattleCY.ini behavior with Side=1 chapters remains unchanged across all builds.
+        var cyRoot = Path.Combine(_game, "CyUnchanged");
+        Directory.CreateDirectory(Path.Combine(cyRoot, "INI"));
+        Directory.CreateDirectory(Path.Combine(cyRoot, "Maps"));
+        File.WriteAllText(Path.Combine(cyRoot, "Maps", "X.map"), "[Basic]\nMultiplayerOnly=0");
+        File.WriteAllText(Path.Combine(cyRoot, "INI", "BattleCY.ini"), @"[Battles]
+H=Text_Test
+M=CY01
+[Text_Test]
+Description=序章
+Side=1
+[CY01]
+Description=第一关
+Side=1
+Scenario=Maps\X.map");
+        CollectionAssert.AreEqual(new[] { "CY01" }, CampaignMissions.Read(cyRoot).Select(m => m.Code).ToArray());
     }
 }

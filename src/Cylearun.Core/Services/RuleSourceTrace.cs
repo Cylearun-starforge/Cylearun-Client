@@ -18,8 +18,10 @@ public sealed record RuleLayerEntry(
     string? ValueAfter,
     bool DefinesKey,
     bool FileMissing = false,
-    bool Skipped = false)
+    bool Skipped = false,
+    string? RejectionReason = null)
 {
+    public bool Rejected => !string.IsNullOrEmpty(RejectionReason);
     public bool Changed => !string.Equals(ValueBefore, ValueAfter, StringComparison.Ordinal);
 }
 
