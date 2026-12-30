@@ -30,19 +30,19 @@ _Avoid_: 任意路径点
 ## Build & Distribution
 
 **Release Distribution**:
-The player build tied to the **Bundled Game Root** and the player update channel. Players can preview and export local support logs without the **Diagnostics Module**.
+The player build tied to the **Bundled Game Root** and the player update channel, exposing only fixed match controls without configuration-driven rule authoring or the **Diagnostics Module**. Players can preview and export local support logs.
 _Avoid_: Production mode, player toggle
 
 **Diagnostic Build**:
-A local build for launcher programmers with the full **Diagnostics Module** and support for external game directories.
+A local build for **程序员 (RD)** with symbols, external game directory support, and the **Diagnostics Module**.
 _Avoid_: Debug flag, hidden hotkey mode
 
 **MOD Developer Build**:
-A build for MOD creators with its own update channel, support for external game directories and a read-only launch preview in the **Diagnostics Module**.
+A signed build for **开发者 (Developer)** with its own update channel, external game directory support, and the **Diagnostics Module** for live rule, map, and launch debugging.
 
 **Diagnostics Module**:
-The launch inspection tools shared by the **Diagnostic Build** and **MOD Developer Build**. Only the **Diagnostic Build** offers protocol overrides, custom launch commands, external save loading, raw IRC monitoring, official YR channel switching and offline demo rooms.
-_Avoid_: Developer panel, admin overlay
+The interactive debugging and configuration-driven testing workbench shared by the **Diagnostic Build** and **MOD Developer Build**, and excluded from the **Release Distribution**.
+_Avoid_: Developer panel, admin overlay, read-only preview
 
 **Bundled Game Root**:
 The game directory shipped directly beside or inside a **Release Distribution**, detected automatically without asking the player to browse folders.
