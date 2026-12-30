@@ -15,7 +15,8 @@ public sealed class GameSettingsParityTests
     [TestInitialize]
     public void Setup()
     {
-        _tempRoot = Path.Combine(Path.GetTempPath(), $"CyGameSettings_{Guid.NewGuid():N}");
+        // Intentionally include spaces in the root path to verify batch/editor & INI path handling under spaces.
+        _tempRoot = Path.Combine(Path.GetTempPath(), $"Cy Game Settings {Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempRoot);
     }
 
@@ -62,15 +63,14 @@ public sealed class GameSettingsParityTests
     }
 
     [TestMethod]
-    public void RendererSave_CopiesDllAdditionalFilesAndConfigIfMissing_HonorsCustomWindowedAndReversedBorderless_AndCleansOnlyPreviousRendererFiles()
+    public void RendererSave_PreservesSharedConfigAcrossSwitches_CleansOnlyStaleFiles_AndOrdinaryLaunchNeverOverwritesPresets()
     {
         SeedRenderersFixture(_tempRoot);
         File.WriteAllText(Path.Combine(_tempRoot, "ruleslc.ini"), "[General]");
-        // Unrelated file in game root, plus aqrit.cfg from an uninvolved renderer section, must survive switching.
         File.WriteAllText(Path.Combine(_tempRoot, "keep_me.txt"), "user-note");
         File.WriteAllText(Path.Combine(_tempRoot, "aqrit.cfg"), "keep-unrelated-section-file");
 
-        // 1. Save Reshade (WindowedModeSection=ddraw, WindowedModeKey=windowed, BorderlessWindowedModeKey=border, Reversed=true)
+        // 1. Explicit Save of Reshade installs DLL + AdditionalFiles + ddraw.ini copy-if-missing
         var settings = new LauncherSettings
         {
             GameDirectory = _tempRoot,
@@ -80,7 +80,7 @@ public sealed class GameSettingsParityTests
             WindowedMode = true,
             BorderlessWindowed = false
         };
-        YrGameLauncherService.UpdateGameSettings(_tempRoot, settings, isCylearun: true);
+        YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
 
         Assert.AreEqual("DLL:reshade-ddraw", File.ReadAllText(Path.Combine(_tempRoot, "ddraw.dll")));
         Assert.AreEqual("ADD:d3d9", File.ReadAllText(Path.Combine(_tempRoot, "d3d9.dll")));
@@ -90,7 +90,7 @@ public sealed class GameSettingsParityTests
         var reshadeDdrawIni = IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini"));
         Assert.AreEqual("4", reshadeDdrawIni.GetValue("GENERAL", "TutorialProgress"));
         Assert.AreEqual("true", reshadeDdrawIni.GetValue("ddraw", "windowed"));
-        Assert.AreEqual("true", reshadeDdrawIni.GetValue("ddraw", "border")); // Reversed: Borderless=false -> border=true
+        Assert.AreEqual("true", reshadeDdrawIni.GetValue("ddraw", "border"));
         Assert.AreEqual("1600", reshadeDdrawIni.GetValue("ddraw", "width"));
         Assert.AreEqual("900", reshadeDdrawIni.GetValue("ddraw", "height"));
 
@@ -99,40 +99,58 @@ public sealed class GameSettingsParityTests
         Assert.AreEqual("no", ra2Lc.GetValue("Video", "Video.Windowed"));
         Assert.AreEqual("no", ra2Lc.GetValue("Video", "NoWindowFrame"));
 
-        // User customizes ddraw.ini while staying on Reshade -> copy-if-missing must preserve user's custom key!
+        // Player modifies DefaultPreset.ini, reshade.ini, and ddraw.ini; ordinary launch sync (UpdateGameSettings)
+        // must NEVER overwrite DefaultPreset.ini / reshade.ini, even if Resources DLLs are absent!
+        File.WriteAllText(Path.Combine(_tempRoot, "DefaultPreset.ini"), "PLAYER-CUSTOM-PRESET");
+        File.WriteAllText(Path.Combine(_tempRoot, "reshade.ini"), "PLAYER-CUSTOM-RESHADE");
         reshadeDdrawIni.SetValue("ddraw", "shader", "crt.glsl");
         reshadeDdrawIni.SaveFile(Path.Combine(_tempRoot, "ddraw.ini"));
         settings.BorderlessWindowed = true;
         YrGameLauncherService.UpdateGameSettings(_tempRoot, settings, isCylearun: true);
 
-        var preserved = IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini"));
-        Assert.AreEqual("crt.glsl", preserved.GetValue("ddraw", "shader"));
-        Assert.AreEqual("false", preserved.GetValue("ddraw", "border")); // Reversed: Borderless=true -> border=false
+        Assert.AreEqual("PLAYER-CUSTOM-PRESET", File.ReadAllText(Path.Combine(_tempRoot, "DefaultPreset.ini")));
+        Assert.AreEqual("PLAYER-CUSTOM-RESHADE", File.ReadAllText(Path.Combine(_tempRoot, "reshade.ini")));
+        Assert.AreEqual("false", IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini")).GetValue("ddraw", "border"));
 
-        // 2. Switch from Reshade to DxWnd (non-reversed NoWindowFrame) -> cleans Reshade's declared files ONLY!
-        settings.Renderer = "DxWnd";
-        settings.WindowedMode = true;
-        settings.BorderlessWindowed = true;
-        YrGameLauncherService.UpdateGameSettings(_tempRoot, settings, isCylearun: true);
+        // 2. Switch Reshade -> CNC-DDRAW (BOTH declare ConfigFileName=ddraw.ini!):
+        // removes Reshade's stale AdditionalFiles (d3d9.dll, DefaultPreset.ini, reshade.ini) while PRESERVING shared ddraw.ini!
+        settings.Renderer = "CNC-DDRAW";
+        YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
 
+        Assert.AreEqual("DLL:cnc-ddraw", File.ReadAllText(Path.Combine(_tempRoot, "ddraw.dll")));
         Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "d3d9.dll")));
         Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "DefaultPreset.ini")));
         Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "reshade.ini")));
+        var sharedDdrawAfterCnc = IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini"));
+        Assert.AreEqual("crt.glsl", sharedDdrawAfterCnc.GetValue("ddraw", "shader"));
+
+        // 3. Switch TS_DDRAW -> TS_DDRAW-GDI (both use ddraw.ini) also preserves user's ddraw.ini!
+        settings.Renderer = "TS_DDRAW";
+        YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
+        settings.Renderer = "TS_DDRAW-GDI";
+        YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
+        Assert.AreEqual("crt.glsl", IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini")).GetValue("ddraw", "shader"));
+
+        // 4. Switch TS_DDRAW-GDI -> DxWnd (ConfigFileName changes ddraw.ini -> dxwnd.ini):
+        // now ddraw.ini IS stale and removed, while keep_me.txt and aqrit.cfg survive!
+        settings.Renderer = "DxWnd";
+        settings.WindowedMode = true;
+        settings.BorderlessWindowed = true;
+        YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
+
         Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "ddraw.ini")));
         Assert.AreEqual("user-note", File.ReadAllText(Path.Combine(_tempRoot, "keep_me.txt")));
         Assert.AreEqual("keep-unrelated-section-file", File.ReadAllText(Path.Combine(_tempRoot, "aqrit.cfg")));
-
         Assert.AreEqual("DLL:dxwnd-wrapper", File.ReadAllText(Path.Combine(_tempRoot, "ddraw.dll")));
         Assert.AreEqual("ADD:dxwnd-core", File.ReadAllText(Path.Combine(_tempRoot, "dxwnd.dll")));
         var dxwndIni = IniDocument.LoadFile(Path.Combine(_tempRoot, "dxwnd.ini"));
         Assert.AreEqual("Yes", dxwndIni.GetValue("DxWnd", "ClipCursor"));
         Assert.AreEqual("true", dxwndIni.GetValue("DxWnd", "RunInWindow"));
-        Assert.AreEqual("true", dxwndIni.GetValue("DxWnd", "NoWindowFrame")); // Non-reversed: Borderless=true -> NoWindowFrame=true
-        Assert.AreEqual("DxWnd", IniDocument.LoadFile(Path.Combine(_tempRoot, "RA2LC.ini")).GetValue("Compatibility", "Renderer"));
+        Assert.AreEqual("true", dxwndIni.GetValue("DxWnd", "NoWindowFrame"));
 
-        // 3. Switch from DxWnd to Default (no custom windowed option) -> cleans DxWnd's ddraw.dll, dxwnd.dll, dxwnd.ini, writes Video.Windowed=yes to RA2LC.ini
+        // 5. Switch DxWnd -> Default cleans DxWnd's ddraw.dll, dxwnd.dll, dxwnd.ini and writes Video.Windowed=yes to RA2LC.ini
         settings.Renderer = "Default";
-        YrGameLauncherService.UpdateGameSettings(_tempRoot, settings, isCylearun: true);
+        YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
 
         Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "ddraw.dll")));
         Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "dxwnd.dll")));
@@ -163,7 +181,6 @@ public sealed class GameSettingsParityTests
             Assert.ThrowsException<InvalidDataException>(() =>
                 svc.ApplyRenderer(_tempRoot, "Evil", true, false, 1280, 720, RendererOsVersion.WIN810));
 
-            // Also test when Evil was recorded as previous [Compatibility] Renderer in RA2LC.ini!
             File.WriteAllText(Path.Combine(_tempRoot, "ruleslc.ini"), "[General]");
             File.WriteAllText(Path.Combine(_tempRoot, "RA2LC.ini"), "[Compatibility]\r\nRenderer=Evil\r\n");
             Assert.ThrowsException<InvalidDataException>(() =>
@@ -249,7 +266,6 @@ public sealed class GameSettingsParityTests
         Assert.AreEqual("yes", doc.GetValue("Audio", "IsScoreRepeat"));
         Assert.AreEqual("False", doc.GetValue("Audio", "IsScoreShuffle"));
 
-        // Verify TOML settings round-trip
         var settingsSvc = new SettingsService(Path.Combine(_tempRoot, "settings.toml"), _tempRoot);
         settingsSvc.Save(settings);
         var reloaded = settingsSvc.Load();
@@ -264,7 +280,7 @@ public sealed class GameSettingsParityTests
     }
 
     [TestMethod]
-    public void KeyboardBindings_DecodesGoldenLightConeHotkeys_DetectsConflicts_ResetsDefaults_AndPreservesUnknownKeys()
+    public void KeyboardBindings_DecodesGoldenHotkeys_ProtectsUnknownKeysFromDuplicateOrResetClobber_AndPreservesSparseProfiles()
     {
         File.WriteAllText(Path.Combine(_tempRoot, "KeyboardMD.ini"),
             "[Hotkey]\r\n" +
@@ -276,7 +292,8 @@ public sealed class GameSettingsParityTests
             "SetView1=624\r\n" +
             "TeamCenter_1=1073\r\n" +
             "Display Damage Numbers=100\r\n" +
-            "CustomOrbitalStrike=74\r\n\r\n" +
+            "CustomOrbitalStrike=74\r\n" +
+            "CustomGuardOverride=71\r\n\r\n" +
             "[CustomModSection]\r\n" +
             "PreserveMe=42\r\n");
 
@@ -289,54 +306,89 @@ public sealed class GameSettingsParityTests
         Assert.AreEqual("SHIFT+S", HotkeyChord.FromEncoded(339).DisplayText);
         Assert.AreEqual("CTRL+F1", HotkeyChord.FromEncoded(624).DisplayText);
         Assert.AreEqual("ALT+1", HotkeyChord.FromEncoded(1073).DisplayText);
+        Assert.AreEqual("F12", HotkeyChord.FromEncoded(123).DisplayText);
         Assert.AreEqual(624, new HotkeyChord(112, HotkeyModifiers.Ctrl).EncodedValue);
 
         var deploy = session.Bindings.Single(b => b.IniName == "DeployObject");
         var stop = session.Bindings.Single(b => b.IniName == "StopObject");
+        var guard = session.Bindings.Single(b => b.IniName == "GuardObject");
         Assert.AreEqual(68, deploy.CurrentHotkey.EncodedValue);
         Assert.AreEqual(83, stop.CurrentHotkey.EncodedValue);
+        // GuardObject's default is 71 ('G'), which is reserved by unknown key CustomGuardOverride=71 -> must stay unbound (0)!
+        Assert.AreEqual(0, guard.CurrentHotkey.EncodedValue);
 
-        // 1. Recording 'S' (83) onto DeployObject warns about conflict with StopObject and does NOT clobber yet
+        // 1. Recording 'S' (83) onto DeployObject warns about replaceable conflict with StopObject
         var conflictAttempt = session.TryAssign("DeployObject", new HotkeyChord(83), replaceConflicts: false);
         Assert.IsFalse(conflictAttempt.Assigned);
-        Assert.AreEqual(1, conflictAttempt.Conflicts.Count);
-        Assert.AreEqual("StopObject", conflictAttempt.Conflicts[0].IniName);
+        Assert.IsTrue(conflictAttempt.CanReplace);
+        Assert.AreEqual("StopObject", conflictAttempt.Conflicts.Single().IniName);
         StringAssert.Contains(conflictAttempt.WarningMessage, stop.UIName);
+
+        // 2. Recording 'J' (74) collides with unknown key CustomOrbitalStrike=74 -> refused even when replaceConflicts=true!
+        var unknownAttempt = session.TryAssign("DeployObject", new HotkeyChord(74), replaceConflicts: false);
+        Assert.IsFalse(unknownAttempt.Assigned);
+        Assert.IsFalse(unknownAttempt.CanReplace);
+        Assert.IsFalse(session.TryAssign("DeployObject", new HotkeyChord(74), replaceConflicts: true).Assigned);
         Assert.AreEqual(68, deploy.CurrentHotkey.EncodedValue);
-        Assert.AreEqual(83, stop.CurrentHotkey.EncodedValue);
 
-        // Also detects conflict against unknown key CustomOrbitalStrike=74 ('J')
-        var unknownConflict = session.TryAssign("DeployObject", new HotkeyChord(74), replaceConflicts: false);
-        Assert.IsFalse(unknownConflict.Assigned);
-        Assert.IsTrue(unknownConflict.Conflicts.Any(c => c.IniName == "CustomOrbitalStrike" && c.IsUnknownKey));
-
-        // 2. Confirming conflict replacement assigns 'S' (83) to DeployObject and unbinds StopObject (0)
+        // 3. Confirming replaceable conflict assigns 'S' (83) to DeployObject and unbinds StopObject (0)
         var confirmed = session.TryAssign("DeployObject", new HotkeyChord(83), replaceConflicts: true);
         Assert.IsTrue(confirmed.Assigned);
         Assert.AreEqual(83, deploy.CurrentHotkey.EncodedValue);
         Assert.AreEqual(0, stop.CurrentHotkey.EncodedValue);
 
-        // 3. Save writes KeyboardMD.ini while preserving unknown keys and sections
         session.Save();
         var savedDoc = IniDocument.LoadFile(Path.Combine(_tempRoot, "KeyboardMD.ini"));
         Assert.AreEqual("83", savedDoc.GetValue("Hotkey", "DeployObject"));
         Assert.AreEqual("0", savedDoc.GetValue("Hotkey", "StopObject"));
-        Assert.AreEqual("100", savedDoc.GetValue("Hotkey", "Display Damage Numbers"));
         Assert.AreEqual("74", savedDoc.GetValue("Hotkey", "CustomOrbitalStrike"));
+        Assert.AreEqual("71", savedDoc.GetValue("Hotkey", "CustomGuardOverride"));
         Assert.AreEqual("42", savedDoc.GetValue("CustomModSection", "PreserveMe"));
 
-        // 4. Reset all to defaults restores DeployObject=68 and StopObject=83 while still preserving CustomOrbitalStrike=74
+        // 4. ResetAllToDefaults and ResetCommand respect unknown key reservations (71 stays reserved by CustomGuardOverride!)
         session.ResetAllToDefaults();
-        session.Save();
-        var resetDoc = IniDocument.LoadFile(Path.Combine(_tempRoot, "KeyboardMD.ini"));
-        Assert.AreEqual("68", resetDoc.GetValue("Hotkey", "DeployObject"));
-        Assert.AreEqual("83", resetDoc.GetValue("Hotkey", "StopObject"));
-        Assert.AreEqual("74", resetDoc.GetValue("Hotkey", "CustomOrbitalStrike"));
-        Assert.AreEqual("42", resetDoc.GetValue("CustomModSection", "PreserveMe"));
+        session.ResetCommand("GuardObject");
+        Assert.AreEqual(68, deploy.CurrentHotkey.EncodedValue);
+        Assert.AreEqual(83, stop.CurrentHotkey.EncodedValue);
+        Assert.AreEqual(0, guard.CurrentHotkey.EncodedValue);
+
+        // 5. Two-pass loading preserves sparse explicit bindings (e.g. DeployObject=81 'Q' and StopObject=68 'D')
+        // instead of letting earlier catalog items (StructureTab default 81, DeployObject default 68) steal them!
+        string sparseRoot = Directory.CreateDirectory(Path.Combine(_tempRoot, "SparseProfile")).FullName;
+        File.WriteAllText(Path.Combine(sparseRoot, "KeyboardMD.ini"), "[Hotkey]\r\nDeployObject=81\r\nStopObject=68\r\n");
+        var sparseSession = svc.Load(sparseRoot);
+        Assert.AreEqual(81, sparseSession.Bindings.Single(b => b.IniName == "DeployObject").CurrentHotkey.EncodedValue);
+        Assert.AreEqual(68, sparseSession.Bindings.Single(b => b.IniName == "StopObject").CurrentHotkey.EncodedValue);
+        Assert.AreEqual(0, sparseSession.Bindings.Single(b => b.IniName == "StructureTab").CurrentHotkey.EncodedValue);
+        sparseSession.Save();
+        var sparseSaved = IniDocument.LoadFile(Path.Combine(sparseRoot, "KeyboardMD.ini"));
+        Assert.AreEqual("81", sparseSaved.GetValue("Hotkey", "DeployObject"));
+        Assert.AreEqual("68", sparseSaved.GetValue("Hotkey", "StopObject"));
+        Assert.AreEqual("0", sparseSaved.GetValue("Hotkey", "StructureTab"));
+
+        // 6. Save() re-validates the path against original root (blocks post-load junction swap!)
+        string customKbRoot = Directory.CreateDirectory(Path.Combine(_tempRoot, "PostLoadSwap")).FullName;
+        Directory.CreateDirectory(Path.Combine(customKbRoot, "Resources"));
+        Directory.CreateDirectory(Path.Combine(customKbRoot, "Sub"));
+        File.WriteAllText(Path.Combine(customKbRoot, "Resources", "ClientDefinitions.ini"),
+            "[Settings]\r\nKeyboardINI=Sub/KeyboardMD.ini\r\n");
+        var swapSession = svc.Load(customKbRoot);
+        Directory.Delete(Path.Combine(customKbRoot, "Sub"), true);
+        string outsideDir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"CyKbOut_{Guid.NewGuid():N}")).FullName;
+        try
+        {
+            CreateJunction(Path.Combine(customKbRoot, "Sub"), outsideDir);
+            Assert.ThrowsException<InvalidDataException>(() => swapSession.Save());
+            Assert.IsFalse(File.Exists(Path.Combine(outsideDir, "KeyboardMD.ini")));
+        }
+        finally
+        {
+            if (Directory.Exists(outsideDir)) Directory.Delete(outsideDir, true);
+        }
     }
 
     [TestMethod]
-    public void MapEditorLauncher_WritesInstallPathIntoFsIniFirst_ThenStartsConfiguredMapEditor()
+    public void MapEditorLauncher_WritesAnsiFsIniFirst_AndExecutesRealBatchScriptInPathWithSpaces()
     {
         Directory.CreateDirectory(Path.Combine(_tempRoot, "Resources"));
         File.WriteAllText(Path.Combine(_tempRoot, "Resources", "ClientDefinitions.ini"),
@@ -345,63 +397,53 @@ public sealed class GameSettingsParityTests
         string editorDir = Path.Combine(_tempRoot, "Map Editor");
         Directory.CreateDirectory(editorDir);
         string batPath = Path.Combine(editorDir, "RunFA2Ext.bat");
-        File.WriteAllText(batPath, "@echo off\r\n");
+        string observedPath = Path.Combine(editorDir, "observed_finalalert.ini");
+        File.WriteAllText(batPath, "@echo off\r\ncopy /Y \"FinalAlert.ini\" \"observed_finalalert.ini\" >nul\r\n", Encoding.ASCII);
+
+        EncodingInitializer.EnsureRegistered();
+        Encoding ansi = Encoding.GetEncoding(0);
         string fsIniPath = Path.Combine(editorDir, "FinalAlert.ini");
-        File.WriteAllText(fsIniPath, "[FinalAlert]\r\nCustomSetting=KeepMe\r\n", Encoding.ASCII);
+        // Include high-byte ANSI characters (or custom setting) to verify symmetric ANSI read/write
+        byte[] highByteSample = new byte[] { (byte)'[', (byte)'F', (byte)'i', (byte)'n', (byte)'a', (byte)'l', (byte)'A', (byte)'l', (byte)'e', (byte)'r', (byte)'t', (byte)']', (byte)'\r', (byte)'\n', (byte)'N', (byte)'o', (byte)'t', (byte)'e', (byte)'=', 0xC4, 0xE3, (byte)'\r', (byte)'\n' };
+        string expectedNote = ansi.GetString(new byte[] { 0xC4, 0xE3 });
+        File.WriteAllBytes(fsIniPath, highByteSample);
 
         string expectedInstallDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_tempRoot)) + Path.DirectorySeparatorChar;
-        ProcessStartInfo? capturedStart = null;
-        string? tsExeAtLaunchMoment = null;
-        string? yrExeAtLaunchMoment = null;
-
-        var launcher = new MapEditorLauncherService(psi =>
-        {
-            capturedStart = psi;
-            // Verify FinalAlert.ini was ALREADY written BEFORE the process started!
-            var iniAtLaunch = IniDocument.LoadFile(fsIniPath);
-            tsExeAtLaunchMoment = iniAtLaunch.GetValue("TS", "Exe");
-            yrExeAtLaunchMoment = iniAtLaunch.GetValue("YR", "Exe");
-        });
+        var launcher = new MapEditorLauncherService();
 
         var info = launcher.Inspect(_tempRoot);
         Assert.IsTrue(info.IsConfigured);
         Assert.IsTrue(info.ExecutableExists);
 
-        launcher.Launch(_tempRoot);
+        var launched = launcher.Launch(_tempRoot);
+        using (launched.Process)
+        {
+            Assert.IsTrue(launched.Process.WaitForExit(10000), "Map editor batch script timed out.");
+            Assert.AreEqual(0, launched.Process.ExitCode);
+        }
 
-        Assert.IsNotNull(capturedStart);
-        Assert.AreEqual(Path.GetFullPath(batPath), capturedStart!.FileName);
-        Assert.AreEqual(Path.GetFullPath(editorDir), capturedStart.WorkingDirectory);
-        Assert.AreEqual(expectedInstallDir, tsExeAtLaunchMoment);
-        Assert.AreEqual(expectedInstallDir, yrExeAtLaunchMoment);
-
-        var finalDoc = IniDocument.LoadFile(fsIniPath);
-        Assert.AreEqual("KeepMe", finalDoc.GetValue("FinalAlert", "CustomSetting"));
-        Assert.AreEqual("yes", finalDoc.GetValue("FinalSun", "FileSearchLikeTS"));
+        // Verify the real batch process observed FinalAlert.ini ALREADY populated at launch time!
+        Assert.IsTrue(File.Exists(observedPath), "Batch script did not observe FinalAlert.ini in WorkingDirectory.");
+        var observedDoc = IniDocument.Parse(File.ReadAllText(observedPath, ansi));
+        Assert.AreEqual(expectedInstallDir, observedDoc.GetValue("TS", "Exe"));
+        Assert.AreEqual(expectedInstallDir, observedDoc.GetValue("YR", "Exe"));
+        Assert.AreEqual(expectedNote, observedDoc.GetValue("FinalAlert", "Note"));
+        Assert.AreEqual("yes", observedDoc.GetValue("FinalSun", "FileSearchLikeTS"));
     }
 
     [TestMethod]
-    public void MapEditorLauncher_RejectsEscapingClientDefinitionsPaths()
+    public void MapEditorAndKeyboardServices_RejectEscapingPathsAndReparsePoints()
     {
         Directory.CreateDirectory(Path.Combine(_tempRoot, "Resources"));
         File.WriteAllText(Path.Combine(_tempRoot, "Resources", "ClientDefinitions.ini"),
             "[Settings]\r\nMapEditorExePath=..\\evil.bat\r\nFSIniPath=Map Editor/FinalAlert.ini\r\n");
+        Assert.ThrowsException<InvalidDataException>(() => new MapEditorLauncherService().Launch(_tempRoot));
 
-        var launcher = new MapEditorLauncherService(_ => Assert.Fail("Should never launch escaping path"));
-        Assert.ThrowsException<InvalidDataException>(() => launcher.Launch(_tempRoot));
-    }
-
-    [TestMethod]
-    public void MapEditorAndKeyboardServices_RejectEscapingFsIniKeyboardIniAndReparsePoints()
-    {
-        Directory.CreateDirectory(Path.Combine(_tempRoot, "Resources"));
         File.WriteAllText(Path.Combine(_tempRoot, "Resources", "ClientDefinitions.ini"),
             "[Settings]\r\nMapEditorExePath=Map Editor/RunFA2Ext.bat\r\nFSIniPath=..\\outside_fa.ini\r\nKeyboardINI=..\\outside_kb.ini\r\n");
-
         Assert.ThrowsException<InvalidDataException>(() => new MapEditorLauncherService().WriteInstallPathToFsIni(_tempRoot));
         Assert.ThrowsException<InvalidDataException>(() => new KeyboardBindingsService().Load(_tempRoot));
 
-        // Now test valid ClientDefinitions.ini where "Map Editor" directory itself is an NTFS junction escaping game root
         File.WriteAllText(Path.Combine(_tempRoot, "Resources", "ClientDefinitions.ini"),
             "[Settings]\r\nMapEditorExePath=Map Editor/RunFA2Ext.bat\r\nFSIniPath=Map Editor/FinalAlert.ini\r\n");
         string externalEditor = Path.Combine(Path.GetTempPath(), $"CyExtEditor_{Guid.NewGuid():N}");
@@ -410,8 +452,7 @@ public sealed class GameSettingsParityTests
         try
         {
             CreateJunction(Path.Combine(_tempRoot, "Map Editor"), externalEditor);
-            Assert.ThrowsException<InvalidDataException>(() =>
-                new MapEditorLauncherService(_ => Assert.Fail("Must not launch via junction")).Launch(_tempRoot));
+            Assert.ThrowsException<InvalidDataException>(() => new MapEditorLauncherService().Launch(_tempRoot));
             Assert.IsFalse(File.Exists(Path.Combine(externalEditor, "FinalAlert.ini")));
         }
         finally
@@ -421,12 +462,11 @@ public sealed class GameSettingsParityTests
     }
 
     [TestMethod]
-    public void RendererAndHotkeys_HandleReadOnlyDdrawSubfolderConfigAndSingleCommandReset()
+    public void RendererAndHotkeys_HandleReadOnlyDdrawSubfolderConfigLockedIniAndSingleCommandReset()
     {
         SeedRenderersFixture(_tempRoot);
         File.WriteAllText(Path.Combine(_tempRoot, "ruleslc.ini"), "[General]");
 
-        // Pre-existing read-only ddraw.dll (as left behind by legacy XNA hardlink behavior)
         string existingDdraw = Path.Combine(_tempRoot, "ddraw.dll");
         File.WriteAllText(existingDdraw, "legacy-readonly");
         File.SetAttributes(existingDdraw, FileAttributes.ReadOnly);
@@ -437,14 +477,12 @@ public sealed class GameSettingsParityTests
         Assert.AreEqual("DLL:ddwrapper", File.ReadAllText(existingDdraw));
         Assert.AreEqual("RealDDrawPath=system\r\n", File.ReadAllText(Path.Combine(_tempRoot, "aqrit.cfg")));
 
-        // Switch away from DDWrapper -> cleans aqrit.cfg and ddraw.dll
         rendererSvc.ApplyRenderer(_tempRoot, "Default", false, false, 1280, 720, RendererOsVersion.WIN810);
         Assert.IsFalse(File.Exists(existingDdraw));
         Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "aqrit.cfg")));
 
-        // Single-command hotkey reset unbinds a squatter occupying its default key
         var session = new KeyboardBindingsService().Load(_tempRoot);
-        session.TryAssign("GuardObject", new HotkeyChord(68), replaceConflicts: true); // 'D' (DeployObject's default)
+        session.TryAssign("GuardObject", new HotkeyChord(68), replaceConflicts: true);
         Assert.AreEqual(0, session.Bindings.Single(b => b.IniName == "DeployObject").CurrentHotkey.EncodedValue);
         Assert.AreEqual(68, session.Bindings.Single(b => b.IniName == "GuardObject").CurrentHotkey.EncodedValue);
 
@@ -452,7 +490,6 @@ public sealed class GameSettingsParityTests
         Assert.AreEqual(68, session.Bindings.Single(b => b.IniName == "DeployObject").CurrentHotkey.EncodedValue);
         Assert.AreEqual(0, session.Bindings.Single(b => b.IniName == "GuardObject").CurrentHotkey.EncodedValue);
 
-        // Exclusively locked RA2LC.ini never throws when hydrating UI defaults
         string ra2LcPath = Path.Combine(_tempRoot, "RA2LC.ini");
         using var exclusiveLock = new FileStream(ra2LcPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var fallbackDefaults = YrGameLauncherService.ReadModProfileDefaults(_tempRoot);

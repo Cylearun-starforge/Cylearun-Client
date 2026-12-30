@@ -47,7 +47,6 @@ public class GameSettingsViewTests
             Assert.IsTrue(box.Y >= frame.Y && box.Bottom <= frame.Bottom + 1, $"{id} overflows modal vertically: {box}");
         }
 
-        // Left column cards must sit strictly to the left of right column cards without overlap
         Assert.IsTrue(general.Parts["DisplaySettingsCard"].Right <= general.Parts["AudioSettingsCard"].X + 1);
         Assert.IsTrue(general.Parts["DisplaySettingsCard"].Bottom <= general.Parts["GameplayPhobosCard"].Y + 1);
         Assert.IsTrue(general.Parts["AudioSettingsCard"].Bottom <= general.Parts["LauncherAndToolsCard"].Y + 1);
@@ -65,12 +64,14 @@ public class GameSettingsViewTests
     }
 
     [TestMethod]
-    public void SettingsWorkflow_SwitchesRenderers_WritesPhobosAndAudio_LaunchesMapEditor_AndSavesHotkeysPreservingUnknownKeys()
+    public void SettingsWorkflow_HandlesRejectedProfiles_SwitchesRenderers_ExecutesRealBatchEditor_AndProtectsUnknownHotkeys()
     {
         var map = File.ReadAllLines(Path.Combine(Output, "GameSettingsWorkflow.txt"))
             .Select(line => line.Split('=', 2))
             .ToDictionary(parts => parts[0], parts => parts[1], StringComparer.Ordinal);
 
+        Assert.AreEqual("True,True,True", map["RejectedProfile"]);
+        Assert.AreEqual("True,True", map["FailedSaveRollback"]);
         Assert.AreEqual("Reshade", map["InitialRenderer"]);
         Assert.AreEqual("Default,CNC-DDRAW,TS_DDRAW,TS_DDRAW-GDI,DDrawCompat,DxWnd,Reshade", map["AllowedRenderers"]);
         Assert.AreEqual("DxWnd", map["SavedRenderer"]);
@@ -81,10 +82,11 @@ public class GameSettingsViewTests
         Assert.AreEqual("no,no", map["Ra2LcWindow"]);
         Assert.AreEqual("False,False,no,1", map["PhobosAndOptions"]);
         Assert.AreEqual("0.40,0.75,0.30,no,yes,False", map["Audio"]);
-        Assert.AreEqual("RunFA2Ext.bat,True,True", map["MapEditor"]);
+        Assert.AreEqual("True,True,True", map["MapEditor"]);
         Assert.AreEqual("界面与视角,单位操控,目标选定,编队管理,战术嘲讽,辅助与调试", map["HotkeyCategories"]);
+        Assert.AreEqual("True,True", map["UnknownKeyProtected"]);
         Assert.AreEqual("False,True,True,True,True", map["ConflictFlow"]);
-        Assert.AreEqual("D,S,True,74,99", map["ResetAndRebind"]);
+        Assert.AreEqual("D,S,True,123,99", map["ResetAndRebind"]);
         Assert.AreEqual("True", map["Closed"]);
     }
 }

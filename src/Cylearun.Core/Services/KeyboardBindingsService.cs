@@ -103,24 +103,35 @@ public sealed class HotkeyBindingItem
 
 public sealed record HotkeyConflict(string IniName, string UIName, HotkeyChord Chord, bool IsUnknownKey = false);
 
-public sealed record HotkeyAssignOutcome(bool Assigned, string WarningMessage, IReadOnlyList<HotkeyConflict> Conflicts);
+public sealed record HotkeyAssignOutcome(
+    bool Assigned,
+    string WarningMessage,
+    IReadOnlyList<HotkeyConflict> Conflicts,
+    bool CanReplace = false);
 
 public sealed class KeyboardBindingsSession
 {
+    private readonly string _gameRoot;
+    private readonly string _relativeKeyboardIniPath;
     private readonly string _hotkeySectionName;
     private readonly Dictionary<string, int> _unknownKeys;
 
     public string KeyboardIniPath { get; }
+    public bool HasBackingFile => !string.IsNullOrWhiteSpace(_gameRoot);
     public IReadOnlyList<string> Categories { get; }
     public IReadOnlyList<HotkeyBindingItem> Bindings { get; }
 
     internal KeyboardBindingsSession(
+        string gameRoot,
+        string relativeKeyboardIniPath,
         string keyboardIniPath,
         string hotkeySectionName,
         IReadOnlyList<string> categories,
         IReadOnlyList<HotkeyBindingItem> bindings,
         Dictionary<string, int> unknownKeys)
     {
+        _gameRoot = gameRoot;
+        _relativeKeyboardIniPath = relativeKeyboardIniPath;
         KeyboardIniPath = keyboardIniPath;
         _hotkeySectionName = hotkeySectionName;
         Categories = categories;
@@ -163,25 +174,32 @@ public sealed class KeyboardBindingsSession
         }
 
         var conflicts = FindConflicts(targetIniName, chord);
+        var unknownConflicts = conflicts.Where(c => c.IsUnknownKey).ToList();
+        if (unknownConflicts.Count > 0)
+        {
+            string reservedNames = string.Join("、", unknownConflicts.Select(c => c.IniName));
+            string reservedWarning = $"按键不可用：「{chord.DisplayText}」已被未知扩展热键（{reservedNames}）占用，为保护原有扩展配置无法覆盖，请改用其他按键。";
+            return new HotkeyAssignOutcome(false, reservedWarning, conflicts, CanReplace: false);
+        }
+
         if (conflicts.Count > 0 && !replaceConflicts)
         {
             string names = string.Join("、", conflicts.Select(c => c.UIName));
             string warning = $"按键冲突：「{chord.DisplayText}」当前已分配给「{names}」，确认替换将解除原命令绑定。";
-            return new HotkeyAssignOutcome(false, warning, conflicts);
+            return new HotkeyAssignOutcome(false, warning, conflicts, CanReplace: true);
         }
 
         if (conflicts.Count > 0)
         {
             foreach (var conflict in conflicts)
             {
-                if (conflict.IsUnknownKey) continue;
                 var other = Bindings.FirstOrDefault(b => b.IniName.Equals(conflict.IniName, StringComparison.OrdinalIgnoreCase));
                 if (other != null) other.CurrentHotkey = HotkeyChord.None;
             }
         }
 
         target.CurrentHotkey = chord;
-        return new HotkeyAssignOutcome(true, string.Empty, conflicts);
+        return new HotkeyAssignOutcome(true, string.Empty, conflicts, CanReplace: false);
     }
 
     public void Unbind(string targetIniName) => GetTarget(targetIniName).CurrentHotkey = HotkeyChord.None;
@@ -189,6 +207,12 @@ public sealed class KeyboardBindingsSession
     public void ResetCommand(string targetIniName)
     {
         var target = GetTarget(targetIniName);
+        if (!target.DefaultHotkey.IsEmpty && IsReservedByUnknownKey(target.DefaultHotkey))
+        {
+            target.CurrentHotkey = HotkeyChord.None;
+            return;
+        }
+
         target.CurrentHotkey = target.DefaultHotkey;
         if (!target.DefaultHotkey.IsEmpty)
         {
@@ -203,15 +227,21 @@ public sealed class KeyboardBindingsSession
     public void ResetAllToDefaults()
     {
         foreach (var item in Bindings)
-            item.CurrentHotkey = item.DefaultHotkey;
+        {
+            item.CurrentHotkey = !item.DefaultHotkey.IsEmpty && IsReservedByUnknownKey(item.DefaultHotkey)
+                ? HotkeyChord.None
+                : item.DefaultHotkey;
+        }
     }
 
     public void Save()
     {
-        if (string.IsNullOrWhiteSpace(KeyboardIniPath))
+        if (!HasBackingFile)
             return;
 
-        var doc = File.Exists(KeyboardIniPath) ? IniDocument.LoadFile(KeyboardIniPath) : new IniDocument();
+        // Re-validate root ancestry and relative target path on every save to block post-load symlink/junction swaps.
+        string verifiedPath = GamePathGuard.ResolveSafeChildPath(_gameRoot, _relativeKeyboardIniPath);
+        var doc = File.Exists(verifiedPath) ? IniDocument.LoadFile(verifiedPath) : new IniDocument();
         var section = doc.GetOrAddSection(_hotkeySectionName);
 
         foreach (var item in Bindings)
@@ -221,8 +251,11 @@ public sealed class KeyboardBindingsSession
             section.Set(item.IniName, item.CurrentHotkey.EncodedValue.ToString());
         }
 
-        doc.SaveFile(KeyboardIniPath);
+        doc.SaveFile(verifiedPath);
     }
+
+    private bool IsReservedByUnknownKey(HotkeyChord chord) =>
+        !chord.IsEmpty && _unknownKeys.Values.Any(v => HotkeyChord.FromEncoded(v) == chord);
 
     private HotkeyBindingItem GetTarget(string iniName) =>
         Bindings.FirstOrDefault(b => b.IniName.Equals(iniName, StringComparison.OrdinalIgnoreCase))
@@ -250,7 +283,7 @@ public sealed class KeyboardBindingsService
         }).ToList();
 
         var categories = bindings.Select(b => b.Category).Distinct(StringComparer.Ordinal).ToArray();
-        return new KeyboardBindingsSession(string.Empty, "Hotkey", categories, bindings,
+        return new KeyboardBindingsSession(string.Empty, string.Empty, string.Empty, "Hotkey", categories, bindings,
             new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
     }
 
@@ -264,6 +297,7 @@ public sealed class KeyboardBindingsService
         var doc = File.Exists(keyboardIniPath) ? IniDocument.LoadFile(keyboardIniPath) : new IniDocument();
         var hotkeySection = doc.GetSection(hotkeySectionName);
 
+        var assigned = new HashSet<HotkeyChord>();
         var knownSet = new HashSet<string>(specs.Select(s => s.IniName), StringComparer.OrdinalIgnoreCase);
         var unknownKeys = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         if (hotkeySection != null)
@@ -271,27 +305,29 @@ public sealed class KeyboardBindingsService
             foreach (var kv in hotkeySection.Entries)
             {
                 if (!knownSet.Contains(kv.Key) && int.TryParse(kv.Value.Trim(), out int encoded) && encoded > 0)
+                {
                     unknownKeys[kv.Key] = encoded;
+                    assigned.Add(HotkeyChord.FromEncoded(encoded));
+                }
             }
         }
 
-        var assigned = new HashSet<HotkeyChord>();
+        // Two-pass load matching upstream HotkeyConfigurationWindow:
+        // Pass 1 reserves all explicit INI assignments so an earlier command's default cannot clobber a later explicit key.
         var bindings = new List<HotkeyBindingItem>(specs.Count);
-        foreach (var spec in specs)
+        var hasExplicitEntry = new bool[specs.Count];
+        for (int i = 0; i < specs.Count; i++)
         {
+            var spec = specs[i];
             var defaultChord = HotkeyChord.FromEncoded(spec.DefaultEncoded);
-            HotkeyChord current;
+            HotkeyChord current = HotkeyChord.None;
+
             if (hotkeySection != null && hotkeySection.TryGet(spec.IniName, out string rawVal) &&
                 int.TryParse(rawVal.Trim(), out int parsedVal))
             {
+                hasExplicitEntry[i] = true;
                 var candidate = HotkeyChord.FromEncoded(parsedVal);
                 current = !candidate.IsEmpty && !assigned.Add(candidate) ? HotkeyChord.None : candidate;
-            }
-            else
-            {
-                current = defaultChord;
-                if (!current.IsEmpty && !assigned.Add(current))
-                    current = HotkeyChord.None;
             }
 
             bindings.Add(new HotkeyBindingItem
@@ -305,8 +341,18 @@ public sealed class KeyboardBindingsService
             });
         }
 
+        // Pass 2 assigns non-conflicting defaults only for commands omitted from KeyboardMD.ini.
+        for (int i = 0; i < specs.Count; i++)
+        {
+            if (hasExplicitEntry[i]) continue;
+            var def = bindings[i].DefaultHotkey;
+            if (!def.IsEmpty && assigned.Add(def))
+                bindings[i].CurrentHotkey = def;
+        }
+
         var categories = bindings.Select(b => b.Category).Distinct(StringComparer.Ordinal).ToArray();
-        return new KeyboardBindingsSession(keyboardIniPath, hotkeySectionName, categories, bindings, unknownKeys);
+        return new KeyboardBindingsSession(cleanRoot, keyboardFileName, keyboardIniPath, hotkeySectionName,
+            categories, bindings, unknownKeys);
     }
 
     private static (string FileName, string SectionName) ReadKeyboardIniConfig(string cleanRoot)

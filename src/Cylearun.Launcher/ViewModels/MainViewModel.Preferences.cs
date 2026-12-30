@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -42,10 +41,11 @@ public sealed partial class MainViewModel
 
     private readonly RendererService _rendererService = new();
     private readonly KeyboardBindingsService _keyboardService = new();
-    private YrGameLauncherService.ModProfileDefaults _modDefaults =
-        new("", 2, true, true, true, null, true, false, true);
+    private YrGameLauncherService.ModProfileDefaults _modDefaults = YrGameLauncherService.ModProfileDefaults.Default;
     private KeyboardBindingsSession? _hotkeySession;
     private readonly List<HotkeyRowViewModel> _allHotkeyRows = new();
+    private bool _settingsPreferencesInitialized;
+    private string? _loadedSettingsGameDirectory;
     private bool _hotkeysDirty;
     private string _settingsSubTab = "General";
     private RendererOption? _selectedRendererOption;
@@ -54,11 +54,11 @@ public sealed partial class MainViewModel
     private HotkeyRowViewModel? _selectedHotkeyItem;
     private bool _isRecordingHotkey;
     private HotkeyChord _pendingConflictChord = HotkeyChord.None;
+    private bool _canReplaceHotkeyConflict;
     private string _hotkeyConflictWarning = string.Empty;
     private string _mapEditorStatusHint = "尚未检测到地图编辑器配置。";
     private bool _isMapEditorAvailable;
 
-    public Action<ProcessStartInfo>? MapEditorProcessStarter { get; set; }
     public RendererOsVersion? RendererOsOverride { get; set; }
 
     public sealed record Resolution(int Width, int Height)
@@ -119,19 +119,14 @@ public sealed partial class MainViewModel
 
     public ObservableCollection<RendererOption> AvailableRenderers { get; } = new();
 
+    /// <summary>
+    /// Staged UI selection for the renderer dropdown. Settings.Renderer is committed only after
+    /// SaveAndCloseSettings succeeds so a failed installation leaves the last working renderer intact.
+    /// </summary>
     public RendererOption? SelectedRendererOption
     {
         get => _selectedRendererOption;
-        set
-        {
-            if (!SetProperty(ref _selectedRendererOption, value) || value == null) return;
-            if (!string.Equals(Settings.Renderer, value.InternalName, StringComparison.Ordinal))
-            {
-                Settings.Renderer = value.InternalName;
-                OnPropertyChanged(nameof(Renderer));
-                SaveSettings();
-            }
-        }
+        set => SetProperty(ref _selectedRendererOption, value);
     }
 
     public int SelectedDetailLevel
@@ -390,6 +385,7 @@ public sealed partial class MainViewModel
         {
             if (!SetProperty(ref _hotkeyConflictWarning, value)) return;
             OnPropertyChanged(nameof(HasHotkeyConflict));
+            OnPropertyChanged(nameof(CanConfirmHotkeyConflict));
             OnPropertyChanged(nameof(HotkeyRecorderPrompt));
             RaiseHotkeyCommandsCanExecute();
         }
@@ -397,8 +393,11 @@ public sealed partial class MainViewModel
 
     public bool HasHotkeyConflict => !string.IsNullOrEmpty(HotkeyConflictWarning);
 
+    public bool CanConfirmHotkeyConflict =>
+        SelectedHotkeyItem != null && !_pendingConflictChord.IsEmpty && _canReplaceHotkeyConflict && HasHotkeyConflict;
+
     public string HotkeyRecorderPrompt =>
-        HasHotkeyConflict ? $"待确认按键：{_pendingConflictChord.DisplayText}"
+        HasHotkeyConflict ? $"待处理按键：{_pendingConflictChord.DisplayText}"
         : IsRecordingHotkey ? "正在监听键盘：请按下新快捷键（支持 Shift / Ctrl / Alt 组合）..."
         : SelectedHotkeyItem != null ? $"当前快捷键：{SelectedHotkeyItem.CurrentDisplay}  （默认：{SelectedHotkeyItem.DefaultDisplay}）"
         : "请在左侧列表中选择需要修改的战术指令";
@@ -452,20 +451,28 @@ public sealed partial class MainViewModel
         LaunchMapEditorCommand = new RelayCommand(LaunchMapEditor);
         ToggleRecordHotkeyCommand = _toggleRecordCmd = new ImmediateCommand(ToggleRecordHotkey, () => SelectedHotkeyItem != null);
         CancelRecordingHotkeyCommand = new RelayCommand(CancelHotkeyRecording);
-        ConfirmConflictHotkeyCommand = _confirmConflictCmd = new ImmediateCommand(ConfirmConflictHotkey,
-            () => SelectedHotkeyItem != null && !_pendingConflictChord.IsEmpty && HasHotkeyConflict);
+        ConfirmConflictHotkeyCommand = _confirmConflictCmd = new ImmediateCommand(ConfirmConflictHotkey, () => CanConfirmHotkeyConflict);
         ClearSelectedHotkeyCommand = _clearHotkeyCmd = new ImmediateCommand(ClearSelectedHotkey, () => SelectedHotkeyItem != null);
         ResetSelectedHotkeyCommand = _resetSelectedCmd = new ImmediateCommand(ResetSelectedHotkey,
             () => SelectedHotkeyItem is { IsModified: true });
         ResetAllHotkeysCommand = new RelayCommand(ResetAllHotkeys);
         SaveHotkeysCommand = new RelayCommand(SaveHotkeysNow);
 
+        _settingsPreferencesInitialized = true;
         RefreshGameSettingsContext();
+    }
+
+    private void SyncGameSettingsDirectoryIfChanged()
+    {
+        if (!_settingsPreferencesInitialized) return;
+        if (!string.Equals(_loadedSettingsGameDirectory, Settings.GameDirectory, StringComparison.OrdinalIgnoreCase))
+            RefreshGameSettingsContext();
     }
 
     public void RefreshGameSettingsContext()
     {
         string gameDir = Settings.GameDirectory;
+        _loadedSettingsGameDirectory = gameDir;
         _modDefaults = YrGameLauncherService.ReadModProfileDefaults(gameDir);
 
         RefreshRendererCatalog(gameDir);
@@ -504,9 +511,7 @@ public sealed partial class MainViewModel
                     AvailableRenderers.Add(opt);
 
                 _selectedRendererOption = catalog.SelectedRenderer;
-                Settings.Renderer = catalog.SelectedRenderer.InternalName;
                 OnPropertyChanged(nameof(SelectedRendererOption));
-                OnPropertyChanged(nameof(Renderer));
 
                 if (!File.Exists(_settingsService.SettingsFilePath) &&
                     _rendererService.TryReadWrapperWindowedState(gameDir, catalog.SelectedRenderer) is { } winState)
@@ -518,9 +523,9 @@ public sealed partial class MainViewModel
                 }
                 return;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
             {
-                // Fall back to static options below if Renderers.ini is unreadable.
+                // Fall back to static options below if Renderers.ini is malformed or unsafe.
             }
         }
 
@@ -548,11 +553,11 @@ public sealed partial class MainViewModel
     {
         try
         {
-            var inspection = new MapEditorLauncherService(MapEditorProcessStarter).Inspect(gameDir);
+            var inspection = new MapEditorLauncherService().Inspect(gameDir);
             IsMapEditorAvailable = inspection.IsConfigured && inspection.ExecutableExists;
             MapEditorStatusHint = inspection.StatusMessage;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
             IsMapEditorAvailable = false;
             MapEditorStatusHint = ex.Message;
@@ -569,7 +574,7 @@ public sealed partial class MainViewModel
                 ? _keyboardService.Load(gameDir)
                 : _keyboardService.CreatePreviewSession();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
             _hotkeySession = _keyboardService.CreatePreviewSession();
             StatusMessage = ex.Message;
@@ -624,6 +629,7 @@ public sealed partial class MainViewModel
     {
         if (SelectedHotkeyItem == null) return;
         _pendingConflictChord = HotkeyChord.None;
+        _canReplaceHotkeyConflict = false;
         HotkeyConflictWarning = string.Empty;
         IsRecordingHotkey = !IsRecordingHotkey;
     }
@@ -631,6 +637,7 @@ public sealed partial class MainViewModel
     public void CancelHotkeyRecording()
     {
         _pendingConflictChord = HotkeyChord.None;
+        _canReplaceHotkeyConflict = false;
         HotkeyConflictWarning = string.Empty;
         IsRecordingHotkey = false;
     }
@@ -645,6 +652,7 @@ public sealed partial class MainViewModel
         {
             _hotkeysDirty = true;
             _pendingConflictChord = HotkeyChord.None;
+            _canReplaceHotkeyConflict = false;
             HotkeyConflictWarning = string.Empty;
             IsRecordingHotkey = false;
             NotifyAllHotkeyRowsUpdated();
@@ -652,6 +660,7 @@ public sealed partial class MainViewModel
         }
 
         _pendingConflictChord = chord;
+        _canReplaceHotkeyConflict = outcome.CanReplace;
         IsRecordingHotkey = false;
         HotkeyConflictWarning = outcome.WarningMessage;
         return false;
@@ -659,12 +668,20 @@ public sealed partial class MainViewModel
 
     private void ConfirmConflictHotkey()
     {
-        if (_hotkeySession == null || SelectedHotkeyItem == null || _pendingConflictChord.IsEmpty)
+        if (_hotkeySession == null || SelectedHotkeyItem == null || _pendingConflictChord.IsEmpty || !_canReplaceHotkeyConflict)
             return;
 
-        _hotkeySession.TryAssign(SelectedHotkeyItem.IniName, _pendingConflictChord, replaceConflicts: true);
+        var outcome = _hotkeySession.TryAssign(SelectedHotkeyItem.IniName, _pendingConflictChord, replaceConflicts: true);
+        if (!outcome.Assigned)
+        {
+            _canReplaceHotkeyConflict = outcome.CanReplace;
+            HotkeyConflictWarning = outcome.WarningMessage;
+            return;
+        }
+
         _hotkeysDirty = true;
         _pendingConflictChord = HotkeyChord.None;
+        _canReplaceHotkeyConflict = false;
         HotkeyConflictWarning = string.Empty;
         IsRecordingHotkey = false;
         NotifyAllHotkeyRowsUpdated();
@@ -711,7 +728,7 @@ public sealed partial class MainViewModel
         if (_hotkeySession == null) return;
         try
         {
-            if (!string.IsNullOrWhiteSpace(_hotkeySession.KeyboardIniPath))
+            if (_hotkeySession.HasBackingFile)
             {
                 _hotkeySession.Save();
                 _hotkeysDirty = false;
@@ -722,7 +739,7 @@ public sealed partial class MainViewModel
                 StatusMessage = "当前未关联游戏目录，快捷键仅在预览会话中更新。";
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
             StatusMessage = $"保存 KeyboardMD.ini 失败：{ex.Message}";
         }
@@ -732,12 +749,16 @@ public sealed partial class MainViewModel
     {
         try
         {
-            var launched = new MapEditorLauncherService(MapEditorProcessStarter).Launch(Settings.GameDirectory);
-            RefreshMapEditorState(Settings.GameDirectory);
-            StatusMessage = $"已更新 {launched.RelativeFsIniPath} 并启动地图编辑器。";
+            var launched = new MapEditorLauncherService().Launch(Settings.GameDirectory);
+            using (launched.Process)
+            {
+                RefreshMapEditorState(Settings.GameDirectory);
+                StatusMessage = $"已更新 {launched.Inspection.RelativeFsIniPath} 并启动地图编辑器。";
+            }
         }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
-                                       or ArgumentException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException
+                                       or UnauthorizedAccessException or ArgumentException
+                                       or System.ComponentModel.Win32Exception)
         {
             StatusMessage = ex.Message;
         }
@@ -746,8 +767,8 @@ public sealed partial class MainViewModel
     public void SaveAndCloseSettings()
     {
         CancelHotkeyRecording();
-        if (SelectedRendererOption != null)
-            Settings.Renderer = SelectedRendererOption.InternalName;
+        string previousRenderer = Settings.Renderer;
+        string requestedRenderer = SelectedRendererOption?.InternalName ?? previousRenderer;
 
         Settings.DetailLevel = SelectedDetailLevel;
         Settings.VoiceVolumePercent = VoiceVolumePercent;
@@ -758,28 +779,63 @@ public sealed partial class MainViewModel
         Settings.SidebarCameoText = SidebarCameoText;
         Settings.ShowDesignatorRange = ShowDesignatorRange;
 
-        SaveSettings();
-
         if (!string.IsNullOrWhiteSpace(Settings.GameDirectory) && Directory.Exists(Settings.GameDirectory))
         {
             try
             {
+                string committedRenderer = previousRenderer;
                 if (Settings.SyncVideoSettingsToRa2MdIni)
-                    YrGameLauncherService.UpdateGameSettings(Settings.GameDirectory, Settings, isCylearun: true);
+                {
+                    if (RendererService.HasRenderersIni(Settings.GameDirectory))
+                    {
+                        var applied = _rendererService.ApplyRenderer(
+                            Settings.GameDirectory,
+                            requestedRenderer,
+                            Settings.WindowedMode,
+                            Settings.BorderlessWindowed,
+                            Settings.ScreenWidth,
+                            Settings.ScreenHeight,
+                            RendererOsOverride);
+                        committedRenderer = applied.InternalName;
+                    }
+                    else
+                    {
+                        committedRenderer = requestedRenderer;
+                    }
 
-                if (_hotkeysDirty && _hotkeySession != null && !string.IsNullOrWhiteSpace(_hotkeySession.KeyboardIniPath))
+                    Settings.Renderer = committedRenderer;
+                    YrGameLauncherService.UpdateGameSettings(Settings.GameDirectory, Settings, isCylearun: true);
+                }
+                else
+                {
+                    committedRenderer = requestedRenderer;
+                }
+
+                if (_hotkeysDirty && _hotkeySession is { HasBackingFile: true })
                 {
                     _hotkeySession.Save();
                     _hotkeysDirty = false;
                 }
+
+                Settings.Renderer = committedRenderer;
+                OnPropertyChanged(nameof(Renderer));
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException
+                                           or UnauthorizedAccessException or ArgumentException)
             {
+                // Keep Settings.Renderer and settings.toml pointing to the last working renderer!
+                Settings.Renderer = previousRenderer;
                 StatusMessage = $"保存游戏配置失败：{ex.Message}";
                 return;
             }
         }
+        else
+        {
+            Settings.Renderer = requestedRenderer;
+            OnPropertyChanged(nameof(Renderer));
+        }
 
+        SaveSettings();
         CloseAllOverlays();
     }
 }

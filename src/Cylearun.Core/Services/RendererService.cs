@@ -130,11 +130,80 @@ public sealed class RendererService
             screenHeight,
             osOverride);
 
-        modDoc.SetValue("Compatibility", "Renderer", applied.InternalName);
-        modDoc.SetValue("Video", "Video.Windowed", windowedMode && !applied.UsesCustomWindowedOption, "yes", "no");
-        modDoc.SetValue("Video", "NoWindowFrame", borderlessWindowed && !applied.UsesCustomBorderlessOption, "yes", "no");
+        WriteModRendererAndWindowFlags(
+            modDoc,
+            applied.InternalName,
+            windowedMode,
+            borderlessWindowed,
+            applied.UsesCustomWindowedOption,
+            applied.UsesCustomBorderlessOption);
         modDoc.SaveFile(modSettingsPath);
         return applied;
+    }
+
+    internal RendererOption? TryResolveActiveRendererForSync(string gameDirectory, string? modIniRenderer, string? settingsRenderer)
+    {
+        if (!HasRenderersIni(gameDirectory))
+            return null;
+
+        try
+        {
+            var (doc, listed) = ReadRenderersIni(gameDirectory);
+            string? query = !string.IsNullOrWhiteSpace(modIniRenderer) ? modIniRenderer : settingsRenderer;
+            if (!string.IsNullOrWhiteSpace(query))
+            {
+                var matched = FindMatchingRenderer(listed, query) ?? TryParseNamedSection(doc, query!.Trim());
+                if (matched != null) return matched;
+            }
+
+            string defaultName = doc.GetValue("DefaultRenderer", DetectOperatingSystem().ToString(), "Default").Trim();
+            return FindMatchingRenderer(listed, defaultName) ?? listed.FirstOrDefault();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    internal static void WriteModRendererAndWindowFlags(
+        IniDocument modDoc,
+        string? rendererName,
+        bool windowedMode,
+        bool borderlessWindowed,
+        bool usesCustomWindowed,
+        bool usesCustomBorderless)
+    {
+        if (!string.IsNullOrWhiteSpace(rendererName))
+            modDoc.SetValue("Compatibility", "Renderer", rendererName!.Trim());
+        modDoc.SetValue("Video", "Video.Windowed", windowedMode && !usesCustomWindowed, "yes", "no");
+        modDoc.SetValue("Video", "NoWindowFrame", borderlessWindowed && !usesCustomBorderless, "yes", "no");
+    }
+
+    internal static void WriteWrapperWindowSettings(
+        IniDocument wrapperDoc,
+        RendererOption renderer,
+        bool windowedMode,
+        bool borderlessWindowed,
+        int screenWidth,
+        int screenHeight)
+    {
+        if (!renderer.UsesCustomWindowedOption)
+            return;
+
+        wrapperDoc.SetValue(renderer.WindowedModeSection, renderer.WindowedModeKey, windowedMode, "true", "false");
+        if (!string.IsNullOrEmpty(renderer.BorderlessWindowedModeKey))
+        {
+            bool borderlessVal = renderer.IsBorderlessWindowedModeKeyReversed
+                ? !borderlessWindowed
+                : borderlessWindowed;
+            wrapperDoc.SetValue(renderer.WindowedModeSection, renderer.BorderlessWindowedModeKey, borderlessVal, "true", "false");
+        }
+
+        if (renderer.WindowedModeSection.Equals("ddraw", StringComparison.OrdinalIgnoreCase))
+        {
+            wrapperDoc.SetValue("ddraw", "width", screenWidth);
+            wrapperDoc.SetValue("ddraw", "height", screenHeight);
+        }
     }
 
     internal RendererOption ApplyRendererToFiles(
@@ -190,17 +259,30 @@ public sealed class RendererService
             .Select(f => (TargetName: Path.GetFileName(f), SourcePath: RequireExistingResource(resourcesRoot, f)))
             .ToList();
 
-        // 1. Safely remove stale files declared ONLY by the previous renderer section.
+        string? selectedTargetCfg = string.IsNullOrEmpty(selected.ConfigFileName)
+            ? null
+            : Path.GetFileName(selected.ConfigFileName);
+
+        // 1. Safely remove stale files declared ONLY by the previous renderer section,
+        // preserving any shared target ConfigFileName (e.g. ddraw.ini across Reshade -> CNC-DDRAW or TS_DDRAW -> TS_DDRAW-GDI).
         if (previous != null)
         {
             if (!string.IsNullOrEmpty(previous.DllName))
                 GamePathGuard.SafeDeleteFileIfExists(cleanRoot, "ddraw.dll");
 
             if (!string.IsNullOrEmpty(previous.ConfigFileName))
-                GamePathGuard.SafeDeleteFileIfExists(cleanRoot, Path.GetFileName(previous.ConfigFileName));
+            {
+                string prevCfgName = Path.GetFileName(previous.ConfigFileName);
+                if (!string.Equals(prevCfgName, selectedTargetCfg, StringComparison.OrdinalIgnoreCase))
+                    GamePathGuard.SafeDeleteFileIfExists(cleanRoot, prevCfgName);
+            }
 
             foreach (string prevAdd in previous.AdditionalFiles)
-                GamePathGuard.SafeDeleteFileIfExists(cleanRoot, Path.GetFileName(prevAdd));
+            {
+                string prevAddName = Path.GetFileName(prevAdd);
+                if (!string.Equals(prevAddName, selectedTargetCfg, StringComparison.OrdinalIgnoreCase))
+                    GamePathGuard.SafeDeleteFileIfExists(cleanRoot, prevAddName);
+            }
         }
 
         // 2. Copy DLLName -> ddraw.dll and AdditionalFiles -> game root (overwrite).
@@ -211,37 +293,21 @@ public sealed class RendererService
             GamePathGuard.SafeCopyFile(srcPath, cleanRoot, targetName, overwrite: true);
 
         // 3. ConfigFileName copy-if-missing, then honour WindowedModeSection/Key and BorderlessWindowedModeKey(+Reversed).
-        if (!string.IsNullOrEmpty(selected.ConfigFileName))
+        if (selectedTargetCfg != null)
         {
-            string targetCfgName = Path.GetFileName(selected.ConfigFileName);
-            string targetCfgFull = GamePathGuard.ResolveSafeChildPath(cleanRoot, targetCfgName, singleFileNameOnly: true);
+            string targetCfgFull = GamePathGuard.ResolveSafeChildPath(cleanRoot, selectedTargetCfg, singleFileNameOnly: true);
 
             if (!File.Exists(targetCfgFull) && !string.IsNullOrEmpty(selected.ResConfigFileName))
             {
                 string srcCfg = GamePathGuard.ResolveExistingResourceFile(resourcesRoot, selected.ResConfigFileName);
                 if (File.Exists(srcCfg))
-                    GamePathGuard.SafeCopyFile(srcCfg, cleanRoot, targetCfgName, overwrite: false);
+                    GamePathGuard.SafeCopyFile(srcCfg, cleanRoot, selectedTargetCfg, overwrite: false);
             }
 
             if (selected.UsesCustomWindowedOption)
             {
                 var wrapperDoc = File.Exists(targetCfgFull) ? IniDocument.LoadFile(targetCfgFull) : new IniDocument();
-                wrapperDoc.SetValue(selected.WindowedModeSection, selected.WindowedModeKey, windowedMode, "true", "false");
-
-                if (!string.IsNullOrEmpty(selected.BorderlessWindowedModeKey))
-                {
-                    bool borderlessVal = selected.IsBorderlessWindowedModeKeyReversed
-                        ? !borderlessWindowed
-                        : borderlessWindowed;
-                    wrapperDoc.SetValue(selected.WindowedModeSection, selected.BorderlessWindowedModeKey, borderlessVal, "true", "false");
-                }
-
-                if (selected.WindowedModeSection.Equals("ddraw", StringComparison.OrdinalIgnoreCase))
-                {
-                    wrapperDoc.SetValue("ddraw", "width", screenWidth);
-                    wrapperDoc.SetValue("ddraw", "height", screenHeight);
-                }
-
+                WriteWrapperWindowSettings(wrapperDoc, selected, windowedMode, borderlessWindowed, screenWidth, screenHeight);
                 wrapperDoc.SaveFile(targetCfgFull);
             }
         }

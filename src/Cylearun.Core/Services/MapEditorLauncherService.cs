@@ -13,15 +13,11 @@ public sealed record MapEditorInspection(
     string FullFsIniPath,
     string StatusMessage);
 
+public sealed record MapEditorLaunchResult(MapEditorInspection Inspection, Process Process);
+
 public sealed class MapEditorLauncherService
 {
     private const string DefaultFsIniRelativePath = "Map Editor/FinalAlert.ini";
-    private readonly Action<ProcessStartInfo> _processStarter;
-
-    public MapEditorLauncherService(Action<ProcessStartInfo>? processStarter = null)
-    {
-        _processStarter = processStarter ?? StartProcessDefault;
-    }
 
     public MapEditorInspection Inspect(string gameDirectory)
     {
@@ -61,7 +57,7 @@ public sealed class MapEditorLauncherService
         return fullFsIni;
     }
 
-    public MapEditorInspection Launch(string gameDirectory)
+    public MapEditorLaunchResult Launch(string gameDirectory)
     {
         var info = Inspect(gameDirectory);
         if (!info.IsConfigured)
@@ -80,8 +76,10 @@ public sealed class MapEditorLauncherService
             WorkingDirectory = workingDir,
             UseShellExecute = false
         };
-        _processStarter(psi);
-        return info;
+
+        var proc = Process.Start(psi)
+                   ?? throw new InvalidOperationException("未能启动地图编辑器进程。");
+        return new MapEditorLaunchResult(info, proc);
     }
 
     private static (string EditorRelPath, string FsIniRelPath) ReadEditorDefinitions(string cleanRoot)
@@ -102,12 +100,15 @@ public sealed class MapEditorLauncherService
 
     private static void WriteFsIniCore(string cleanRoot, string fullFsIniPath)
     {
-        EncodingInitializer.EnsureRegistered();
+        Encoding ansiEncoding = GetAnsiEncoding();
         string installPathWithSlash = Path.TrimEndingDirectorySeparator(cleanRoot) + Path.DirectorySeparatorChar;
         bool isFinalAlert = Path.GetFileName(fullFsIniPath).StartsWith("FinalAlert", StringComparison.OrdinalIgnoreCase);
 
         bool existed = File.Exists(fullFsIniPath);
-        var doc = existed ? IniDocument.LoadFile(fullFsIniPath) : new IniDocument();
+        // Read AND write with the same system ANSI encoding (matching upstream FinalSunSettings) so non-GBK locales never corrupt existing entries.
+        var doc = existed
+            ? IniDocument.Parse(File.ReadAllText(fullFsIniPath, ansiEncoding))
+            : new IniDocument();
 
         if (!doc.GetOrAddSection("FinalSun").ContainsKey("Language"))
             doc.SetValue("FinalSun", "Language", "English");
@@ -125,23 +126,19 @@ public sealed class MapEditorLauncherService
             doc.SetValue("UserInterface", "ShowBuildingCells", "0");
         }
 
-        Encoding ansiEncoding;
-        try
-        {
-            ansiEncoding = Encoding.GetEncoding(0);
-        }
-        catch
-        {
-            ansiEncoding = EncodingInitializer.GbkEncoding;
-        }
-
         doc.SaveFile(fullFsIniPath, ansiEncoding);
     }
 
-    private static void StartProcessDefault(ProcessStartInfo psi)
+    private static Encoding GetAnsiEncoding()
     {
-        using var proc = Process.Start(psi);
-        if (proc == null)
-            throw new InvalidOperationException("未能启动地图编辑器进程。");
+        EncodingInitializer.EnsureRegistered();
+        try
+        {
+            return Encoding.GetEncoding(0);
+        }
+        catch
+        {
+            return EncodingInitializer.GbkEncoding;
+        }
     }
 }

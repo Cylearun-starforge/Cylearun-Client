@@ -1109,6 +1109,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (IsRaidRoomOpen) RefreshRaid();
         if (CampaignSubPage == CampaignSubPage.FanMissions) RefreshFanMissionAvailability();
         else if (CampaignSubPage != CampaignSubPage.Hub) RefreshInstalledCampaigns();
+        SyncGameSettingsDirectoryIfChanged();
     }
 
     private int _mapRefreshGeneration;

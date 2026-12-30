@@ -194,25 +194,28 @@ public sealed partial class YrGameLauncherService
         int? VoiceVolumePercent,
         bool InGameMusic,
         bool IsScoreRepeat,
-        bool IsScoreShuffle);
+        bool IsScoreShuffle)
+    {
+        public static readonly ModProfileDefaults Default = new("", 2, true, true, true, null, true, false, true);
+    }
 
     public static ModProfileDefaults ReadModProfileDefaults(string? gameDirectory)
     {
         if (string.IsNullOrWhiteSpace(gameDirectory) || !Directory.Exists(gameDirectory))
-            return new ModProfileDefaults("", 2, true, true, true, null, true, false, true);
+            return ModProfileDefaults.Default;
 
         IniDocument doc;
         try
         {
             string settingsPath = ModSettingsPath(gameDirectory);
             if (!File.Exists(settingsPath))
-                return new ModProfileDefaults("", 2, true, true, true, null, true, false, true);
+                return ModProfileDefaults.Default;
 
             doc = IniDocument.LoadFile(settingsPath);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
-            return new ModProfileDefaults("", 2, true, true, true, null, true, false, true);
+            return ModProfileDefaults.Default;
         }
         int? voicePercent = null;
         string rawVoice = doc.GetValue("Audio", "VoiceVolume").Trim();
@@ -224,14 +227,14 @@ public sealed partial class YrGameLauncherService
 
         return new ModProfileDefaults(
             CompatibilityRenderer: doc.GetValue("Compatibility", "Renderer").Trim(),
-            DetailLevel: Math.Clamp(doc.GetInt("Options", "DetailLevel", 2), 0, 2),
-            ToolTips: doc.GetBool("Options", "ToolTips", true),
-            SidebarCameoText: doc.GetBool("Options", "SidebarCameoText", true),
-            ShowDesignatorRange: doc.GetBool("Phobos", "ShowDesignatorRange", true),
+            DetailLevel: Math.Clamp(doc.GetInt("Options", "DetailLevel", ModProfileDefaults.Default.DetailLevel), 0, 2),
+            ToolTips: doc.GetBool("Options", "ToolTips", ModProfileDefaults.Default.ToolTips),
+            SidebarCameoText: doc.GetBool("Options", "SidebarCameoText", ModProfileDefaults.Default.SidebarCameoText),
+            ShowDesignatorRange: doc.GetBool("Phobos", "ShowDesignatorRange", ModProfileDefaults.Default.ShowDesignatorRange),
             VoiceVolumePercent: voicePercent,
-            InGameMusic: doc.GetBool("Audio", "InGameMusic", true),
-            IsScoreRepeat: doc.GetBool("Audio", "IsScoreRepeat", false),
-            IsScoreShuffle: doc.GetBool("Audio", "IsScoreShuffle", true));
+            InGameMusic: doc.GetBool("Audio", "InGameMusic", ModProfileDefaults.Default.InGameMusic),
+            IsScoreRepeat: doc.GetBool("Audio", "IsScoreRepeat", ModProfileDefaults.Default.IsScoreRepeat),
+            IsScoreShuffle: doc.GetBool("Audio", "IsScoreShuffle", ModProfileDefaults.Default.IsScoreShuffle));
     }
 
     public static string ModSettingsPath(string root) =>
@@ -239,31 +242,63 @@ public sealed partial class YrGameLauncherService
             ? RendererService.ResolveModSettingsPath(root)
             : Path.Combine(root, SettingsService.IsLightCone(root) ? "RA2LC.ini" : "RA2CY.ini");
 
+    public static RendererOption? SaveGameSettings(string gameDirectory, LauncherSettings settings,
+        RendererOsVersion? osOverride = null)
+    {
+        RendererOption? applied = null;
+        if (RendererService.HasRenderersIni(gameDirectory))
+        {
+            applied = new RendererService().ApplyRenderer(
+                gameDirectory,
+                settings.Renderer,
+                settings.WindowedMode,
+                settings.BorderlessWindowed,
+                settings.ScreenWidth,
+                settings.ScreenHeight,
+                osOverride);
+            settings.Renderer = applied.InternalName;
+        }
+
+        UpdateGameSettings(gameDirectory, settings, isCylearun: true);
+        return applied;
+    }
+
     public static void UpdateGameSettings(string gameDirectory, LauncherSettings settings, bool isCylearun = true)
     {
-        var settingsPath = isCylearun ? ModSettingsPath(gameDirectory) : Path.Combine(gameDirectory, "ra2md.ini");
+        string settingsPath;
+        try
+        {
+            settingsPath = isCylearun ? ModSettingsPath(gameDirectory) : Path.Combine(gameDirectory, "ra2md.ini");
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new InvalidOperationException(ex.Message, ex);
+        }
+
         var doc = File.Exists(settingsPath) ? IniDocument.LoadFile(settingsPath) : new IniDocument();
         doc.SetValue("Video", "ScreenWidth", settings.ScreenWidth);
         doc.SetValue("Video", "ScreenHeight", settings.ScreenHeight);
         doc.SetValue("Video", "StretchMovies", settings.StretchMovies, "yes", "no");
         doc.SetValue("Video", "VideoBackBuffer", settings.BackBufferInVram, "yes", "no");
 
-        bool hasRenderersIni = isCylearun && RendererService.HasRenderersIni(gameDirectory);
-        RendererOption? appliedRenderer = null;
-        if (hasRenderersIni)
-        {
-            string previousRenderer = doc.GetValue("Compatibility", "Renderer");
-            appliedRenderer = new RendererService().ApplyRendererToFiles(
+        RendererOption? activeRenderer = isCylearun
+            ? new RendererService().TryResolveActiveRendererForSync(
                 gameDirectory,
-                settings.Renderer,
-                previousRenderer,
+                doc.GetValue("Compatibility", "Renderer"),
+                settings.Renderer)
+            : null;
+
+        if (activeRenderer != null)
+        {
+            string existingComp = doc.GetValue("Compatibility", "Renderer").Trim();
+            string rendererNameToWrite = !string.IsNullOrEmpty(existingComp) ? existingComp : activeRenderer.InternalName;
+            RendererService.WriteModRendererAndWindowFlags(
+                doc,
+                rendererNameToWrite,
                 settings.WindowedMode,
                 settings.BorderlessWindowed,
-                settings.ScreenWidth,
-                settings.ScreenHeight);
-            doc.SetValue("Compatibility", "Renderer", appliedRenderer.InternalName);
-            doc.SetValue("Video", "Video.Windowed", settings.WindowedMode && !appliedRenderer.UsesCustomWindowedOption, "yes", "no");
-            doc.SetValue("Video", "NoWindowFrame", settings.BorderlessWindowed && !appliedRenderer.UsesCustomBorderlessOption, "yes", "no");
+                activeRenderer.UsesCustomWindowedOption,
+                activeRenderer.UsesCustomBorderlessOption);
         }
         else
         {
@@ -271,13 +306,17 @@ public sealed partial class YrGameLauncherService
             // leaves the legacy game window white even while the simulation runs.
             var ddrawIniPath = Path.Combine(gameDirectory, "ddraw.ini");
             bool wrapperWindow = isCylearun && File.Exists(ddrawIniPath) && File.Exists(Path.Combine(gameDirectory, "ddraw.dll"));
-            doc.SetValue("Video", "Video.Windowed", settings.WindowedMode && !wrapperWindow, "yes", "no");
-            doc.SetValue("Video", "NoWindowFrame", settings.BorderlessWindowed, "yes", "no");
-            if (isCylearun && !string.IsNullOrWhiteSpace(settings.Renderer) &&
-                (!doc.ContainsSection("Compatibility") || !string.Equals(settings.Renderer, "CNC-DDraw", StringComparison.Ordinal)))
-            {
-                doc.SetValue("Compatibility", "Renderer", settings.Renderer);
-            }
+            string? compRenderer = isCylearun && !string.IsNullOrWhiteSpace(settings.Renderer) &&
+                                   (!doc.ContainsSection("Compatibility") || !string.Equals(settings.Renderer, "CNC-DDraw", StringComparison.Ordinal))
+                ? settings.Renderer
+                : null;
+            RendererService.WriteModRendererAndWindowFlags(
+                doc,
+                compRenderer,
+                settings.WindowedMode,
+                settings.BorderlessWindowed,
+                usesCustomWindowed: wrapperWindow,
+                usesCustomBorderless: false);
         }
 
         static string Volume(int percent) => (Math.Clamp(percent, 0, 100) / 100.0)
@@ -326,10 +365,42 @@ public sealed partial class YrGameLauncherService
 
         doc.SaveFile(settingsPath);
 
-        if (hasRenderersIni) return;
-        var legacyWrapperPath = isCylearun && Directory.Exists(gameDirectory)
-            ? GamePathGuard.ResolveSafeChildPath(gameDirectory, "ddraw.ini", singleFileNameOnly: true)
-            : Path.Combine(gameDirectory, "ddraw.ini");
+        if (activeRenderer != null)
+        {
+            if (!activeRenderer.UsesCustomWindowedOption || string.IsNullOrEmpty(activeRenderer.ConfigFileName))
+                return;
+            string wrapperPath;
+            try
+            {
+                wrapperPath = GamePathGuard.ResolveSafeChildPath(
+                    gameDirectory, Path.GetFileName(activeRenderer.ConfigFileName), singleFileNameOnly: true);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new InvalidOperationException(ex.Message, ex);
+            }
+
+            if (!File.Exists(wrapperPath)) return;
+            var wrapperDoc = IniDocument.LoadFile(wrapperPath);
+            RendererService.WriteWrapperWindowSettings(
+                wrapperDoc, activeRenderer, settings.WindowedMode, settings.BorderlessWindowed,
+                settings.ScreenWidth, settings.ScreenHeight);
+            wrapperDoc.SaveFile(wrapperPath);
+            return;
+        }
+
+        string legacyWrapperPath;
+        try
+        {
+            legacyWrapperPath = isCylearun && Directory.Exists(gameDirectory)
+                ? GamePathGuard.ResolveSafeChildPath(gameDirectory, "ddraw.ini", singleFileNameOnly: true)
+                : Path.Combine(gameDirectory, "ddraw.ini");
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new InvalidOperationException(ex.Message, ex);
+        }
+
         if (!File.Exists(legacyWrapperPath)) return;
         var wrapper = IniDocument.LoadFile(legacyWrapperPath);
         wrapper.SetValue("ddraw", "width", settings.ScreenWidth);

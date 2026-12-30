@@ -468,6 +468,7 @@
                                                     Content="确认替换绑定"
                                                     Padding="14,6"
                                                     Background="#CC5A1A1A" BorderBrush="#FFFF7A70"
+                                                    Visibility="{Binding CanConfirmHotkeyConflict, Converter={StaticResource BoolToVis}}"
                                                     Style="{StaticResource HudPillButtonStyle}"
                                                     Command="{Binding ConfirmConflictHotkeyCommand}"/>
                                         </StackPanel>

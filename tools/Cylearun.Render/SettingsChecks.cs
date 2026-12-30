@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -29,7 +30,9 @@ internal static partial class Program
         string? prevEnv = Environment.GetEnvironmentVariable(gameEnvVar);
         Environment.SetEnvironmentVariable(gameEnvVar, null);
 
-        string installRoot = Directory.CreateDirectory(Path.Combine(output, "SettingsFixture", Guid.NewGuid().ToString("N"))).FullName;
+        // Intentionally use a path WITH SPACES to exercise real .bat map editor handoff under spaced directories
+        string installRoot = Directory.CreateDirectory(
+            Path.Combine(output, "Settings Fixture With Spaces", Guid.NewGuid().ToString("N"))).FullName;
         string gameRoot = Directory.CreateDirectory(Path.Combine(installRoot, "Game")).FullName;
         SeedLightConeSettingsFixture(gameRoot);
 
@@ -37,20 +40,12 @@ internal static partial class Program
         MainViewModel? vm = null;
         try
         {
-            string? launchedEditorExe = null;
-            string? fsIniTsExeAtLaunch = null;
-            string? fsIniYrExeAtLaunch = null;
+            // 0. Verify rejected/malformed game profile never terminates MainViewModel startup or Settings UI actions
+            string badStatus = ExerciseRejectedProfileResilience(output);
 
             vm = new MainViewModel(offline: true, settingsService: settingsService)
             {
-                RendererOsOverride = RendererOsVersion.WIN810,
-                MapEditorProcessStarter = psi =>
-                {
-                    launchedEditorExe = psi.FileName;
-                    var faDoc = IniDocument.LoadFile(Path.Combine(gameRoot, "Map Editor", "FinalAlert.ini"));
-                    fsIniTsExeAtLaunch = faDoc.GetValue("TS", "Exe");
-                    fsIniYrExeAtLaunch = faDoc.GetValue("YR", "Exe");
-                }
+                RendererOsOverride = RendererOsVersion.WIN810
             };
 
             vm.NavigateCommand.Execute("Settings");
@@ -58,7 +53,6 @@ internal static partial class Program
             var view = new GameSettingsView { DataContext = vm };
             MeasureSettingsView(view, Path.Combine(output, "GameSettings.General"));
 
-            // Render composite 1920x1080 screenshot (Home stage + Settings modal) for visual review
             var stage = BuildCompositeSettingsStage(vm);
             Arrange(stage, new Size(1920, 1080));
             Capture(stage, Path.Combine(output, "GameSettings.General.png"));
@@ -67,7 +61,16 @@ internal static partial class Program
             string initialRenderer = (rendererCombo.SelectedItem as RendererOption)?.InternalName ?? "";
             string[] allowedRenderers = rendererCombo.Items.Cast<RendererOption>().Select(r => r.InternalName).ToArray();
 
-            // 1. Exercise General settings controls directly through the arranged WPF controls (verifying XAML TwoWay bindings)
+            // Verify failed renderer save leaves Settings.Renderer on the last working renderer!
+            string dxwndDllSource = Path.Combine(gameRoot, "Resources", "Compatibility", "DLL", "ddraw_dxwnd.dll");
+            File.Delete(dxwndDllSource);
+            rendererCombo.SelectedItem = rendererCombo.Items.Cast<RendererOption>().Single(r => r.InternalName == "DxWnd");
+            InvokeSettingsButton(view, "SaveAndCloseSettingsButton");
+            bool stayedOpenOnFailedSave = vm.IsSettingsOpen;
+            string rendererAfterFailedSave = vm.Settings.Renderer;
+            File.WriteAllText(dxwndDllSource, "DLL:dxwnd");
+
+            // 1. Exercise General settings controls directly through arranged WPF controls
             rendererCombo.SelectedItem = rendererCombo.Items.Cast<RendererOption>().Single(r => r.InternalName == "DxWnd");
             SetCheckState(view, "WindowedModeCheck", true);
             SetCheckState(view, "BorderlessWindowedCheck", true);
@@ -83,8 +86,18 @@ internal static partial class Program
             ToggleSettingsCheck(view, "ScoreRepeatCheck");         // False -> True
             ToggleSettingsCheck(view, "ScoreShuffleCheck");        // True -> False
 
-            // 2. Invoke Map Editor button via UI automation
+            // 2. Invoke Map Editor button via UI automation -> launches REAL RunFA2Ext.bat which writes observed_fa.ini!
+            string observedFaPath = Path.Combine(gameRoot, "Map Editor", "observed_fa.ini");
             InvokeSettingsButton(view, "LaunchMapEditorButton");
+            var sw = Stopwatch.StartNew();
+            while (!File.Exists(observedFaPath) && sw.ElapsedMilliseconds < 8000)
+                Thread.Sleep(40);
+            // Wait briefly for copy command inside batch file to finish closing file handle
+            Thread.Sleep(60);
+            var observedFaDoc = File.Exists(observedFaPath) ? IniDocument.LoadFile(observedFaPath) : new IniDocument();
+            string expectedSlashPath = gameRoot + Path.DirectorySeparatorChar;
+            bool editorObservedTs = observedFaDoc.GetValue("TS", "Exe") == expectedSlashPath;
+            bool editorObservedYr = observedFaDoc.GetValue("YR", "Exe") == expectedSlashPath;
 
             // 3. Switch to Hotkeys tab and measure arranged layout
             InvokeSettingsButton(view, "SettingsTabHotkeys");
@@ -104,14 +117,27 @@ internal static partial class Program
             itemsList.SelectedItem = deployRow;
             Arrange(view, new Size(1920, 1080));
 
-            // Start recording and fire real WPF PreviewKeyDown for conflicting Key.S (83 = StopObject)
             using var keySource = new HwndSource(new HwndSourceParameters("SettingsKeyTest") { Width = 1, Height = 1 });
+
+            // Test unknown extension key conflict (NumPad3 = 99 = CustomUnknownSkill): Confirm button must NOT be visible!
             InvokeSettingsButton(view, "RecordHotkeyButton");
-            var conflictKeyArgs = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.S)
+            view.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.NumPad3)
             {
                 RoutedEvent = UIElement.PreviewKeyDownEvent
-            };
-            view.RaiseEvent(conflictKeyArgs);
+            });
+            Arrange(view, new Size(1920, 1080));
+            bool unknownBannerVisible = VisibleParts(view)
+                .Any(el => AutomationProperties.GetAutomationId(el) == "HotkeyConflictBanner");
+            bool confirmHiddenForUnknown = !VisibleParts(view)
+                .Any(el => AutomationProperties.GetAutomationId(el) == "ConfirmConflictHotkeyButton");
+            InvokeSettingsButton(view, "CancelConflictHotkeyButton");
+
+            // Now press conflicting Key.S (83 = StopObject): Confirm button IS visible and replaces binding!
+            InvokeSettingsButton(view, "RecordHotkeyButton");
+            view.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.S)
+            {
+                RoutedEvent = UIElement.PreviewKeyDownEvent
+            });
             bool immediateConflictAssigned = deployRow.Model.CurrentHotkey.EncodedValue == 83;
             Arrange(view, new Size(1920, 1080));
 
@@ -122,26 +148,31 @@ internal static partial class Program
                 ? ""
                 : string.Join(" ", VisibleParts(conflictBanner).OfType<TextBlock>().Select(t => t.Text));
 
-            // Confirm replacing conflict via UI button and read rendered row TextBlocks
             InvokeSettingsButton(view, "ConfirmConflictHotkeyButton");
             string renderedListAfterConflict = string.Join("|", VisibleParts(itemsList).OfType<TextBlock>().Select(t => t.Text));
             bool deployRenderedAsS = deployRow.CurrentDisplay == "S" && renderedListAfterConflict.Contains("|S|");
             bool stopRenderedUnbound = stopRow.CurrentDisplay == "未绑定" && renderedListAfterConflict.Contains("未绑定");
 
-            // Reset all to defaults, then bind DeployObject to non-conflicting 'J' (74)
+            // Reset all to defaults, then record F12 (123 = Taunt_8) via InputManager pipeline
+            // (verifying PreProcessInput captures F12 before Window.PreviewKeyDown and resolves Taunt_8 conflict!)
             InvokeSettingsButton(view, "ResetAllHotkeysButton");
             string deployAfterReset = deployRow.CurrentDisplay;
             string stopAfterReset = stopRow.CurrentDisplay;
 
             itemsList.SelectedItem = deployRow;
+            keySource.RootVisual = view;
             Arrange(view, new Size(1920, 1080));
             InvokeSettingsButton(view, "RecordHotkeyButton");
-            var cleanKeyArgs = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.J)
+            var f12KeyArgs = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.F12)
             {
-                RoutedEvent = UIElement.PreviewKeyDownEvent
+                RoutedEvent = Keyboard.PreviewKeyDownEvent
             };
-            view.RaiseEvent(cleanKeyArgs);
-            bool cleanAssigned = cleanKeyArgs.Handled && deployRow.Model.CurrentHotkey.EncodedValue == 74;
+            InputManager.Current.ProcessInput(f12KeyArgs);
+            Arrange(view, new Size(1920, 1080));
+            // F12 conflicts with Taunt_8 (123) after ResetAll -> confirm replacement!
+            InvokeSettingsButton(view, "ConfirmConflictHotkeyButton");
+            keySource.RootVisual = null;
+            bool f12Assigned = f12KeyArgs.Handled && deployRow.Model.CurrentHotkey.EncodedValue == 123;
 
             // 4. Save and close via UI button -> writes RA2LC.ini, swaps Reshade -> DxWnd files, writes KeyboardMD.ini
             InvokeSettingsButton(view, "SaveAndCloseSettingsButton");
@@ -152,6 +183,8 @@ internal static partial class Program
 
             var report = new[]
             {
+                $"RejectedProfile={badStatus}",
+                $"FailedSaveRollback={stayedOpenOnFailedSave},{rendererAfterFailedSave != "DxWnd"}",
                 $"InitialRenderer={initialRenderer}",
                 $"AllowedRenderers={string.Join(",", allowedRenderers)}",
                 $"SavedRenderer={ra2Lc.GetValue("Compatibility", "Renderer")}",
@@ -162,10 +195,11 @@ internal static partial class Program
                 $"Ra2LcWindow={ra2Lc.GetValue("Video", "Video.Windowed")},{ra2Lc.GetValue("Video", "NoWindowFrame")}",
                 $"PhobosAndOptions={ra2Lc.GetValue("Phobos", "ShowDesignatorRange")},{ra2Lc.GetValue("Options", "ToolTips")},{ra2Lc.GetValue("Options", "SidebarCameoText")},{ra2Lc.GetValue("Options", "DetailLevel")}",
                 $"Audio={ra2Lc.GetValue("Audio", "ScoreVolume")},{ra2Lc.GetValue("Audio", "SoundVolume")},{ra2Lc.GetValue("Audio", "VoiceVolume")},{ra2Lc.GetValue("Audio", "InGameMusic")},{ra2Lc.GetValue("Audio", "IsScoreRepeat")},{ra2Lc.GetValue("Audio", "IsScoreShuffle")}",
-                $"MapEditor={Path.GetFileName(launchedEditorExe)},{fsIniTsExeAtLaunch == gameRoot + Path.DirectorySeparatorChar},{fsIniYrExeAtLaunch == gameRoot + Path.DirectorySeparatorChar}",
+                $"MapEditor={File.Exists(observedFaPath)},{editorObservedTs},{editorObservedYr}",
                 $"HotkeyCategories={string.Join(",", categories)}",
+                $"UnknownKeyProtected={unknownBannerVisible},{confirmHiddenForUnknown}",
                 $"ConflictFlow={immediateConflictAssigned},{conflictBannerVisible},{renderedConflictText.Contains("停止行动")},{deployRenderedAsS},{stopRenderedUnbound}",
-                $"ResetAndRebind={deployAfterReset},{stopAfterReset},{cleanAssigned},{keyboardIni.GetValue("Hotkey", "DeployObject")},{keyboardIni.GetValue("Hotkey", "CustomUnknownSkill")}",
+                $"ResetAndRebind={deployAfterReset},{stopAfterReset},{f12Assigned},{keyboardIni.GetValue("Hotkey", "DeployObject")},{keyboardIni.GetValue("Hotkey", "CustomUnknownSkill")}",
                 $"Closed={!vm.IsSettingsOpen}"
             };
             File.WriteAllLines(Path.Combine(output, "GameSettingsWorkflow.txt"), report);
@@ -184,6 +218,34 @@ internal static partial class Program
         {
             vm?.Shutdown();
             Environment.SetEnvironmentVariable(gameEnvVar, prevEnv);
+        }
+    }
+
+    private static string ExerciseRejectedProfileResilience(string output)
+    {
+        string badInstall = Directory.CreateDirectory(Path.Combine(output, "BadSettingsProfile", Guid.NewGuid().ToString("N"))).FullName;
+        string badGame = Directory.CreateDirectory(Path.Combine(badInstall, "Game")).FullName;
+        string badRes = Directory.CreateDirectory(Path.Combine(badGame, "Resources")).FullName;
+        File.WriteAllText(Path.Combine(badGame, "ruleslc.ini"), "[General]");
+        // Missing [Renderers] section + escaping MapEditorExePath, KeyboardINI, and SettingsFile!
+        File.WriteAllText(Path.Combine(badRes, "Renderers.ini"), "[BrokenSection]\r\nFoo=Bar\r\n");
+        File.WriteAllText(Path.Combine(badRes, "ClientDefinitions.ini"),
+            "[Settings]\r\nSettingsFile=..\\escape_ra2.ini\r\nKeyboardINI=..\\escape_kb.ini\r\nMapEditorExePath=..\\escape.bat\r\n");
+
+        var svc = new SettingsService(Path.Combine(badInstall, "settings.toml"), badInstall);
+        var badVm = new MainViewModel(offline: true, settingsService: svc);
+        try
+        {
+            badVm.NavigateCommand.Execute("Settings");
+            badVm.LaunchMapEditorCommand!.Execute(null);
+            bool blockedEditor = !string.IsNullOrEmpty(badVm.StatusMessage);
+            badVm.SaveAndCloseSettingsCommand!.Execute(null);
+            bool stayedOpen = badVm.IsSettingsOpen && !string.IsNullOrEmpty(badVm.StatusMessage);
+            return $"{badVm.AvailableRenderers.Count > 0},{blockedEditor},{stayedOpen}";
+        }
+        finally
+        {
+            badVm.Shutdown();
         }
     }
 
@@ -270,7 +332,8 @@ internal static partial class Program
         File.WriteAllText(Path.Combine(res, "ClientDefinitions.ini"),
             "[Settings]\r\nSettingsFile=RA2LC.ini\r\nKeyboardINI=KeyboardMD.ini\r\nMapEditorExePath=Map Editor/RunFA2Ext.bat\r\nFSIniPath=Map Editor/FinalAlert.ini\r\n");
 
-        File.WriteAllText(Path.Combine(editorDir, "RunFA2Ext.bat"), "@echo off\r\n");
+        File.WriteAllText(Path.Combine(editorDir, "RunFA2Ext.bat"),
+            "@echo off\r\ncopy /Y \"FinalAlert.ini\" \"observed_fa.ini\" >nul\r\n");
 
         File.WriteAllText(Path.Combine(res, "Renderers.ini"),
             "[Renderers]\r\n0=Default\r\n1=CNC-DDRAW\r\n2=TS_DDRAW\r\n3=TS_DDRAW-GDI\r\n4=DDrawCompat\r\n5=DxWnd\r\n6=Software\r\n7=Reshade\r\n\r\n" +
@@ -299,7 +362,6 @@ internal static partial class Program
         File.WriteAllText(Path.Combine(cfgDir, "ddraw-gdi.ini"), "[ddraw]\r\nRenderer=gdi\r\n");
         File.WriteAllText(Path.Combine(cfgDir, "dxwnd.ini"), "[DxWnd]\r\nRunInWindow=False\r\nNoWindowFrame=False\r\n");
 
-        // Pre-installed Reshade files in game root + RA2LC.ini + KeyboardMD.ini with custom unknown key
         File.WriteAllText(Path.Combine(gameRoot, "ddraw.dll"), "DLL:reshade");
         File.WriteAllText(Path.Combine(gameRoot, "d3d9.dll"), "ADD:d3d9");
         File.WriteAllText(Path.Combine(gameRoot, "DefaultPreset.ini"), "ADD:preset");
