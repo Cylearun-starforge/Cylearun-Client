@@ -22,7 +22,7 @@
 勾选项仅表示对应实现已通过本地验证。[更新与恢复](docs/updates.md)和[开发者发版](docs/developer-release.md)分别说明本地演练与发版流程。实际发布、整合包交付和实机验收单独记录。
 
 - [x] **版本与渠道隔离。** [版本比较器](src/Cylearun.Core/Services/LauncherUpdateService.cs)按整数比较 `dev.9` 和 `dev.10` 的序号。[签名清单](src/Cylearun.Core/Services/UpdateCatalog.cs)复用单一 RSA 密钥，校验 `Channel`、架构对应的包和受信任的 GitHub Releases 地址。玩家版使用 `releases/latest/download/Player-win-<arch>.signed`，Developer 使用 `releases/download/v0.0.0-developer-channel/Developer-win-x64.signed`。
-- [x] **游戏目录。** 按 [ADR 0002](docs/adr/0002-compile-time-diagnostics-isolation.md)，Debug 与 Developer 可以挂载外部 LC 或 CY 本体，玩家版只使用随包本体。
+- [x] **游戏目录。** 按 [ADR 0007](docs/adr/0007-shared-diagnostics-workbench-and-fixed-player-controls.md)，Debug 与 Developer 可以挂载外部 LC 或 CY 本体，玩家版只使用随包本体。
 - [x] **影子自更新。** 启动器、更新器和故障日志工具平铺在 `Client\`，共用一份 `.NET 6 + WPF` 运行时。安装或双击恢复时从 `.updates\runner\` 运行影子副本，在同一事务中更新客户端、更新器自身、故障日志工具和运行时，支持备份与回滚。
 - [x] **发行产物与跨进程演练。** 核验玩家双架构和 Developer x64 包的更新源、符号、编译路径及依赖，验证影子进程等待、全套替换、版本回读、中断恢复和受保护数据保留。
 - [x] **按标签分流的发布工作流。** [发布工作流](.github/workflows/release.yml)收到 `vX.Y.Z-dev.N` 时校验同一基线的正整数 `N` 严格递增，仅签发 Developer x64 预发布并刷新固定清单，保留玩家 `Latest`。无后缀 `vX.Y.Z` 限 `main`，需同步签发玩家双架构包和同版本 Developer 包，把玩家正式版设为 `Latest`。

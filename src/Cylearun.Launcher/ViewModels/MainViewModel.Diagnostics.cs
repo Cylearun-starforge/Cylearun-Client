@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using Cylearun.Core.Ini;
 using Cylearun.Core.Models;
 using Cylearun.Core.Services;
@@ -9,7 +10,18 @@ namespace Cylearun.Launcher.ViewModels;
 
 public sealed partial class MainViewModel : IDiagnosticsHost
 {
-#if DEBUG
+    private IReadOnlyList<RuleOverlayEntry> _scannedOverlays = Array.Empty<RuleOverlayEntry>();
+    private readonly List<RuleOverlayEntry> _customOverlays = new();
+    private readonly HashSet<string> _checkedOverlays = new(StringComparer.OrdinalIgnoreCase);
+    private volatile string[] _activeDiagnosticOverlays = Array.Empty<string>();
+
+    partial void AttachDiagnosticsHooks()
+    {
+        _launcherService.DiagnosticOverlays = () => _activeDiagnosticOverlays;
+        _cncnet.DiagnosticOverlays = () => _activeDiagnosticOverlays;
+        RefreshRuleOverlaysCore(notifyRoom: false);
+    }
+
     public string CurrentStatusSummary
     {
         get
@@ -20,20 +32,139 @@ public sealed partial class MainViewModel : IDiagnosticsHost
     }
 
     public bool OfficialYrChannelsEnabled => _cncnet.IncludeOfficialYrChannels;
-#endif
+
     public bool ShowPolygonWireframes
     {
         get => AlphaImageButton.ShowDebugWireframe;
         set => AlphaImageButton.SetDebugWireframeVisible(value);
     }
 
-#if DEBUG
     public event Action<bool, string>? RawIrcTraffic
     {
         add => _cncnet.RawIrcTraffic += value;
         remove => _cncnet.RawIrcTraffic -= value;
     }
-#endif
+
+    public IReadOnlyList<RuleOverlayEntry> AvailableRuleOverlays =>
+        _customOverlays.Count == 0 ? _scannedOverlays : _scannedOverlays.Concat(_customOverlays).ToArray();
+
+    public IReadOnlyList<string> ActiveDiagnosticOverlays => _activeDiagnosticOverlays;
+
+    public IReadOnlyList<RuleOverlayEntry> RefreshRuleOverlays() =>
+        RefreshRuleOverlaysCore(notifyRoom: true);
+
+    private IReadOnlyList<RuleOverlayEntry> RefreshRuleOverlaysCore(bool notifyRoom)
+    {
+        _scannedOverlays = RuleOverlayCatalog.ScanGameOptions(Settings.GameDirectory);
+        _customOverlays.RemoveAll(c =>
+        {
+            if (_scannedOverlays.Any(s => s.RelativePath.Equals(c.RelativePath, StringComparison.OrdinalIgnoreCase)))
+                return true;
+            try
+            {
+                RuleOverlayCatalog.ResolveUnderRoot(Settings.GameDirectory, c.RelativePath);
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return true;
+            }
+        });
+        RebuildActiveOverlaySnapshot(notifyRoom);
+        return AvailableRuleOverlays;
+    }
+
+    public bool IsDiagnosticOverlayActive(string relativePath) =>
+        _checkedOverlays.Contains(relativePath);
+
+    public void SetDiagnosticOverlay(string relativePath, bool enabled)
+    {
+        bool changed = enabled ? _checkedOverlays.Add(relativePath) : _checkedOverlays.Remove(relativePath);
+        if (changed) RebuildActiveOverlaySnapshot(notifyRoom: true);
+    }
+
+    public RuleOverlayEntry AddCustomDiagnosticOverlay(string filePath)
+    {
+        var resolved = RuleOverlayCatalog.ResolveUnderRoot(Settings.GameDirectory, filePath);
+        bool existsInScan = _scannedOverlays.Any(s =>
+            s.RelativePath.Equals(resolved.RelativePath, StringComparison.OrdinalIgnoreCase));
+        if (!existsInScan && !_customOverlays.Any(c =>
+                c.RelativePath.Equals(resolved.RelativePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            _customOverlays.Add(resolved);
+        }
+        _checkedOverlays.Add(resolved.RelativePath);
+        RebuildActiveOverlaySnapshot(notifyRoom: true);
+        return resolved;
+    }
+
+    public void ClearDiagnosticOverlays()
+    {
+        if (_checkedOverlays.Count == 0) return;
+        _checkedOverlays.Clear();
+        RebuildActiveOverlaySnapshot(notifyRoom: true);
+    }
+
+    private void RebuildActiveOverlaySnapshot(bool notifyRoom)
+    {
+        var available = AvailableRuleOverlays;
+        var next = available
+            .Where(e => _checkedOverlays.Contains(e.RelativePath))
+            .Select(e => e.RelativePath)
+            .ToArray();
+        _checkedOverlays.IntersectWith(available.Select(e => e.RelativePath));
+        _activeDiagnosticOverlays = next;
+
+        if (!notifyRoom || !IsInMultiplayerRoom) return;
+        if (IsRoomHost)
+        {
+            if (RoomIdle) OnRulesChanged();
+            return;
+        }
+        if (IsRoomReady)
+        {
+            _guestReady = null;
+            _ = RunLobbyAsync(() => _cncnet.SetGuestReadyAsync(null));
+        }
+        _ = UpdateReadinessMapsAsync();
+    }
+
+    public RuleSourceTrace QueryCurrentRuleSource(string section, string key)
+    {
+        bool raid = !IsInMultiplayerRoom && IsRaidRoomOpen;
+        var map = raid ? RaidMap : SelectedMap;
+        var options = raid
+            ? MatchOptions with { GameMode = GameMatchOptions.TraditionalMode }
+            : MatchOptions with { GameMode = GameModeCatalog.DisplayName(OptGameMode) };
+        return MatchRuleFiles.QuerySource(
+            Settings.GameDirectory, map, options, IsInMultiplayerRoom, section, key, _activeDiagnosticOverlays);
+    }
+
+    public string GenerateCurrentSpawnMapPreview(out byte[] rawBytes, out string summary)
+    {
+        if (string.IsNullOrWhiteSpace(Settings.GameDirectory) || !Directory.Exists(Settings.GameDirectory))
+            throw new DirectoryNotFoundException("请先设置有效的游戏目录后再预览 spawnmap.ini。");
+
+        bool raid = !IsInMultiplayerRoom && IsRaidRoomOpen;
+        var map = raid ? RaidMap : SelectedMap;
+        if (map == null || string.IsNullOrWhiteSpace(map.FilePath) || !File.Exists(map.FilePath))
+            throw new FileNotFoundException("未找到所选地图文件，无法生成 spawnmap.ini 预览。");
+
+        byte[] source = YrGameLauncherService.ReadVerifiedMap(map);
+        var options = raid
+            ? MatchOptions with { GameMode = GameMatchOptions.TraditionalMode }
+            : EffectiveOptions(map, network: IsInMultiplayerRoom);
+        var rules = MatchRuleFiles.Load(Settings.GameDirectory, map, options, IsInMultiplayerRoom, _activeDiagnosticOverlays);
+        rawBytes = rules.Apply(source);
+        summary = $"地图: {map.DisplayName}  ·  RuleHash: {rules.Hash[..12]}…  ·  叠加: {_activeDiagnosticOverlays.Length} 项  ·  {rawBytes.Length:N0} 字节";
+        if (rawBytes.Length <= 131_072)
+            return Encoding.Latin1.GetString(rawBytes);
+
+        const int slice = 65_536;
+        return Encoding.Latin1.GetString(rawBytes, 0, slice) +
+               "\r\n; ... [中间地形数据已在预览中省略，点击「导出当前预览」可保存完整 spawnmap.ini] ...\r\n" +
+               Encoding.Latin1.GetString(rawBytes, rawBytes.Length - slice, slice);
+    }
 
     public string GenerateCurrentSpawnIniPreview(out string commandLine)
     {
@@ -96,13 +227,21 @@ public sealed partial class MainViewModel : IDiagnosticsHost
         return result.SpawnIniContent;
     }
 
-#if DEBUG
     public void ApplyGameDirectoryOverride(string path)
     {
         if (Settings.GameDirectory == path) return;
         Settings.GameDirectory = path;
+        _customOverlays.Clear();
+        _checkedOverlays.Clear();
+        _activeDiagnosticOverlays = Array.Empty<string>();
         RefreshMaps();
         RefreshSaveGames();
+        RefreshRuleOverlaysCore(notifyRoom: IsInMultiplayerRoom);
+        if (IsSettingsOpen)
+        {
+            IsSettingsOpen = false;
+            IsSettingsOpen = true;
+        }
     }
 
     public string? AutoDetectGameDirectory() => SettingsService.AutoDetectGameDirectory();
@@ -142,5 +281,4 @@ public sealed partial class MainViewModel : IDiagnosticsHost
         RefreshWatchlist();
         CurrentScreen = AppScreen.MultiplayerLobby;
     }
-#endif
 }

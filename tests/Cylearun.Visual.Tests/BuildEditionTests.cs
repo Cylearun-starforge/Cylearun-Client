@@ -1,7 +1,9 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Resources;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Cylearun.Visual.Tests;
@@ -9,49 +11,104 @@ namespace Cylearun.Visual.Tests;
 [TestClass]
 public class BuildEditionTests
 {
-#if DEVELOPER
+#if DEBUG || DEVELOPER
     [TestMethod]
-    public void ModBuildKeepsTheProfileButIgnoresProgrammerLaunchOverrides()
+    public void DiagnosticsAndDeveloperBuildsPreserveLaunchProtocolOverrides()
     {
-        CollectionAssert.AreEqual(new[] { "ModUser", "Syringe.exe", "\"gamemd.exe\" -SPAWN" },
+        CollectionAssert.AreEqual(new[] { "ModUser", "DebugOnly.exe", "-dev" },
             File.ReadAllLines(Path.Combine(VisualTestRun.Output, "ModStartup.txt")));
     }
 
     [TestMethod]
-    public void ModDiagnosticsOfferOnlyReadOnlySpawnInspectionAndHitOutlines()
+    public void DiagnosticsWorkbenchOffersInteractiveControlsRuleOverlaysAndSourceQuery()
     {
         CollectionAssert.AreEqual(new[]
         {
-            "MOD 开发者版 · 对局诊断", "只读预览 True", "热区轮廓 True", "复制预览,导出文本",
-            "GenerateCurrentSpawnIniPreview,get_ShowPolygonWireframes,set_ShowPolygonWireframes"
+            "Tabs 路径与协议,规则叠加,规则来源查询,Spawn / 地图与存档,联机与 IRC 监控,多边形热区",
+            "Overlays ConYard Start.ini,DebugMode.ini,NoSpawnPreview.ini",
+            @"CustomAdded INI\Custom\ExtraLight.ini",
+            "SpawnIni [Settings] True",
+            "SpawnMap StartInMultiplayer.WithConst=yes Ambient=0.200000 ExportGuard=True",
+            "RuleHashChanged True",
+            "RuleSourceUI True",
+            "LockedOpenSafe True",
+            "F12Bubbling True",
+            "Wireframe True"
         }, File.ReadAllLines(Path.Combine(VisualTestRun.Output, "ModDiagnostics.txt")));
     }
 #endif
 
     [TestMethod]
-    public void PlayerBuildOmitsDiagnosticsAndDeveloperBuildIsLabeledWithNoDebugSymbols()
+    public void PlayerBuildOmitsDiagnosticsAndAllBuildsOmitWindowsForms()
     {
         var configuration = typeof(BuildEditionTests).Assembly
             .GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
         var folder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
             "../../../../../src/Cylearun.Launcher/bin", configuration, "net6.0-windows"));
         var module = Path.Combine(folder, "Cylearun.Diagnostics.dll");
-        Assert.AreEqual(configuration is "Developer" or "Debug", File.Exists(module), configuration);
-        if (configuration != "Debug")
+        bool hasDiagnostics = configuration is "Developer" or "Debug";
+        Assert.AreEqual(hasDiagnostics, File.Exists(module), configuration);
+
+        foreach (var path in Directory.GetFiles(folder, "Cylearun.*.dll"))
         {
-            foreach (var path in Directory.GetFiles(folder, "Cylearun.*.dll"))
+            using var stream = File.OpenRead(path);
+            using var pe = new PEReader(stream);
+            if (!pe.HasMetadata) continue;
+            var metadata = pe.GetMetadataReader();
+            Assert.IsFalse(metadata.AssemblyReferences.Any(handle =>
+                metadata.GetString(metadata.GetAssemblyReference(handle).Name) == "System.Windows.Forms"), path);
+            if (!hasDiagnostics)
             {
-                using var stream = File.OpenRead(path);
-                using var pe = new PEReader(stream);
-                if (!pe.HasMetadata) continue;
-                var metadata = pe.GetMetadataReader();
                 Assert.IsFalse(metadata.AssemblyReferences.Any(handle =>
-                    metadata.GetString(metadata.GetAssemblyReference(handle).Name) == "System.Windows.Forms"), path);
+                    metadata.GetString(metadata.GetAssemblyReference(handle).Name) == "Cylearun.Diagnostics"), path);
             }
         }
+
+        if (hasDiagnostics)
+        {
+            // Verify compiled WPF BAML contains the unified DiagnosticsWindow and omits deleted DeveloperWindow.
+            var bamlNames = ReadEmbeddedResourceKeys(module, "Cylearun.Diagnostics.g.resources");
+            CollectionAssert.Contains(bamlNames, "diagnosticswindow.baml");
+            CollectionAssert.DoesNotContain(bamlNames, "developerwindow.baml");
+        }
+
+        using (var coreStream = File.OpenRead(Path.Combine(folder, "Cylearun.Core.dll")))
+        using (var corePe = new PEReader(coreStream))
+        {
+            var coreMeta = corePe.GetMetadataReader();
+            Assert.AreEqual(hasDiagnostics, coreMeta.TypeDefinitions.Any(handle =>
+                coreMeta.GetString(coreMeta.GetTypeDefinition(handle).Name) is
+                    "RuleOverlayCatalog" or "RuleOverlayEntry" or "RuleSourceTrace" or "RuleLayerEntry" or "RuleLayerKind"));
+            Assert.AreEqual(hasDiagnostics, coreMeta.MethodDefinitions.Any(handle =>
+                coreMeta.GetString(coreMeta.GetMethodDefinition(handle).Name) == "QuerySource"));
+            var matchRuleType = coreMeta.TypeDefinitions.Select(coreMeta.GetTypeDefinition)
+                .Single(t => coreMeta.GetString(t.Name) == "MatchRuleFiles");
+            int loadOverloads = matchRuleType.GetMethods().Select(coreMeta.GetMethodDefinition)
+                .Count(m => coreMeta.GetString(m.Name) == "Load");
+            Assert.AreEqual(hasDiagnostics ? 2 : 1, loadOverloads);
+        }
+
         if (configuration != "Developer") return;
         string launcher = Path.Combine(folder, "Cylearun.Launcher.dll");
         StringAssert.Contains(FileVersionInfo.GetVersionInfo(launcher).ProductName, "MOD 开发者版");
         CollectionAssert.AreEqual(Array.Empty<string>(), Directory.GetFiles(folder, "Cylearun.*.pdb"));
+    }
+
+    private static List<string> ReadEmbeddedResourceKeys(string assemblyPath, string resourceStreamName)
+    {
+        using var stream = File.OpenRead(assemblyPath);
+        using var pe = new PEReader(stream);
+        var metadata = pe.GetMetadataReader();
+        var resource = metadata.ManifestResources.Select(metadata.GetManifestResource)
+            .Single(r => metadata.GetString(r.Name) == resourceStreamName);
+        int rva = pe.PEHeaders.CorHeader!.ResourcesDirectory.RelativeVirtualAddress + (int)resource.Offset;
+        var section = pe.GetSectionData(rva);
+        int length = BitConverter.ToInt32(section.GetContent(0, 4).ToArray(), 0);
+        using var mem = new MemoryStream(section.GetContent(4, length).ToArray());
+        using var reader = new ResourceReader(mem);
+        var keys = new List<string>();
+        foreach (DictionaryEntry entry in reader)
+            keys.Add(entry.Key.ToString()!);
+        return keys;
     }
 }
