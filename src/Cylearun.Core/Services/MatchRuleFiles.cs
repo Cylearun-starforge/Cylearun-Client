@@ -14,7 +14,11 @@ public sealed class MatchRuleFiles
     public string Hash { get; private set; } = "";
     private MatchRuleFiles() { }
 
-    public static MatchRuleFiles Load(string root, GameMapInfo map, GameMatchOptions options, bool network)
+    public static MatchRuleFiles Load(string root, GameMapInfo map, GameMatchOptions options, bool network) =>
+        Load(root, map, options, network, null);
+
+    public static MatchRuleFiles Load(string root, GameMapInfo map, GameMatchOptions options, bool network,
+        IReadOnlyList<string>? diagnosticOverlays)
     {
         var rules = new MatchRuleFiles();
         var ini = rules.overlay;
@@ -71,10 +75,280 @@ public sealed class MatchRuleFiles
             };
             Require(Path.Combine("Time Light", name));
         }
+        if (diagnosticOverlays is { Count: > 0 })
+        {
+            foreach (string relative in diagnosticOverlays)
+                rules.Merge(SafePath(root, relative), allowEmpty: true);
+        }
         rules.Hash = rules.Fingerprint(definition, options);
         if (network && options.RuleHash.Length != 0 && !string.Equals(rules.Hash, options.RuleHash, StringComparison.Ordinal))
             throw new InvalidOperationException("本机规则文件与房间不一致，请核对游戏版本后重新准备。");
         return rules;
+    }
+
+    public static RuleSourceTrace QuerySource(string root, GameMapInfo? map, GameMatchOptions options, bool network,
+        string section, string key, IReadOnlyList<string>? diagnosticOverlays = null)
+    {
+        section = (section ?? "").Trim();
+        key = (key ?? "").Trim();
+        var layers = new List<RuleLayerEntry>();
+        string? current = null;
+        bool hasDialogSection = false;
+
+        // 1. Map layer
+        string mapLabel = !string.IsNullOrWhiteSpace(map?.FilePath) ? map.FilePath : (map?.DisplayName ?? "(未选择地图)");
+        if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root) && !string.IsNullOrWhiteSpace(map?.FilePath))
+        {
+            try
+            {
+                string relMap = Path.GetRelativePath(Path.GetFullPath(root), Path.GetFullPath(map.FilePath));
+                if (!Path.IsPathRooted(relMap) && !relMap.StartsWith("..", StringComparison.Ordinal))
+                    mapLabel = relMap.Replace('/', '\\');
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { }
+        }
+
+        if (map == null || string.IsNullOrWhiteSpace(map.FilePath))
+        {
+            layers.Add(new RuleLayerEntry(RuleLayerKind.Map, mapLabel, null, null, DefinesKey: false, Skipped: true));
+        }
+        else if (!File.Exists(map.FilePath))
+        {
+            layers.Add(new RuleLayerEntry(RuleLayerKind.Map, mapLabel, null, null, DefinesKey: false, FileMissing: true));
+        }
+        else
+        {
+            var mapDoc = section.Length == 0
+                ? new IniDocument()
+                : IniDocument.LoadFile(map.FilePath, new[] { section, Dialog });
+            hasDialogSection |= mapDoc.ContainsSection(Dialog);
+            bool defines = section.Length > 0 && key.Length > 0 &&
+                           mapDoc.GetSection(section) is { } sec && sec.TryGet(key, out _);
+            string? after = defines ? mapDoc.GetValue(section, key) : null;
+            layers.Add(new RuleLayerEntry(RuleLayerKind.Map, mapLabel, null, after, defines));
+            current = after;
+        }
+
+        var activeMap = map ?? new GameMapInfo();
+        string modeId = GameModeCatalog.CatalogId(options.GameMode);
+        var definition = activeMap.GetMode(modeId);
+        const string codes = @"INI\Map Code";
+        const string folder = @"INI\Game Options";
+
+        void InspectIniLayer(RuleLayerKind kind, string relativePath)
+        {
+            string normalized = relativePath.Replace('/', '\\');
+            string fullPath;
+            try { fullPath = SafePath(root, relativePath); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                layers.Add(new RuleLayerEntry(kind, normalized, current, current, DefinesKey: false, FileMissing: true));
+                return;
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                layers.Add(new RuleLayerEntry(kind, normalized, current, current, DefinesKey: false, FileMissing: true));
+                return;
+            }
+
+            var parsed = IniDocument.LoadFile(fullPath);
+            hasDialogSection |= parsed.ContainsSection(Dialog);
+            string? before = current;
+            bool defines = section.Length > 0 && key.Length > 0 &&
+                           parsed.GetSection(section) is { } sec && sec.TryGet(key, out _);
+            if (defines) current = parsed.GetValue(section, key);
+            layers.Add(new RuleLayerEntry(kind, normalized, before, current, defines));
+        }
+
+        // 2. Mode layer
+        if (definition != null)
+        {
+            string file = string.IsNullOrWhiteSpace(definition.MapCodeIniName) ? definition.Id + ".ini" : definition.MapCodeIniName;
+            string modeRel = string.IsNullOrWhiteSpace(definition.CustomIniPath) ? Path.Combine(codes, file) : definition.CustomIniPath;
+            InspectIniLayer(RuleLayerKind.Mode, modeRel);
+        }
+        else
+        {
+            layers.Add(new RuleLayerEntry(RuleLayerKind.Mode, $"{modeId} (无独立模式 INI)", current, current, DefinesKey: false, Skipped: true));
+        }
+
+        // 3. GlobalCode layer
+        InspectIniLayer(RuleLayerKind.GlobalCode, Path.Combine(codes, "GlobalCode.ini"));
+
+        // 4. MultiplayerGlobalCode layer
+        string mpGlobalRel = Path.Combine(codes, "MultiplayerGlobalCode.ini");
+        if (network)
+            InspectIniLayer(RuleLayerKind.MultiplayerGlobalCode, mpGlobalRel);
+        else
+            layers.Add(new RuleLayerEntry(RuleLayerKind.MultiplayerGlobalCode, mpGlobalRel + " (单机跳过)", current, current, DefinesKey: false, Skipped: true));
+
+        // 5. Options layer
+        var optionEntries = new List<RuleLayerEntry>();
+        string? optionsStart = current;
+
+        void ApplyInlineOption(string label, string optSection, string optKey, string optValue)
+        {
+            if (!section.Equals(optSection, StringComparison.OrdinalIgnoreCase) ||
+                !key.Equals(optKey, StringComparison.OrdinalIgnoreCase))
+                return;
+            string? before = current;
+            current = optValue;
+            optionEntries.Add(new RuleLayerEntry(RuleLayerKind.Options, label, before, current, DefinesKey: true));
+        }
+
+        void ApplyOptionFile(string relativePath, bool required)
+        {
+            string normalized = relativePath.Replace('/', '\\');
+            string fullPath;
+            try { fullPath = SafePath(root, relativePath); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                if (required)
+                    optionEntries.Add(new RuleLayerEntry(RuleLayerKind.Options, normalized, current, current, DefinesKey: false, FileMissing: true));
+                return;
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                if (required)
+                    optionEntries.Add(new RuleLayerEntry(RuleLayerKind.Options, normalized, current, current, DefinesKey: false, FileMissing: true));
+                return;
+            }
+
+            var parsed = IniDocument.LoadFile(fullPath);
+            hasDialogSection |= parsed.ContainsSection(Dialog);
+            bool defines = section.Length > 0 && key.Length > 0 &&
+                           parsed.GetSection(section) is { } sec && sec.TryGet(key, out _);
+            if (defines)
+            {
+                string? before = current;
+                current = parsed.GetValue(section, key);
+                optionEntries.Add(new RuleLayerEntry(RuleLayerKind.Options, normalized, before, current, DefinesKey: true));
+            }
+        }
+
+        if (!network && (activeMap.IsIndexedBattleMap || !activeMap.IsOfficial) && !string.IsNullOrWhiteSpace(activeMap.FilePath))
+        {
+            string originalName = Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(Path.GetFileName(activeMap.FilePath)));
+            ApplyInlineOption("单机地图名 (Basic.OriginalFilename)", "Basic", "OriginalFilename", originalName);
+        }
+
+        var effective = activeMap.ApplyForcedOptions(options, network);
+        if (effective.AllyInGame)
+        {
+            hasDialogSection = true;
+            ApplyInlineOption("游戏内结盟 (AllyInGame=true)", Dialog, "AllyChangeAllowed", "yes");
+            ApplyInlineOption("游戏内结盟 (AllyInGame=true)", Dialog, "AlliesAllowed", "yes");
+            ApplyOptionFile(Path.Combine(folder, activeMap.IsLightCone ? "AlliesAllowed.ini" : "Allies Allowed.ini"), required: false);
+        }
+        else
+        {
+            bool keepOnlyIfPresent = definition?.ForcedOptions.ContainsKey("chkIngameAllying") != true && !hasDialogSection;
+            bool overlayAddsDialog = false;
+            if (keepOnlyIfPresent && diagnosticOverlays is { Count: > 0 })
+            {
+                foreach (string rel in diagnosticOverlays)
+                {
+                    try
+                    {
+                        string p = SafePath(root, rel);
+                        if (File.Exists(p) && IniDocument.LoadFile(p).ContainsSection(Dialog)) { overlayAddsDialog = true; break; }
+                    }
+                    catch { }
+                }
+            }
+            if (!keepOnlyIfPresent || overlayAddsDialog)
+            {
+                ApplyInlineOption("禁止结盟 (AllyInGame=false)", Dialog, "AllyChangeAllowed", "no");
+                ApplyInlineOption("禁止结盟 (AllyInGame=false)", Dialog, "AlliesAllowed", "no");
+            }
+        }
+
+        if (!effective.NavalCombat) ApplyOptionFile(Path.Combine(folder, "NavalCombat.ini"), required: true);
+        if (effective.BrutalAi) ApplyOptionFile(Path.Combine(folder, "BrutalAI.ini"), required: true);
+        if (effective.HideLocation) ApplyOptionFile(Path.Combine(folder, "NoSpawnPreview.ini"), required: true);
+        if (effective.FreeRadar) ApplyOptionFile(Path.Combine(folder, "Free Radar.ini"), required: true);
+        if (effective.AutoRepair) ApplyOptionFile(Path.Combine(folder, "Auto Repair.ini"), required: true);
+        if (effective.MultiEngineer && !activeMap.IsLightCone)
+            ApplyOptionFile(Path.Combine(folder, "Multi Engineers.ini"), required: false);
+        if (effective.BattleTime != "10:00")
+        {
+            string? timeFile = effective.BattleTime switch
+            {
+                "06:00" => "Dawn.ini", "12:00" => "Mid day.ini",
+                "18:00" => "Dusk.ini", "00:00" => "Night.ini",
+                _ => null
+            };
+            if (timeFile != null) ApplyOptionFile(Path.Combine(folder, "Time Light", timeFile), required: true);
+        }
+
+        if (optionEntries.Count == 0)
+            layers.Add(new RuleLayerEntry(RuleLayerKind.Options, "对局规则选项", optionsStart, current, DefinesKey: false));
+        else
+            layers.AddRange(optionEntries);
+
+        // 6. Debug overlays layer
+        if (diagnosticOverlays is { Count: > 0 })
+        {
+            foreach (string rel in diagnosticOverlays)
+                InspectIniLayer(RuleLayerKind.DebugOverlay, rel);
+        }
+        else
+        {
+            layers.Add(new RuleLayerEntry(RuleLayerKind.DebugOverlay, "(未勾选调试叠加)", current, current, DefinesKey: false, Skipped: true));
+        }
+
+        string uiName = !string.IsNullOrWhiteSpace(definition?.UIName) ? definition.UIName : GameModeCatalog.DisplayName(modeId);
+        string engineMode = definition != null && definition.ForcedSpawnIniOptions.TryGetValue("GameMode", out var gm)
+            ? gm
+            : modeId.Equals("自由混战", StringComparison.OrdinalIgnoreCase) ? "2"
+            : modeId.Equals("RandomWar", StringComparison.OrdinalIgnoreCase) ? "(省略)" : "1";
+
+        var locks = DescribeLockedOptions(root, activeMap, modeId, definition);
+        return new RuleSourceTrace(section, key, current, layers, modeId, uiName, engineMode, locks);
+    }
+
+    private static IReadOnlyDictionary<string, string> DescribeLockedOptions(
+        string root, GameMapInfo map, string modeId, GameModeDefinition? definition)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var mapForcedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(root) && !string.IsNullOrWhiteSpace(map.Id))
+        {
+            try
+            {
+                string catalogPath = Path.Combine(root, "INI",
+                    SettingsService.IsLightCone(root) ? "LightConeMaps.ini" : "CylearunMaps.ini");
+                if (File.Exists(catalogPath))
+                {
+                    var catalog = IniDocument.LoadFile(catalogPath);
+                    foreach (string secName in catalog.GetValue(map.Id, "ForcedOptions")
+                                 .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (catalog.GetSection(secName) is { } sec)
+                            foreach (var entry in sec.Entries)
+                                mapForcedKeys.Add(entry.Key);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
+
+        if (definition != null)
+        {
+            if (definition.ForceNoTeams)
+                result["ForceNoTeams"] = $"模式 {modeId} 锁定 (禁止预编队)";
+            foreach (var (optKey, optVal) in definition.ForcedOptions)
+            {
+                result[optKey] = mapForcedKeys.Contains(optKey)
+                    ? $"地图 {map.DisplayName} 锁定 ({optVal})"
+                    : $"模式 {modeId} 锁定 ({optVal})";
+            }
+        }
+        if (map.DisableNavalCombat)
+            result["chkNavalCombat"] = $"地图 {map.DisplayName} 锁定 (DisableNavalCombat)";
+        return result;
     }
 
     private static string SafePath(string root, string relative)
@@ -128,7 +402,7 @@ public sealed class MatchRuleFiles
         return Convert.ToHexString(SHA256.HashData(bytes.ToArray())).ToLowerInvariant();
     }
 
-    private void Merge(string path)
+    private void Merge(string path, bool allowEmpty = false)
     {
         if (!File.Exists(path))
             throw new InvalidOperationException($"游戏缺少规则文件 {Path.GetFileName(path)}，请检查整合包或更换规则。");
@@ -138,7 +412,12 @@ public sealed class MatchRuleFiles
         if (parsed.Serialize().Any(c => c > 127))
             throw new InvalidOperationException($"规则文件 {Path.GetFileName(path)} 含无法合并的非 ASCII 配置。");
         if (parsed.Sections.Count == 0)
+        {
+            if (allowEmpty) return;
             throw new InvalidOperationException($"规则文件 {Path.GetFileName(path)} 没有有效内容。");
+        }
+        if (allowEmpty && parsed.ContainsSection(Dialog))
+            keepDialogOnlyIfPresent = false;
         foreach (var section in parsed.Sections)
             foreach (var entry in section.Entries)
                 overlay.SetValue(section.Name, entry.Key, entry.Value);

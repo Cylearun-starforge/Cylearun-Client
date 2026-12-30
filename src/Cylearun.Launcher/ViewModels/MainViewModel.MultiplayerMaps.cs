@@ -111,7 +111,9 @@ public sealed partial class MainViewModel
             using var file = RoomMapFile.OpenForRoom(RoomMaps, session.Room);
             if (!session.UsesFullOptions || session.MatchOptions?.RuleHash is not { Length: 64 })
                 throw new InvalidOperationException("尚未收到完整房间规则，请确认双方客户端版本一致。");
-            MatchRuleFiles.Load(Settings.GameDirectory, file.Map, session.MatchOptions, network: true);
+            IReadOnlyList<string>? diagnosticOverlays = null;
+            CollectDiagnosticOverlays(ref diagnosticOverlays);
+            MatchRuleFiles.Load(Settings.GameDirectory, file.Map, session.MatchOptions, network: true, diagnosticOverlays);
             RoomLaunchReadiness.CheckCapacity(session.Room, file.Map, session.Slots);
             ready = new RoomLaunchReadiness(session);
             if (!ready.Matches(ActiveRoomSession) || file.Map != SelectedMap)

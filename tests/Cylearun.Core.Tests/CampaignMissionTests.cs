@@ -60,7 +60,12 @@ Scenario=TEST03.MAP
 Description=循环关卡测试
 Side=0");
         var entries = CampaignMissions.Read(_game);
+#if DEBUG || DEVELOPER
+        CollectionAssert.AreEqual(new[] { "RR01", "YRR01", "TEST03" }, entries.Select(m => m.Code).ToArray());
+        Assert.IsFalse(entries[2].Available);
+#else
         CollectionAssert.AreEqual(new[] { "RR01", "YRR01" }, entries.Select(m => m.Code).ToArray());
+#endif
         Assert.IsFalse(entries[1].Available);
         StringAssert.Contains(entries[1].Problem, "独立关卡地图");
         var launch = new YrGameLauncherService().LaunchMission(entries[0], CampaignDifficulty.Normal,
@@ -224,5 +229,76 @@ Side=1", "StartMission.map", "ALL01.MAP", "A01.MAP", "Test.MAP", "demosov.MAP");
         Assert.IsTrue(entries[1].Available);
         StringAssert.Contains(entries[2].Problem, "未安装");
         StringAssert.Contains(entries[3].Problem, "演示");
+    }
+
+    [TestMethod]
+    public void TextTestMissionsAndMapsTestScenariosResolveOnlyInDiagnosticsAndDeveloperBuilds()
+    {
+        Directory.CreateDirectory(Path.Combine(_game, "INI"));
+        Directory.CreateDirectory(Path.Combine(_game, "Maps", "Test"));
+        File.WriteAllText(Path.Combine(_game, "ruleslc.ini"), "[#include]");
+        File.WriteAllText(Path.Combine(_game, "RA2LC.ini"), "[Options]\nGameSpeed=3");
+        File.WriteAllText(Path.Combine(_game, "rr01.map"), "[Basic]\nMultiplayerOnly=0");
+        File.WriteAllText(Path.Combine(_game, "TEST03.MAP"), "[Basic]\nMultiplayerOnly=0");
+        File.WriteAllText(Path.Combine(_game, "Maps", "Test", "TEST01.MAP"), "[Basic]\nMultiplayerOnly=0");
+        File.WriteAllText(Path.Combine(_game, "INI", "BattleLC.ini"), @"[Battles]
+RA2RE=RA2RE
+RA2RE_1=RR01
+RA2RE_2=RR_TEST_PATH
+Text_Test=Text_Test
+testA01=TEST01
+testA02=TEST02
+testA03=TEST03
+[RA2RE]
+Description=—— 前传 - 红色警戒 ——
+Side=0
+[RR01]
+Scenario=rr01.map
+Description=第一关-孤独守卫
+Side=0
+[RR_TEST_PATH]
+Scenario=Maps\Test\TEST01.MAP
+Description=越界引用测试图
+Side=0
+[Text_Test]
+Description=—— *测试用关卡* ——
+Side=0
+[TEST01]
+Scenario=Maps\Test\TEST01.MAP
+Description=单位数值测试
+Side=0
+LongDescription=测试单位互相攻击
+[TEST02]
+Scenario=Maps\Test\TEST02.MAP
+Description=美术资源测试
+Side=0
+[TEST03]
+Scenario=TEST03.MAP
+Description=循环关卡测试
+Side=0");
+
+        var entries = CampaignMissions.Read(_game);
+#if DEBUG || DEVELOPER
+        CollectionAssert.AreEqual(new[] { "RR01", "RR_TEST_PATH", "TEST01", "TEST02", "TEST03" },
+            entries.Select(m => m.Code).ToArray());
+        var test01 = entries.Single(m => m.Code == "TEST01");
+        Assert.AreEqual("TEXT_TEST", test01.Group);
+        Assert.AreEqual("*测试用关卡*", test01.Chapter);
+        Assert.AreEqual("单位数值测试", test01.Title);
+        Assert.AreEqual("测试单位互相攻击", test01.Briefing);
+        Assert.IsTrue(test01.Available);
+        Assert.IsFalse(entries.Single(m => m.Code == "TEST02").Available);
+        Assert.IsTrue(entries.Single(m => m.Code == "TEST03").Available);
+
+        var launch = new YrGameLauncherService().LaunchMission(test01, CampaignDifficulty.Hard,
+            new LauncherSettings { GameDirectory = _game }, dryRunOnly: true);
+        var ini = IniDocument.Parse(launch.SpawnIniContent);
+        Assert.AreEqual(@"Maps\Test\TEST01.MAP", ini.GetValue("Settings", "Scenario"));
+        Assert.AreEqual("3", ini.GetValue("Settings", "GameSpeed"));
+        Assert.AreEqual("Yes", ini.GetValue("Settings", "IsSinglePlayer"));
+#else
+        CollectionAssert.AreEqual(new[] { "RR01", "RR_TEST_PATH" }, entries.Select(m => m.Code).ToArray());
+        Assert.IsFalse(entries.Single(m => m.Code == "RR_TEST_PATH").Available);
+#endif
     }
 }

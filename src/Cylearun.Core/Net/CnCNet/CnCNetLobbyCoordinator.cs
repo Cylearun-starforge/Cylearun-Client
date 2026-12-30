@@ -698,6 +698,10 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         finally { await irc.PartChannelAsync(session.Room.ChannelName).ConfigureAwait(false); }
     }
 
+#if DEBUG || DEVELOPER
+    public Func<IReadOnlyList<string>>? DiagnosticOverlays { get; set; }
+#endif
+
     // Freeze the launcher's catalog on its owning thread. File verification runs on a worker.
     public Task RefreshReadinessMapsAsync(string directory, IEnumerable<GameMapInfo> maps)
     {
@@ -720,8 +724,14 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             catalog = readinessCatalog.Value;
             generation = ++probeGeneration;
         }
+#if DEBUG || DEVELOPER
+        var overlays = DiagnosticOverlays?.Invoke();
+        var (map, blocker) = await Task.Run(() =>
+            RoomReadinessProbe.Evaluate(snapshot, catalog.Directory, catalog.Maps, overlays)).ConfigureAwait(false);
+#else
         var (map, blocker) = await Task.Run(() =>
             RoomReadinessProbe.Evaluate(snapshot, catalog.Directory, catalog.Maps)).ConfigureAwait(false);
+#endif
         Task notify = Task.CompletedTask;
         lock (gate)
         {

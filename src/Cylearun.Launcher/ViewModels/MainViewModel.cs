@@ -51,6 +51,9 @@ public sealed class WatchlistItem
 [System.Reflection.Obfuscation(Exclude = true, ApplyToMembers = true)]
 public sealed partial class MainViewModel : ObservableObject
 {
+    partial void AttachDiagnosticsHooks();
+    partial void CollectDiagnosticOverlays(ref IReadOnlyList<string>? overlays);
+
     private readonly SettingsService _settingsService;
     private readonly MapCatalogService _mapService = new();
     private readonly SaveGameService _saveService = new();
@@ -674,8 +677,8 @@ public sealed partial class MainViewModel : ObservableObject
         _cncnet = lobby ?? CreateLobby();
         Settings = _settingsService.Load();
         if (LocalSupport != null) LocalSupport.GameDirectory = Settings.GameDirectory;
-#if DEVELOPER
-        // A copied Debug profile can contain a custom executable for legacy save launches.
+#if !DEBUG && !DEVELOPER
+        // Player builds ignore launch protocol overrides even if settings.toml came from a diagnostic profile.
         var defaults = new LauncherSettings();
         Settings.LaunchMethod = defaults.LaunchMethod;
         Settings.CustomExecutable = defaults.CustomExecutable;
@@ -833,6 +836,7 @@ public sealed partial class MainViewModel : ObservableObject
         RefreshRecords();
         InitializeUpdates(updates, offline);
         if (!offline) _ = RefreshFeedsAsync();
+        AttachDiagnosticsHooks();
         RefreshMaps();
         RefreshSaveGames();
     }

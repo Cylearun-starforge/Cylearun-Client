@@ -38,8 +38,16 @@ public static class CampaignMissions
                 foreach (var map in root.EnumerateFiles("*.map"))
                     if (!IsLink(map)) files.TryAdd(map.Name, map);
             if (maps.Exists && !IsLink(maps))
+            {
                 foreach (var map in maps.EnumerateFiles("*.map"))
                     if (!IsLink(map)) files.TryAdd(@"Maps\" + map.Name, map);
+#if DEBUG || DEVELOPER
+                var testMaps = new DirectoryInfo(Path.Combine(maps.FullName, "Test"));
+                if (testMaps.Exists && !IsLink(testMaps))
+                    foreach (var map in testMaps.EnumerateFiles("*.map"))
+                        if (!IsLink(map)) files.TryAdd(@"Maps\Test\" + map.Name, map);
+#endif
+            }
 
             var entries = new List<CampaignMission>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -63,11 +71,21 @@ public static class CampaignMissions
                 // LC's prequel headings both say Side=0, while the YR missions use Side=2.
                 if (lightCone)
                 {
+#if DEBUG || DEVELOPER
+                    if (side is < 0 or > 2) continue;
+#else
                     if (group == "TEXT_TEST" || side is < 0 or > 2) continue;
+#endif
                 }
+#if DEBUG || DEVELOPER
+                else if (group == "TEXT_TEST")
+                {
+                    if (side is < 0 or > 2) continue;
+                }
+#endif
                 else if (side is not (1 or 2) || side != category) continue;
                 if (onlyCode != null && !string.Equals(onlyCode, code, StringComparison.OrdinalIgnoreCase)) continue;
-                files.TryGetValue(scenario, out var file);
+                files.TryGetValue(scenario.Replace('/', '\\'), out var file);
                 var (problem, digest) = Inspect(file, lightCone);
                 entries.Add(new CampaignMission(code.ToUpperInvariant(), group, chapter, title,
                     section.Get("LongDescription").Replace('@', '\n'), scenario, side,
