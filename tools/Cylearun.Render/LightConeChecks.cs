@@ -129,5 +129,105 @@ internal static partial class Program
             }
         }
         finally { vm.Shutdown(); }
+
+        InspectLightConeSurvivalAndGameOptions(output);
+    }
+
+    private static void InspectLightConeSurvivalAndGameOptions(string output)
+    {
+        var game = Directory.CreateDirectory(Path.Combine(output, "LightConeSurvivalFixture")).FullName;
+        File.WriteAllText(Path.Combine(game, "ruleslc.ini"), "[General]");
+        Directory.CreateDirectory(Path.Combine(game, "Resources"));
+        Directory.CreateDirectory(Path.Combine(game, "INI", "Map Code"));
+        Directory.CreateDirectory(Path.Combine(game, "INI", "Game Options"));
+        Directory.CreateDirectory(Path.Combine(game, "Maps", "Battle"));
+        Directory.CreateDirectory(Path.Combine(game, "Maps", "Survival"));
+
+        File.WriteAllText(Path.Combine(game, "Resources", "GameOptions.ini"), @"[General]
+Sides=盟军,回声,苏联,俄罗斯,军团,教会
+InternalSideIndices=0,1,2,3,4,5,6
+SpectatorInternalSideIndex=0
+[RandomSelectors]
+随机北方=2,3
+[MPColors]
+深红=130,10,0,0
+褐色=100,70,30,1
+红色=180,0,0,2
+橙色=255,150,40,3
+黄色=255,210,30,4
+草绿=180,220,20,5");
+        File.WriteAllText(Path.Combine(game, "INI", "Map Code", "Survival.ini"), "; Survival");
+        File.WriteAllText(Path.Combine(game, "INI", "Game Options", "NavalCombat.ini"), "[GAYARD]\nTechLevel=11");
+        File.WriteAllText(Path.Combine(game, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Battle\围困之都
+1001=Maps\Survival\SURVIVAL
+[DisableNavalForcedOptions]
+chkNavalCombat=false
+[Survival]
+UIName=绝境逢生
+CustomIniPath=INI\Map Code\Survival.ini
+CoopDifficultyLevel=0
+HumanPlayersOnly=true
+[Maps\Battle\围困之都]
+GameModes=标准对决-传统
+[Maps\Survival\SURVIVAL]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=4
+Description=[4] 坚守-军事封锁
+IsCoopMission=true
+EnemyHouse0=0,11,4
+EnemyHouse1=0,11,5
+EnemyHouse2=0,11,6
+DisallowedPlayerSides=0
+DisallowedPlayerColors=5
+ForcedOptions=DisableNavalForcedOptions");
+        const string fourStarts = "[Header]\nNumberStartingPoints=4\nWaypoint1=15,25\nWaypoint2=35,45\nWaypoint3=55,65\nWaypoint4=75,85";
+        File.WriteAllText(Path.Combine(game, "Maps", "Battle", "围困之都.map"), "[Basic]\nMultiplayerOnly=1\n" + fourStarts);
+        File.WriteAllText(Path.Combine(game, "Maps", "Survival", "SURVIVAL.map"), fourStarts);
+
+        var saved = new SettingsService(Path.Combine(output, "survival-fixture.toml"), game);
+        var vm = new MainViewModel(offline: true, settingsService: saved);
+        try
+        {
+            vm.Settings.GameDirectory = game;
+            vm.RefreshMaps();
+            var host = vm.SkirmishSlots[0];
+            // Cycle from allied through all sides + Random + 随机北方
+            var initialCycle = Enumerable.Range(0, 8).Select(_ =>
+            {
+                host.CycleFactionCommand.Execute(null);
+                return host.FactionNameZh;
+            }).ToArray();
+            // Restore host to allied (disallowed in SURVIVAL) and color 5 (disallowed in SURVIVAL)
+            host.SetFaction("allied");
+            host.ColorIndex = 5;
+
+            vm.ChooseMode("Survival");
+            vm.ConfirmMapSelectionCommand.Execute(null);
+
+            // Try to add a bot via command and via empty slot avatar click
+            vm.AddSkirmishSlotCommand.Execute(null);
+            if (vm.SkirmishSlots.Count > 1)
+                vm.SkirmishSlots[1].CycleStateCommand.Execute(null);
+
+            // Try to select disallowed allied side and observer
+            host.OpenSideSelectCommand.Execute(null);
+            bool observerAllowed = vm.CommitObserverSideCommand.CanExecute(null);
+            vm.PreviewFaction = vm.BygoneFactions.First(f => f.Id == "allied");
+            vm.CommitSideCommand.Execute(null);
+
+            var spawn = Cylearun.Core.Ini.SpawnIniBuilder.BuildSkirmishIni(
+                vm.SkirmishSlots.Select(s => s.Model).ToList(), vm.MatchOptions, vm.SelectedMap, randomSeed: 42);
+
+            File.WriteAllLines(Path.Combine(output, "LightConeSurvival.txt"), new[]
+            {
+                string.Join(",", initialCycle),
+                $"{vm.SelectedMap?.Id},{vm.CurrentModeTitle},{vm.CanAddSkirmishSlot},{vm.SkirmishSlots.Count(s => s.IsBot)}",
+                $"{host.Model.FactionId},{host.ColorIndex},{host.ColorOptions.Count},{observerAllowed},{vm.AllowTeams},{host.TeamLabel}",
+                $"{spawn.GetValue("Settings", "UIGameMode")},{spawn.GetValue("Settings", "MapID")},{spawn.GetValue("Settings", "PlayerCount")},{spawn.GetValue("Settings", "AIPlayers")},{spawn.GetValue("SpawnLocations", "Multi4")}"
+            });
+        }
+        finally { vm.Shutdown(); }
     }
 }

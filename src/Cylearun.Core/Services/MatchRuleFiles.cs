@@ -10,6 +10,7 @@ public sealed class MatchRuleFiles
 {
     private const string Dialog = "MultiplayerDialogSettings";
     private readonly IniDocument overlay = new();
+    private readonly SpawnMapPreprocessor.MapCodeApplier mapCode = new();
     private bool keepDialogOnlyIfPresent;
     public string Hash { get; private set; } = "";
     private MatchRuleFiles() { }
@@ -19,15 +20,17 @@ public sealed class MatchRuleFiles
         var rules = new MatchRuleFiles();
         var ini = rules.overlay;
         const string folder = "INI/Game Options";
-        void Require(string name) => rules.Merge(SafePath(root, Path.Combine(folder, name)));
-        void Optional(string relative)
-        {
-            var path = SafePath(root, relative);
-            if (File.Exists(path)) rules.Merge(path);
-        }
         var mode = GameModeCatalog.CatalogId(options.GameMode);
         if (!map.SupportsMode(mode)) throw new InvalidOperationException("该地图不支持当前模式，请重新选图。");
+        void Require(string name) => rules.Merge(SafePath(root, Path.Combine(folder, name)), optionMode: mode, root: root);
+        void Optional(string relative, string? optionMode = null)
+        {
+            var path = SafePath(root, relative);
+            if (File.Exists(path)) rules.Merge(path, allowEmpty: true, optionMode: optionMode, root: root);
+        }
         const string codes = "INI/Map Code";
+        if (!string.IsNullOrWhiteSpace(map.ExtraIniName))
+            Optional(Path.Combine(codes, map.ExtraIniName));
         var definition = map.GetMode(mode);
         if (definition != null)
         {
@@ -46,7 +49,7 @@ public sealed class MatchRuleFiles
         {
             ini.SetValue(Dialog, "AllyChangeAllowed", "yes");
             ini.SetValue(Dialog, "AlliesAllowed", "yes");
-            Optional(Path.Combine(folder, map.IsLightCone ? "AlliesAllowed.ini" : "Allies Allowed.ini"));
+            Optional(Path.Combine(folder, map.IsLightCone ? "AlliesAllowed.ini" : "Allies Allowed.ini"), optionMode: mode);
         }
         else
         {
@@ -60,7 +63,7 @@ public sealed class MatchRuleFiles
         if (options.HideLocation) Require("NoSpawnPreview.ini");
         if (options.FreeRadar) Require("Free Radar.ini");
         if (options.AutoRepair) Require("Auto Repair.ini");
-        if (options.MultiEngineer && !map.IsLightCone) Optional(Path.Combine(folder, "Multi Engineers.ini"));
+        if (options.MultiEngineer && !map.IsLightCone) Optional(Path.Combine(folder, "Multi Engineers.ini"), optionMode: mode);
         if (options.BattleTime != "10:00")
         {
             var name = options.BattleTime switch
@@ -71,6 +74,7 @@ public sealed class MatchRuleFiles
             };
             Require(Path.Combine("Time Light", name));
         }
+        else Optional(Path.Combine(folder, "Time Light", "Default.ini"), optionMode: mode);
         rules.Hash = rules.Fingerprint(definition, options);
         if (network && options.RuleHash.Length != 0 && !string.Equals(rules.Hash, options.RuleHash, StringComparison.Ordinal))
             throw new InvalidOperationException("本机规则文件与房间不一致，请核对游戏版本后重新准备。");
@@ -102,6 +106,7 @@ public sealed class MatchRuleFiles
         // fields for the extra launch inputs, excluding UIName, paths and section names.
         using var bytes = new MemoryStream();
         bytes.Write(Encoding.UTF8.GetBytes(overlay.Serialize()));
+        mapCode.WriteFingerprint(bytes, definition);
         if (definition != null && (definition.ForceNoTeams || definition.ForcedSpawnIniOptions.Count > 0 ||
             definition.ForcedOptions.Count > 0))
         {
@@ -128,26 +133,33 @@ public sealed class MatchRuleFiles
         return Convert.ToHexString(SHA256.HashData(bytes.ToArray())).ToLowerInvariant();
     }
 
-    private void Merge(string path)
+    private void Merge(string path, bool allowEmpty = false, string? optionMode = null, string? root = null)
     {
         if (!File.Exists(path))
             throw new InvalidOperationException($"游戏缺少规则文件 {Path.GetFileName(path)}，请检查整合包或更换规则。");
         if (new FileInfo(path).Length > 1024 * 1024)
             throw new InvalidOperationException("规则文件过大，请检查游戏版本。");
         var parsed = IniDocument.LoadFile(path);
+        if (!allowEmpty && parsed.Sections.Count == 0)
+            throw new InvalidOperationException($"规则文件 {Path.GetFileName(path)} 没有有效内容。");
+        mapCode.ApplySectionDirectives(parsed, overlay, optionMode, out var includeIni);
         if (parsed.Serialize().Any(c => c > 127))
             throw new InvalidOperationException($"规则文件 {Path.GetFileName(path)} 含无法合并的非 ASCII 配置。");
-        if (parsed.Sections.Count == 0)
-            throw new InvalidOperationException($"规则文件 {Path.GetFileName(path)} 没有有效内容。");
         foreach (var section in parsed.Sections)
             foreach (var entry in section.Entries)
                 overlay.SetValue(section.Name, entry.Key, entry.Value);
+        if (!string.IsNullOrWhiteSpace(includeIni) && root != null)
+        {
+            var includePath = SafePath(root, includeIni);
+            if (File.Exists(includePath)) Merge(includePath, allowEmpty: true);
+        }
     }
 
     // Use a one-to-one byte representation. Round-tripping a whole map through an INI
     // parser would lose repeated keys, unknown encodings and map editor metadata.
     public byte[] Apply(byte[] source)
     {
+        source = mapCode.ApplyObjectReplacements(source);
         int offset = source.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
         var text = Encoding.Latin1.GetString(source, offset, source.Length - offset);
         var first = new StringBuilder();

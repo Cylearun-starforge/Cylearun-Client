@@ -55,10 +55,57 @@ public static class YrColorPalette
         new(13, "褐色", "#783C00")
     };
 
+    public static readonly IReadOnlyList<ColorOption> LightConeColors = new ColorOption[]
+    {
+        // LightCone Resources/GameOptions.ini [MPColors], indexed by engine color ID.
+        new(0, "深红", "#820A00"),
+        new(1, "褐色", "#64461E"),
+        new(2, "红色", "#B40000"),
+        new(3, "橙色", "#FF9628"),
+        new(4, "黄色", "#FFD21E"),
+        new(5, "草绿", "#B4DC14"),
+        new(6, "绿色", "#14B414"),
+        new(7, "灰绿", "#5F7D50"),
+        new(8, "天蓝", "#00FFFF"),
+        new(9, "蓝色", "#0A46C3"),
+        new(10, "深蓝", "#001E96"),
+        new(11, "紫色", "#641EA0"),
+        new(12, "深紫", "#3C1964"),
+        new(13, "粉色", "#E696E6")
+    };
+
+    public static IReadOnlyList<ColorOption> Load(string gameDirectory) =>
+        FactionCatalog.Load(gameDirectory).Colors;
+
+    internal static IReadOnlyList<ColorOption> ParseColors(Ini.IniDocument? gameOptions, bool lightCone)
+    {
+        if (gameOptions?.GetSection("MPColors") is { } section)
+        {
+            var parsed = new List<ColorOption>();
+            foreach (var entry in section.Entries)
+            {
+                if (string.IsNullOrWhiteSpace(entry.Key)) continue;
+                var parts = entry.Value.Split(',', StringSplitOptions.TrimEntries);
+                if (parts.Length < 4 ||
+                    !int.TryParse(parts[0], out int r) ||
+                    !int.TryParse(parts[1], out int g) ||
+                    !int.TryParse(parts[2], out int b) ||
+                    !int.TryParse(parts[3], out int colorIndex))
+                    continue;
+                r = Math.Clamp(r, 0, 255);
+                g = Math.Clamp(g, 0, 255);
+                b = Math.Clamp(b, 0, 255);
+                parsed.Add(new ColorOption(colorIndex, entry.Key.Trim(), $"#{r:X2}{g:X2}{b:X2}"));
+            }
+            if (parsed.Count > 0) return parsed;
+        }
+        return lightCone ? LightConeColors : Colors;
+    }
+
     public static ColorOption Get(int index)
     {
-        if (index < 0 || index >= Colors.Count) return Colors[0];
-        return Colors[index];
+        var found = Colors.FirstOrDefault(c => c.Index == index);
+        return found ?? Colors[0];
     }
 }
 

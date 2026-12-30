@@ -1,3 +1,6 @@
+using Cylearun.Core.Ini;
+using Cylearun.Core.Services;
+
 namespace Cylearun.Core.Models;
 
 public enum FactionEra
@@ -26,6 +29,47 @@ public sealed class FactionDefinition
     public string CardAsset { get; init; } = string.Empty;
     public string Lore { get; init; } = string.Empty;
     public IReadOnlyList<FactionTrait> Traits { get; init; } = Array.Empty<FactionTrait>();
+    public IReadOnlyList<int> RandomSideIndices { get; init; } = Array.Empty<int>();
+    public int CatalogIndex { get; init; } = -1;
+}
+
+public sealed class GameOptionsCatalog
+{
+    public bool IsLightCone { get; init; }
+    public IReadOnlyList<FactionDefinition> Sides { get; init; } = Array.Empty<FactionDefinition>();
+    public IReadOnlyList<FactionDefinition> BygoneFactions { get; init; } = Array.Empty<FactionDefinition>();
+    public IReadOnlyList<FactionDefinition> FutureFactions { get; init; } = Array.Empty<FactionDefinition>();
+    public IReadOnlyList<FactionDefinition> RandomSelectors { get; init; } = Array.Empty<FactionDefinition>();
+    public IReadOnlyList<YrColorPalette.ColorOption> Colors { get; init; } = YrColorPalette.Colors;
+    public FactionDefinition Random { get; init; } = FactionCatalog.Random;
+    public FactionDefinition Observer { get; init; } = FactionCatalog.Observer;
+    public int? SpectatorInternalSideIndex { get; init; }
+
+    public FactionDefinition GetById(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Equals("random", StringComparison.OrdinalIgnoreCase))
+            return Random;
+        if (id.Equals("observer", StringComparison.OrdinalIgnoreCase))
+            return Observer;
+        var selector = RandomSelectors.FirstOrDefault(s =>
+            s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) ||
+            s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (selector != null) return selector;
+        var side = Sides.FirstOrDefault(s =>
+            s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) ||
+            s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+        return side ?? FactionCatalog.GetById(id);
+    }
+
+    public bool SupportsSide(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) ||
+            id.Equals("random", StringComparison.OrdinalIgnoreCase) ||
+            id.Equals("observer", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return RandomSelectors.Any(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase)) ||
+               Sides.Any(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+    }
 }
 
 public static class FactionCatalog
@@ -323,5 +367,250 @@ public static class FactionCatalog
         if (string.IsNullOrWhiteSpace(id)) return Random;
         var found = All.FirstOrDefault(f => f.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
         return found ?? Random;
+    }
+
+    private static readonly Dictionary<string, string> KnownSideAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["allied"] = "allied", ["盟军"] = "allied", ["allies"] = "allied", ["americans"] = "allied",
+        ["echo"] = "echo", ["回声"] = "echo", ["回声组织"] = "echo",
+        ["soviet"] = "soviet", ["苏联"] = "soviet", ["soviets"] = "soviet", ["russians"] = "soviet",
+        ["russian"] = "russian", ["俄罗斯"] = "russian", ["俄罗斯联邦"] = "russian", ["federation"] = "russian",
+        ["yuri"] = "yuri", ["尤里"] = "yuri", ["军团"] = "yuri", ["yuricountry"] = "yuri",
+        ["isaiah"] = "isaiah", ["暗夜教会"] = "isaiah", ["教会"] = "isaiah", ["暗夜先知"] = "isaiah",
+        ["fue"] = "fue", ["f.u.e"] = "fue", ["地球联合理事会"] = "fue", ["地联"] = "fue", ["unitedstates"] = "fue",
+        ["ranger"] = "ranger", ["游骑兵"] = "ranger",
+        ["pioneer"] = "pioneer", ["先驱者"] = "pioneer",
+        ["republic"] = "republic", ["共和国"] = "republic", ["chinese"] = "republic",
+        ["gemoor"] = "gemoor", ["虫群"] = "gemoor"
+    };
+
+    public static GameOptionsCatalog Load(string? gameDirectory)
+    {
+        bool lightCone = !string.IsNullOrWhiteSpace(gameDirectory) && SettingsService.IsLightCone(gameDirectory);
+        IniDocument? ini = null;
+        if (!string.IsNullOrWhiteSpace(gameDirectory))
+        {
+            var path = Path.Combine(gameDirectory, "Resources", "GameOptions.ini");
+            if (File.Exists(path))
+            {
+                try { ini = IniDocument.LoadFile(path); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { ini = null; }
+            }
+        }
+        return Load(ini, lightCone);
+    }
+
+    public static GameOptionsCatalog Load(IniDocument? gameOptions, bool lightCone)
+    {
+        var colors = YrColorPalette.ParseColors(gameOptions, lightCone);
+        var rawSides = gameOptions?.GetValue("General", "Sides") ?? string.Empty;
+        var sideNames = rawSides.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        bool hasCustomSides = sideNames.Length > 0;
+
+        int[]? internalIndices = null;
+        var rawInternal = gameOptions?.GetValue("General", "InternalSideIndices") ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(rawInternal))
+        {
+            var parts = rawInternal.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var parsedIndices = new int[parts.Length];
+            bool ok = parts.Length > 0;
+            for (int i = 0; i < parts.Length && ok; i++)
+                ok = int.TryParse(parts[i], out parsedIndices[i]);
+            if (ok) internalIndices = parsedIndices;
+        }
+
+        int? spectatorIndex = null;
+        var rawSpectator = gameOptions?.GetValue("General", "SpectatorInternalSideIndex") ?? string.Empty;
+        if (int.TryParse(rawSpectator.Trim(), out int parsedSpectator))
+            spectatorIndex = parsedSpectator;
+        else if (!hasCustomSides)
+            spectatorIndex = lightCone ? 0 : Observer.SideIndex;
+
+        var sides = new List<FactionDefinition>();
+        if (hasCustomSides)
+        {
+            var usedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "random", "observer" };
+            for (int i = 0; i < sideNames.Length; i++)
+            {
+                string name = sideNames[i];
+                int sideIndex = internalIndices != null && i < internalIndices.Length ? internalIndices[i] : i;
+                FactionDefinition? template = KnownSideAliases.TryGetValue(name, out var knownId)
+                    ? AllPlayable.FirstOrDefault(f => f.Id.Equals(knownId, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                string id = template != null && usedIds.Add(template.Id)
+                    ? template.Id
+                    : usedIds.Add(name) ? name : $"{name}_{i}";
+                sides.Add(new FactionDefinition
+                {
+                    Id = id,
+                    NameZh = name,
+                    NameEn = template?.NameEn ?? name.ToUpperInvariant(),
+                    SideIndex = sideIndex,
+                    CatalogIndex = i,
+                    Era = lightCone ? FactionEra.Bygone : (template?.Era ?? FactionEra.Bygone),
+                    AccentHex = template?.AccentHex ?? "#39BEF1",
+                    PortraitAsset = template?.PortraitAsset ?? "Game/side_random.png",
+                    CardAsset = template?.CardAsset ?? "Game/side_random.png",
+                    Lore = template?.Lore ?? $"{name} 参战阵营。",
+                    Traits = template?.Traits ?? Array.Empty<FactionTrait>()
+                });
+            }
+        }
+        else if (lightCone)
+        {
+            var ordered = BygoneFactions.OrderBy(f => f.SideIndex).ToArray();
+            for (int i = 0; i < ordered.Length; i++)
+            {
+                var f = ordered[i];
+                int sideIndex = internalIndices != null && i < internalIndices.Length ? internalIndices[i] : f.SideIndex - 1;
+                sides.Add(new FactionDefinition
+                {
+                    Id = f.Id,
+                    SideIndex = sideIndex,
+                    CatalogIndex = i,
+                    NameZh = f.Id switch
+                    {
+                        "echo" => "回声", "russian" => "俄罗斯", "yuri" => "军团", "isaiah" => "教会",
+                        _ => f.NameZh
+                    },
+                    NameEn = f.NameEn,
+                    Era = f.Era,
+                    AccentHex = f.AccentHex,
+                    PortraitAsset = f.PortraitAsset,
+                    CardAsset = f.CardAsset,
+                    Lore = f.Lore,
+                    Traits = f.Traits
+                });
+            }
+        }
+        else
+        {
+            var ordered = AllPlayable.OrderBy(f => f.SideIndex).ToArray();
+            for (int i = 0; i < ordered.Length; i++)
+            {
+                var f = ordered[i];
+                int sideIndex = internalIndices != null && i < internalIndices.Length ? internalIndices[i] : f.SideIndex;
+                sides.Add(new FactionDefinition
+                {
+                    Id = f.Id,
+                    SideIndex = sideIndex,
+                    CatalogIndex = i,
+                    NameZh = f.NameZh,
+                    NameEn = f.NameEn,
+                    Era = f.Era,
+                    AccentHex = f.AccentHex,
+                    PortraitAsset = f.PortraitAsset,
+                    CardAsset = f.CardAsset,
+                    Lore = f.Lore,
+                    Traits = f.Traits
+                });
+            }
+        }
+
+        var randomSelectors = new List<FactionDefinition>();
+        if (gameOptions?.GetSection("RandomSelectors") is { } selectorSection && sides.Count > 0)
+        {
+            foreach (var entry in selectorSection.Entries)
+            {
+                var selectorName = entry.Key.Trim();
+                if (selectorName.Length == 0) continue;
+                var tokens = entry.Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                var valid = new List<int>();
+                bool formatOk = tokens.Length > 0;
+                foreach (var token in tokens)
+                {
+                    if (!int.TryParse(token, out int idx))
+                    {
+                        formatOk = false;
+                        break;
+                    }
+                    if (idx >= 0 && idx < sides.Count)
+                        valid.Add(idx);
+                }
+                if (!formatOk || valid.Count <= 1) continue;
+                string selectorId = selectorName is "random" or "observer" ||
+                    selectorName.Equals("random", StringComparison.OrdinalIgnoreCase) ||
+                    selectorName.Equals("observer", StringComparison.OrdinalIgnoreCase)
+                    ? "selector:" + selectorName
+                    : selectorName;
+                randomSelectors.Add(new FactionDefinition
+                {
+                    Id = selectorId,
+                    NameZh = selectorName,
+                    NameEn = "RANDOM",
+                    SideIndex = -1,
+                    Era = FactionEra.Special,
+                    AccentHex = Random.AccentHex,
+                    PortraitAsset = Random.PortraitAsset,
+                    CardAsset = Random.CardAsset,
+                    Lore = $"开局时从 {string.Join("、", valid.Distinct().Select(i => sides[i].NameZh))} 中随机指派阵营。",
+                    Traits = Random.Traits,
+                    RandomSideIndices = valid
+                });
+            }
+        }
+
+        var randomDef = lightCone
+            ? new FactionDefinition
+            {
+                Id = Random.Id,
+                NameZh = Random.NameZh,
+                NameEn = Random.NameEn,
+                SideIndex = -1,
+                Era = FactionEra.Special,
+                AccentHex = Random.AccentHex,
+                PortraitAsset = Random.PortraitAsset,
+                CardAsset = Random.CardAsset,
+                Lore = Random.Lore,
+                Traits = new[] { new FactionTrait { Name = "随机部署", Description = "开局时从光锥的六个阵营中随机选择一个。", IconKey = "random" } }
+            }
+            : Random;
+
+        var observerDef = spectatorIndex.HasValue && spectatorIndex.Value != Observer.SideIndex
+            ? new FactionDefinition
+            {
+                Id = Observer.Id,
+                NameZh = Observer.NameZh,
+                NameEn = Observer.NameEn,
+                SideIndex = spectatorIndex.Value,
+                Era = FactionEra.Special,
+                AccentHex = Observer.AccentHex,
+                PortraitAsset = Observer.PortraitAsset,
+                CardAsset = Observer.CardAsset,
+                Lore = Observer.Lore,
+                Traits = Observer.Traits
+            }
+            : Observer;
+
+        IReadOnlyList<FactionDefinition> bygoneUi;
+        IReadOnlyList<FactionDefinition> futureUi;
+        if (lightCone)
+        {
+            bygoneUi = sides;
+            futureUi = Array.Empty<FactionDefinition>();
+        }
+        else if (!hasCustomSides)
+        {
+            bygoneUi = BygoneFactions.Select(b => sides.First(s => s.Id == b.Id)).ToArray();
+            futureUi = FutureFactions.Select(f => sides.First(s => s.Id == f.Id)).ToArray();
+        }
+        else
+        {
+            bygoneUi = sides.Where(s => s.Era != FactionEra.Future).ToArray();
+            futureUi = sides.Where(s => s.Era == FactionEra.Future).ToArray();
+        }
+
+        return new GameOptionsCatalog
+        {
+            IsLightCone = lightCone,
+            Sides = sides,
+            BygoneFactions = bygoneUi,
+            FutureFactions = futureUi,
+            RandomSelectors = randomSelectors,
+            Colors = colors,
+            Random = randomDef,
+            Observer = observerDef,
+            SpectatorInternalSideIndex = spectatorIndex
+        };
     }
 }

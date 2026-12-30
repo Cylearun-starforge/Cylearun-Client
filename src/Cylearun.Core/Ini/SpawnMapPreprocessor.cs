@@ -63,4 +63,192 @@ public static class SpawnMapPreprocessor
         var processed = PromoteMultiplayerDialogSettings(content);
         File.WriteAllText(destinationPath, processed, new UTF8Encoding(false));
     }
+
+    internal sealed class MapCodeApplier
+    {
+        private const string GameModeIncludesSection = "GameModeIncludes";
+        private static readonly string[] ObjectSections = { "Aircraft", "Infantry", "Units", "Structures", "Terrain" };
+        private readonly record struct ObjectReplacement(string Section, string FromId, string ToId);
+        private readonly List<ObjectReplacement> _replacements = new();
+
+        public void ApplySectionDirectives(IniDocument parsed, IniDocument overlay, string? optionMode, out string? includeIni)
+        {
+            includeIni = null;
+            if (optionMode != null)
+            {
+                if (parsed.GetSection(GameModeIncludesSection) is { } includes &&
+                    includes.TryGet(optionMode, out var candidate) &&
+                    !string.IsNullOrWhiteSpace(candidate))
+                {
+                    includeIni = candidate;
+                }
+                parsed.RemoveSection(GameModeIncludesSection);
+            }
+
+            foreach (var sectionName in ObjectSections)
+            {
+                string replaceSectionName = "ReplaceMap" + sectionName;
+                if (parsed.GetSection(replaceSectionName) is not { } remapSection) continue;
+                foreach (var entry in remapSection.Entries)
+                {
+                    if (entry.Key.Any(c => c > 127) || entry.Value.Any(c => c > 127))
+                        throw new InvalidOperationException("规则文件含无法合并的非 ASCII 对象替换配置。");
+                    _replacements.Add(new ObjectReplacement(sectionName, entry.Key, entry.Value));
+                    if (overlay.GetSection(sectionName) is { } existing)
+                    {
+                        foreach (var kv in existing.Entries.ToArray())
+                        {
+                            if (TryRemapSingle(sectionName, kv.Value, entry.Key, entry.Value, out var updated))
+                                existing.Set(kv.Key, updated);
+                        }
+                    }
+                }
+                parsed.RemoveSection(replaceSectionName);
+            }
+        }
+
+        public void WriteFingerprint(Stream bytes, Services.GameModeDefinition? definition = null)
+        {
+            if (_replacements.Count > 0)
+            {
+                using var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true);
+                writer.Write("\0ReplaceMap");
+                writer.Write(_replacements.Count);
+                foreach (var item in _replacements)
+                {
+                    writer.Write(item.Section.ToUpperInvariant());
+                    writer.Write(item.FromId);
+                    writer.Write(item.ToId);
+                }
+            }
+
+            if (definition is { HasCoopOrSeatRestrictions: true })
+            {
+                using var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true);
+                writer.Write("\0CoopRules");
+                writer.Write(definition.IsCoop);
+                writer.Write(definition.CoopDifficultyLevel);
+                writer.Write(definition.HumanPlayersOnly);
+                writer.Write(definition.MultiplayerOnly);
+                writer.Write(definition.ForcedCredits);
+                writer.Write(definition.ForcedUnitCount);
+                writer.Write(definition.NeutralHouseColor);
+                writer.Write(definition.SpecialHouseColor);
+                writer.Write(definition.Bases.HasValue ? (definition.Bases.Value ? (byte)2 : (byte)1) : (byte)0);
+                writer.Write(definition.AllyHouses.Count);
+                foreach (var h in definition.AllyHouses) { writer.Write(h.Side); writer.Write(h.Color); writer.Write(h.StartingLocation); }
+                writer.Write(definition.EnemyHouses.Count);
+                foreach (var h in definition.EnemyHouses) { writer.Write(h.Side); writer.Write(h.Color); writer.Write(h.StartingLocation); }
+                writer.Write(definition.DisallowedHumanPlayerSides.Count);
+                foreach (int s in definition.DisallowedHumanPlayerSides.OrderBy(x => x)) writer.Write(s);
+                writer.Write(definition.DisallowedComputerPlayerSides.Count);
+                foreach (int s in definition.DisallowedComputerPlayerSides.OrderBy(x => x)) writer.Write(s);
+                writer.Write(definition.DisallowedPlayerColors.Count);
+                foreach (int c in definition.DisallowedPlayerColors.OrderBy(x => x)) writer.Write(c);
+            }
+        }
+
+        public byte[] ApplyObjectReplacements(byte[] source)
+        {
+            if (_replacements.Count == 0 || source.Length == 0) return source;
+
+            int offset = source.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+            var text = Encoding.Latin1.GetString(source, offset, source.Length - offset);
+            var output = new StringBuilder(text.Length);
+            bool anyModified = false;
+            string? activeObjectSection = null;
+
+            int cursor = 0;
+            while (cursor < text.Length)
+            {
+                int start = cursor;
+                int end = text.IndexOf('\n', start);
+                cursor = end < 0 ? text.Length : end + 1;
+                var line = text.AsSpan(start, cursor - start);
+                var trimmed = line.Trim();
+
+                int close = trimmed.StartsWith("[") ? trimmed.IndexOf(']') : -1;
+                if (close > 1)
+                {
+                    var sec = trimmed[1..close].Trim().ToString();
+                    activeObjectSection = ObjectSections.FirstOrDefault(s =>
+                        s.Equals(sec, StringComparison.OrdinalIgnoreCase) &&
+                        _replacements.Any(r => r.Section.Equals(s, StringComparison.OrdinalIgnoreCase)));
+                    output.Append(line);
+                    continue;
+                }
+
+                if (activeObjectSection != null && !trimmed.StartsWith(";"))
+                {
+                    var withoutComment = line;
+                    int semi = withoutComment.IndexOf(';');
+                    if (semi >= 0) withoutComment = withoutComment[..semi];
+                    int eq = withoutComment.IndexOf('=');
+                    if (eq > 0)
+                    {
+                        string key = withoutComment[..eq].Trim().ToString();
+                        string val = withoutComment[(eq + 1)..].Trim().ToString();
+                        string current = val;
+                        bool lineChanged = false;
+                        foreach (var rule in _replacements)
+                        {
+                            if (!rule.Section.Equals(activeObjectSection, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            if (TryRemapSingle(activeObjectSection, current, rule.FromId, rule.ToId, out var next))
+                            {
+                                current = next;
+                                lineChanged = true;
+                            }
+                        }
+                        if (lineChanged)
+                        {
+                            anyModified = true;
+                            string newline = line.EndsWith("\r\n") ? "\r\n" : (line.EndsWith("\n") ? "\n" : "");
+                            output.Append(key).Append('=').Append(current).Append(newline);
+                            continue;
+                        }
+                    }
+                }
+
+                output.Append(line);
+            }
+
+            if (!anyModified) return source;
+            if (offset == 0) return Encoding.Latin1.GetBytes(output.ToString());
+            var body = Encoding.Latin1.GetBytes(output.ToString());
+            var withBom = new byte[offset + body.Length];
+            Buffer.BlockCopy(source, 0, withBom, 0, offset);
+            Buffer.BlockCopy(body, 0, withBom, offset, body.Length);
+            return withBom;
+        }
+
+        private static bool TryRemapSingle(string sectionName, string rawValue, string fromId, string toId, out string rewritten)
+        {
+            if (sectionName.Equals("Terrain", StringComparison.OrdinalIgnoreCase))
+            {
+                if (rawValue != fromId)
+                {
+                    rewritten = rawValue;
+                    return false;
+                }
+                rewritten = toId;
+                return true;
+            }
+
+            var parts = rawValue.Split(',');
+            if (parts.Length < 2 || parts[1].Trim() != fromId)
+            {
+                rewritten = rawValue;
+                return false;
+            }
+            if (string.IsNullOrEmpty(toId))
+            {
+                rewritten = string.Empty;
+                return true;
+            }
+            parts[1] = toId;
+            rewritten = string.Join(",", parts);
+            return true;
+        }
+    }
 }

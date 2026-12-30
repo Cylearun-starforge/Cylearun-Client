@@ -36,14 +36,34 @@ public static class SpawnIniBuilder
         if (active.Count(s => s.State == SlotState.Human) != 1)
             throw new InvalidOperationException("遭遇战需要一名本地玩家。");
         options = map.ApplyForcedOptions(options, network: false);
-        ApplyTeamRules(active, map.GetMode(options.GameMode));
+        var modeDef = map.GetMode(options.GameMode);
+        if (modeDef?.MultiplayerOnly == true)
+            throw new InvalidOperationException("当前模式或地图仅支持联机对战。");
+        if (modeDef?.HumanPlayersOnly == true && active.Any(s => s.State == SlotState.Bot))
+            throw new InvalidOperationException("当前模式或地图仅允许人类玩家参战，请移除电脑席位。");
+        ApplyTeamRules(active, modeDef);
         var player = active[0];
         // Cylearun ClientDefinitions.ini limits the player name to 14 characters.
         if (player.DisplayName.Length > 14 || player.DisplayName.Any(char.IsControl) || player.DisplayName.Contains(';'))
             throw new InvalidOperationException("请将昵称限制在 14 个字符内，不要包含分号或换行。");
-        var combatants = RequireOpponents(active, IsObserver(player)
-            ? "观战需要至少两名互相敌对的电脑。"
-            : "请至少添加一名与玩家敌对的电脑。");
+
+        List<PlayerSlot> combatants;
+        if (modeDef?.IsCoop == true)
+        {
+            if (active.Any(IsObserver))
+                throw new InvalidOperationException("合作任务不支持观察者模式。");
+            combatants = active;
+        }
+        else if (!IsObserver(player) && map.MinPlayers <= 1 && active.Count == 1)
+        {
+            combatants = active;
+        }
+        else
+        {
+            combatants = RequireOpponents(active, IsObserver(player)
+                ? "观战需要至少两名互相敌对的电脑。"
+                : "请至少添加一名与玩家敌对的电脑。");
+        }
 
         var available = map.SpawnPoints.Select(p => p.Index).Where(i => i is >= 1 and <= MaxPlayers).ToHashSet();
         int capacity = Math.Min(map.MaxPlayers, available.Count);
@@ -56,14 +76,16 @@ public static class SpawnIniBuilder
         }
 
         int seed = randomSeed ?? Random.Shared.Next();
+        var rng = new Random(seed);
         var ini = new IniDocument();
         ini.SetValue("Settings", "Scenario", "spawnmap.ini");
         WriteModeOptions(ini, options, map);
         ini.SetValue("Settings", "PlayerCount", 1);
         ini.SetValue("Settings", "Seed", seed);
         WriteMatchOptions(ini, options);
-        WritePlayers(ini, active, new Random(seed), null, map.IsLightCone, traditionalSkirmish: true);
-        WriteForcedSettings(ini, map.GetMode(options.GameMode));
+        WritePlayers(ini, active, rng, null, map, modeDef, traditionalSkirmish: true);
+        WriteForcedSettings(ini, modeDef);
+        ApplyMapSpawnOverrides(ini, modeDef, active.Count);
         ini.SetValue("Settings", "WriteStatistics", true, "True", "False");
         return ini;
     }
@@ -84,12 +106,34 @@ public static class SpawnIniBuilder
 
     private static void ApplyTeamRules(List<PlayerSlot> seats, GameModeDefinition? definition)
     {
+        if (definition?.IsCoop == true)
+        {
+            for (int i = 0; i < seats.Count; i++)
+            {
+                seats[i] = seats[i].Copy();
+                seats[i].Team = PlayerTeam.A;
+            }
+            return;
+        }
         if (definition?.ForceNoTeams != true) return;
         for (int i = 0; i < seats.Count; i++)
         {
             seats[i] = seats[i].Copy();
             seats[i].Team = PlayerTeam.None;
         }
+    }
+
+    private static void ApplyMapSpawnOverrides(IniDocument ini, GameModeDefinition? definition, int playerHouseCount)
+    {
+        if (definition == null) return;
+        if (definition.ForcedCredits >= 0) ini.SetValue("Settings", "Credits", definition.ForcedCredits);
+        if (definition.ForcedUnitCount >= 0) ini.SetValue("Settings", "UnitCount", definition.ForcedUnitCount);
+        int extraCoop = definition.IsCoop ? definition.AllyHouses.Count + definition.EnemyHouses.Count : 0;
+        int neutralIdx = playerHouseCount + extraCoop + 1;
+        int specialIdx = playerHouseCount + extraCoop + 2;
+        if (definition.NeutralHouseColor >= 0) ini.SetValue("HouseColors", $"Multi{neutralIdx}", definition.NeutralHouseColor);
+        if (definition.SpecialHouseColor >= 0) ini.SetValue("HouseColors", $"Multi{specialIdx}", definition.SpecialHouseColor);
+        if (definition.Bases.HasValue) ini.SetValue("Settings", "Bases", definition.Bases.Value, "True", "False");
     }
 
     private static void WriteForcedSettings(IniDocument ini, GameModeDefinition? definition)
@@ -124,7 +168,12 @@ public static class SpawnIniBuilder
     internal static void WriteMapIdentity(IniDocument ini, GameMapInfo map)
     {
         if (map.IsIndexedBattleMap)
-            ini.SetValue("Settings", "MapID", @"Maps\Battle\" + Path.GetFileNameWithoutExtension(map.FilePath));
+        {
+            string mapId = string.IsNullOrEmpty(map.CatalogKey)
+                ? @"Maps\Battle\" + Path.GetFileNameWithoutExtension(map.FilePath)
+                : map.CatalogKey;
+            ini.SetValue("Settings", "MapID", mapId);
+        }
         ini.SetValue("Settings", "UIMapName", string.IsNullOrWhiteSpace(map.CatalogDescription)
             ? map.DisplayName : map.CatalogDescription);
     }
@@ -164,17 +213,26 @@ public static class SpawnIniBuilder
         bool lightCone = map?.IsLightCone == true;
 
         // [Settings] global match options
+        var modeDef = map?.GetMode(options.GameMode);
+        if (networkSession == null && modeDef?.MultiplayerOnly == true)
+            throw new InvalidOperationException("当前模式或地图仅支持联机对战。");
+        if (modeDef?.HumanPlayersOnly == true && activeSlots.Any(s => s.State == SlotState.Bot))
+            throw new InvalidOperationException("当前模式或地图仅允许人类玩家参战，请移除电脑席位。");
+        if (modeDef?.IsCoop == true && activeSlots.Any(IsObserver))
+            throw new InvalidOperationException("合作任务不支持观察者模式。");
+
         ini.SetValue("Settings", "Scenario", scenarioFileName);
         if (networkSession != null && GameModeCatalog.IsValidId(options.GameMode))
         {
             if (map != null) options = map.ApplyForcedOptions(options, network: true);
-            ApplyTeamRules(activeSlots, map?.GetMode(options.GameMode));
+            ApplyTeamRules(activeSlots, modeDef);
             WriteModeOptions(ini, options, map, network: true);
         }
         else if (networkSession != null && lightCone)
             throw new InvalidOperationException("当前光锥版本不支持此模式，请选择传统模式或其他可用模式。");
         else
         {
+            ApplyTeamRules(activeSlots, modeDef);
             ini.SetValue("Settings", "GameSpeed", options.ToYrGameSpeed());
             ini.SetValue("Settings", "GameMode", options.GameMode);
         }
@@ -204,21 +262,43 @@ public static class SpawnIniBuilder
             rng = new Random(resolvedSeed);
             ini.SetValue("Settings", "Seed", resolvedSeed);
         }
-        WritePlayers(ini, activeSlots, rng, networkSession, lightCone, traditionalSkirmish: false);
-        if (networkSession != null) WriteForcedSettings(ini, map?.GetMode(options.GameMode));
+        WritePlayers(ini, activeSlots, rng, networkSession, map, modeDef, traditionalSkirmish: false);
+        if (networkSession != null)
+        {
+            WriteForcedSettings(ini, modeDef);
+            ApplyMapSpawnOverrides(ini, modeDef, activeSlots.Count);
+        }
         ini.SetValue("Settings", "WriteStatistics", true, "True", "False");
         return ini;
     }
 
     private static void WritePlayers(
         IniDocument ini, List<PlayerSlot> activeSlots, Random rng,
-        NetworkMatchSessionConfig? networkSession, bool lightCone, bool traditionalSkirmish)
+        NetworkMatchSessionConfig? networkSession, GameMapInfo? map, GameModeDefinition? modeDef, bool traditionalSkirmish)
     {
-        if (activeSlots.Count > MaxPlayers)
-            throw new InvalidOperationException($"参战者和观察者合计不能超过 {MaxPlayers} 人。");
-        ini.SetValue("Settings", "AIPlayers", activeSlots.Count(s => s.State == SlotState.Bot));
-        var playableFactions = lightCone ? FactionCatalog.BygoneFactions : FactionCatalog.AllPlayable;
-        var usedColors = activeSlots.Select(s => s.ColorIndex).ToHashSet();
+        bool isCoop = modeDef?.IsCoop == true;
+        int coopHouseCount = isCoop ? modeDef!.AllyHouses.Count + modeDef.EnemyHouses.Count : 0;
+        if (activeSlots.Count + coopHouseCount > MaxPlayers)
+            throw new InvalidOperationException($"参战者、合作阵营与观察者合计不能超过 {MaxPlayers} 个席位。");
+        bool lightCone = map?.IsLightCone == true;
+        var gameOptions = map?.GameOptions ?? FactionCatalog.Load(null, lightCone);
+        var playableFactions = gameOptions.Sides;
+        var fullPalette = gameOptions.Colors;
+        var disallowedColorIndices = new HashSet<int>();
+        if (modeDef != null)
+        {
+            foreach (int cPos in modeDef.DisallowedPlayerColors)
+                if (cPos >= 0 && cPos < fullPalette.Count)
+                    disallowedColorIndices.Add(fullPalette[cPos].Index);
+        }
+        var palette = fullPalette.Where(c => !disallowedColorIndices.Contains(c.Index)).ToList();
+        if (palette.Count == 0)
+            throw new InvalidOperationException("当前模式或地图没有可用颜色。");
+        var validColors = palette.Select(c => c.Index).ToHashSet();
+
+        int userBotCount = activeSlots.Count(s => s.State == SlotState.Bot);
+        ini.SetValue("Settings", "AIPlayers", userBotCount + coopHouseCount);
+        var usedColors = activeSlots.Select(s => s.ColorIndex).Where(validColors.Contains).ToHashSet();
         var teamMembers = new Dictionary<PlayerTeam, List<int>>
         {
             [PlayerTeam.A] = new(),
@@ -228,6 +308,9 @@ public static class SpawnIniBuilder
         };
 
         var humans = activeSlots.Where(s => s.State == SlotState.Human).ToList();
+        if (isCoop && humans.Count >= 2)
+            ini.SetValue("Settings", "AutoSurrender", false, "True", "False");
+
         if (networkSession != null)
         {
             var local = humans.FirstOrDefault(s => s.IsLocalPlayer)
@@ -255,27 +338,82 @@ public static class SpawnIniBuilder
         var assigned = new HashSet<int>();
         foreach (var slot in activeSlots)
         {
-            var faction = FactionCatalog.GetById(slot.FactionId);
             bool isObserver = IsObserver(slot);
-            // XNA draws a side even for spectators before applying SpectatorInternalSideIndex.
-            if (isObserver) rng.Next(playableFactions.Count);
-            int resolvedSide = faction.SideIndex < 0
-                ? playableFactions[rng.Next(playableFactions.Count)].SideIndex
-                : faction.SideIndex;
-            // LC's [Countries] starts with Americans at zero. CY starts at one.
-            if (lightCone)
+            if (!isObserver && !string.IsNullOrWhiteSpace(slot.FactionId) &&
+                !gameOptions.SupportsSide(slot.FactionId) &&
+                FactionCatalog.AllPlayable.Any(f => f.Id.Equals(slot.FactionId, StringComparison.OrdinalIgnoreCase)))
             {
-                resolvedSide = isObserver ? 0 : resolvedSide - 1;
-                if (resolvedSide < 0 || resolvedSide >= playableFactions.Count)
-                    throw new InvalidOperationException("光锥开发版不支持所选阵营，请确认各方游戏版本并重新选择阵营。");
+                throw new InvalidOperationException("当前游戏版本不支持所选阵营，请确认各方游戏版本并重新选择阵营。");
+            }
+
+            var disallowedSides = new bool[playableFactions.Count];
+            if (modeDef != null)
+            {
+                var sideRules = slot.State == SlotState.Human
+                    ? modeDef.DisallowedHumanPlayerSides
+                    : modeDef.DisallowedComputerPlayerSides;
+                foreach (int sIdx in sideRules)
+                    if (sIdx >= 0 && sIdx < disallowedSides.Length)
+                        disallowedSides[sIdx] = true;
+            }
+            int allowedSideCount = disallowedSides.Count(d => !d);
+            if (!isObserver && allowedSideCount == 0)
+                throw new InvalidOperationException("当前模式或地图没有可用阵营。");
+
+            var faction = gameOptions.GetById(slot.FactionId);
+            int resolvedSide;
+            if (isObserver)
+            {
+                // XNA draws a side even for spectators before applying SpectatorInternalSideIndex.
+                int drawn = 0;
+                if (allowedSideCount > 0)
+                {
+                    do drawn = rng.Next(playableFactions.Count);
+                    while (disallowedSides[drawn]);
+                }
+                resolvedSide = gameOptions.SpectatorInternalSideIndex ?? playableFactions[drawn].SideIndex;
+            }
+            else if (allowedSideCount == 1)
+            {
+                int sole = Array.IndexOf(disallowedSides, false);
+                resolvedSide = playableFactions[sole].SideIndex;
+            }
+            else if (faction.RandomSideIndices.Count > 0)
+            {
+                int disabledInSelector = faction.RandomSideIndices.Count(i => disallowedSides[i]);
+                int pick;
+                if (disabledInSelector >= faction.RandomSideIndices.Count - 1)
+                {
+                    do pick = rng.Next(playableFactions.Count);
+                    while (disallowedSides[pick]);
+                }
+                else
+                {
+                    do pick = faction.RandomSideIndices[rng.Next(faction.RandomSideIndices.Count)];
+                    while (disallowedSides[pick]);
+                }
+                resolvedSide = playableFactions[pick].SideIndex;
+            }
+            else if (faction.SideIndex < 0 || (faction.CatalogIndex >= 0 && disallowedSides[faction.CatalogIndex]))
+            {
+                int pick;
+                do pick = rng.Next(playableFactions.Count);
+                while (disallowedSides[pick]);
+                resolvedSide = playableFactions[pick].SideIndex;
+            }
+            else
+            {
+                resolvedSide = faction.SideIndex;
             }
 
             int resolvedColor = slot.ColorIndex;
-            if (resolvedColor < 0 || resolvedColor >= YrColorPalette.Colors.Count ||
+            if (!validColors.Contains(resolvedColor) ||
                 ((traditionalSkirmish || networkSession != null) && assigned.Contains(resolvedColor)))
             {
-                resolvedColor = Enumerable.Range(0, YrColorPalette.Colors.Count)
-                    .FirstOrDefault(c => !usedColors.Contains(c));
+                var free = palette.FirstOrDefault(c => !usedColors.Contains(c.Index))
+                    ?? palette.FirstOrDefault(c => !assigned.Contains(c.Index))
+                    ?? palette[0];
+                resolvedColor = free.Index;
                 usedColors.Add(resolvedColor);
             }
 
@@ -347,10 +485,39 @@ public static class SpawnIniBuilder
             }
         }
 
-        // Write bidirectional [Multi{i+1}_Alliances] for every team with >= 2 members
-        foreach (var kv in teamMembers)
+        var coopEnemyIndices = new List<int>();
+        if (isCoop && modeDef != null)
         {
-            var members = kv.Value;
+            int nextMultiId = resolved.Count + 1;
+            for (int i = 0; i < modeDef.AllyHouses.Count; i++)
+            {
+                var ally = modeDef.AllyHouses[i];
+                string multiTag = $"Multi{nextMultiId}";
+                int side = ally.Side == -1 ? rng.Next(0, playableFactions.Count) : ally.Side;
+                ini.SetValue("HouseHandicaps", multiTag, modeDef.CoopDifficultyLevel);
+                ini.SetValue("HouseCountries", multiTag, side);
+                ini.SetValue("HouseColors", multiTag, ally.Color);
+                ini.SetValue("SpawnLocations", multiTag, ally.StartingLocation);
+                teamMembers[PlayerTeam.A].Add(nextMultiId - 1);
+                nextMultiId++;
+            }
+            for (int i = 0; i < modeDef.EnemyHouses.Count; i++)
+            {
+                var enemy = modeDef.EnemyHouses[i];
+                string multiTag = $"Multi{nextMultiId}";
+                int side = enemy.Side == -1 ? rng.Next(0, playableFactions.Count) : enemy.Side;
+                ini.SetValue("HouseHandicaps", multiTag, modeDef.CoopDifficultyLevel);
+                ini.SetValue("HouseCountries", multiTag, side);
+                ini.SetValue("HouseColors", multiTag, enemy.Color);
+                ini.SetValue("SpawnLocations", multiTag, enemy.StartingLocation);
+                coopEnemyIndices.Add(nextMultiId - 1);
+                nextMultiId++;
+            }
+        }
+
+        // Write bidirectional [Multi{i+1}_Alliances] for every team with >= 2 members
+        foreach (var members in teamMembers.Values.Append(coopEnemyIndices))
+        {
             if (members.Count < 2) continue;
 
             foreach (int selfIdx in members)
