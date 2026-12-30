@@ -4,9 +4,12 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
 using Cylearun.Core.Models;
 using Cylearun.Core.Services;
 using Cylearun.Diagnostics;
+using Cylearun.Launcher;
 using Cylearun.Launcher.ViewModels;
 
 namespace Cylearun.Render;
@@ -138,6 +141,45 @@ internal static partial class Program
             wireframeCheck.IsChecked = true;
             bool wireframeEnabled = host.ShowPolygonWireframes;
 
+            // Verify bubbling F12 shortcut lets a child PreviewKeyDown/KeyDown recorder capture F12 first.
+            int shortcutOpened = 0;
+            bool recording = true;
+            var stage = new Border();
+            var recorder = new Border();
+            stage.Child = recorder;
+            App.BindWorkbenchShortcut(stage, () => shortcutOpened++);
+            recorder.PreviewKeyDown += (_, e) => { if (recording && e.Key == Key.F12) e.Handled = true; };
+            using (var hwnd = new HwndSource(new HwndSourceParameters("F12Check") { Width = 1, Height = 1 }))
+            {
+                var previewWhileRecording = new KeyEventArgs(Keyboard.PrimaryDevice, hwnd, 0, Key.F12)
+                {
+                    RoutedEvent = UIElement.PreviewKeyDownEvent
+                };
+                recorder.RaiseEvent(previewWhileRecording);
+                if (!previewWhileRecording.Handled)
+                {
+                    recorder.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, hwnd, 0, Key.F12)
+                    {
+                        RoutedEvent = UIElement.KeyDownEvent
+                    });
+                }
+
+                recording = false;
+                var previewNormal = new KeyEventArgs(Keyboard.PrimaryDevice, hwnd, 0, Key.F12)
+                {
+                    RoutedEvent = UIElement.PreviewKeyDownEvent
+                };
+                recorder.RaiseEvent(previewNormal);
+                if (!previewNormal.Handled)
+                {
+                    recorder.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, hwnd, 0, Key.F12)
+                    {
+                        RoutedEvent = UIElement.KeyDownEvent
+                    });
+                }
+            }
+            bool f12BubblingOk = shortcutOpened == 1;
+
             File.WriteAllLines(Path.Combine(output, "ModDiagnostics.txt"), new[]
             {
                 $"Tabs {tabHeaders}",
@@ -148,6 +190,7 @@ internal static partial class Program
                 $"RuleHashChanged {overlayHash != baseHash}",
                 $"RuleSourceUI {hasRenderedSummary && hasRenderedMapLayer && hasRenderedModeLayer && hasRenderedOverlayLayer}",
                 $"LockedOpenSafe {lockedOpenSafe}",
+                $"F12Bubbling {f12BubblingOk}",
                 $"Wireframe {wireframeEnabled}"
             });
 

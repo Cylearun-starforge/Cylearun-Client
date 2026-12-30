@@ -32,6 +32,7 @@ public class BuildEditionTests
             "RuleHashChanged True",
             "RuleSourceUI True",
             "LockedOpenSafe True",
+            "F12Bubbling True",
             "Wireframe True"
         }, File.ReadAllLines(Path.Combine(VisualTestRun.Output, "ModDiagnostics.txt")));
     }
