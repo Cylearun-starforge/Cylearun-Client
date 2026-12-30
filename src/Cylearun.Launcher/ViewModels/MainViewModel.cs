@@ -108,7 +108,11 @@ public sealed partial class MainViewModel : ObservableObject
         get => _isSettingsOpen;
         set
         {
-            SetProperty(ref _isSettingsOpen, value);
+            if (SetProperty(ref _isSettingsOpen, value))
+            {
+                if (value) RefreshGameSettingsContext();
+                else CancelHotkeyRecording();
+            }
         }
     }
 
@@ -835,6 +839,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!offline) _ = RefreshFeedsAsync();
         RefreshMaps();
         RefreshSaveGames();
+        InitializeGameSettingsPreferences();
     }
 
     private void NavigateTo(string? key)

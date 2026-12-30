@@ -1,0 +1,509 @@
+<UserControl x:Class="Cylearun.Launcher.Views.GameSettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="1920" Height="1080"
+             Focusable="True"
+             PreviewKeyDown="OnPreviewKeyDown">
+    <Grid>
+        <Rectangle Fill="#EA030A12" Margin="-1200,-600,-1200,-600"/>
+        <Border x:Name="SettingsModalFrame"
+                AutomationProperties.AutomationId="SettingsModalFrame"
+                Width="1520" Height="940"
+                Background="#F3061624" BorderBrush="#CC39BEF1" BorderThickness="2"
+                Padding="34,26" VerticalAlignment="Center" HorizontalAlignment="Center"
+                TextElement.Foreground="#E2F6FF" TextElement.FontSize="{DynamicResource FontSizeControl}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="2"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- ==================== HEADER BAR ==================== -->
+                <DockPanel Grid.Row="0" Margin="4,0,4,16">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button AutomationProperties.AutomationId="HeaderMapEditorButton"
+                                Content="打开地图编辑器"
+                                Margin="0,0,12,0"
+                                Style="{StaticResource HudPillButtonStyle}"
+                                Command="{Binding LaunchMapEditorCommand}"
+                                ToolTip="{Binding MapEditorStatusHint}"/>
+                        <Button AutomationProperties.AutomationId="HeaderUpdateButton"
+                                Content="版本与更新"
+                                Margin="0,0,12,0"
+                                Style="{StaticResource HudPillButtonStyle}"
+                                Command="{Binding OpenUpdateCenterCommand}"/>
+                        <Button AutomationProperties.AutomationId="HeaderSupportLogButton"
+                                Content="导出故障日志"
+                                Margin="0,0,12,0"
+                                Style="{StaticResource HudPillButtonStyle}"
+                                Click="OnExportSupportLog"
+                                ToolTip="仅保存时间、版本、事件和错误代码。请检查后自行发送，不会自动上传。"/>
+                        <Button AutomationProperties.AutomationId="SaveAndCloseSettingsButton"
+                                Content="保存并返回"
+                                Padding="22,8"
+                                Background="#CC0C3552"
+                                BorderBrush="#FF6CE5FF"
+                                Style="{StaticResource HudPillButtonStyle}"
+                                Command="{Binding SaveAndCloseSettingsCommand}"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="游戏设置" FontSize="34" FontFamily="{DynamicResource FontTitleZh}" Foreground="White" VerticalAlignment="Center"/>
+                        <TextBlock Text="OPTIONS" FontSize="22" FontFamily="{DynamicResource FontEnMarske}" Foreground="#7FE3FF" Margin="12,8,28,0" VerticalAlignment="Center"/>
+
+                        <!-- Sub-tab Pills -->
+                        <Button AutomationProperties.AutomationId="SettingsTabGeneral"
+                                Content="画面 · 音频 · 操控"
+                                Command="{Binding SelectSettingsTabCommand}"
+                                CommandParameter="General"
+                                Margin="0,0,10,0" Padding="20,8">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource HudPillButtonStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SettingsSubTab}" Value="General">
+                                            <Setter Property="Background" Value="#CC114568"/>
+                                            <Setter Property="BorderBrush" Value="#FF73F4FF"/>
+                                            <Setter Property="Foreground" Value="White"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button AutomationProperties.AutomationId="SettingsTabHotkeys"
+                                Content="快捷键绑定 (KeyboardMD)"
+                                Command="{Binding SelectSettingsTabCommand}"
+                                CommandParameter="Hotkeys"
+                                Padding="20,8">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource HudPillButtonStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SettingsSubTab}" Value="Hotkeys">
+                                            <Setter Property="Background" Value="#CC114568"/>
+                                            <Setter Property="BorderBrush" Value="#FF73F4FF"/>
+                                            <Setter Property="Foreground" Value="White"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </StackPanel>
+                </DockPanel>
+
+                <Rectangle Grid.Row="1" Fill="#6639BEF1" Margin="4,0"/>
+
+                <!-- ==================== TAB 1: GENERAL SETTINGS ==================== -->
+                <ScrollViewer Grid.Row="2" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+                              Visibility="{Binding SettingsSubTab, Converter={StaticResource EqToVis}, ConverterParameter=General}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left Column: Display/Renderer + Phobos/Gameplay -->
+                        <StackPanel Grid.Column="0">
+                            <Border AutomationProperties.AutomationId="DisplaySettingsCard"
+                                    Background="#99091F32" BorderBrush="#5539BEF1" BorderThickness="1" Padding="22,18" Margin="6">
+                                <StackPanel>
+                                    <TextBlock Foreground="#73E5FF" FontFamily="{DynamicResource FontTitleZh}"
+                                               FontSize="{DynamicResource FontSizeSection}" Text="游戏画面与渲染器" Margin="0,0,0,12"/>
+                                    <DockPanel Margin="0,5">
+                                        <TextBlock Text="游戏分辨率" Width="175" VerticalAlignment="Center"/>
+                                        <ComboBox AutomationProperties.AutomationId="ResolutionCombo"
+                                                  ItemsSource="{Binding ResolutionPresets}"
+                                                  SelectedItem="{Binding SelectedResolution}"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,5">
+                                        <TextBlock Text="渲染器 (Renderers)" Width="175" VerticalAlignment="Center"/>
+                                        <ComboBox AutomationProperties.AutomationId="RendererCombo"
+                                                  ItemsSource="{Binding AvailableRenderers}"
+                                                  DisplayMemberPath="UIName"
+                                                  SelectedItem="{Binding SelectedRendererOption}"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,5">
+                                        <TextBlock Text="画面精细度" Width="175" VerticalAlignment="Center"/>
+                                        <ComboBox AutomationProperties.AutomationId="DetailLevelCombo"
+                                                  ItemsSource="{Binding DetailLevelOptions}"
+                                                  DisplayMemberPath="Value"
+                                                  SelectedValuePath="Key"
+                                                  SelectedValue="{Binding SelectedDetailLevel}"/>
+                                    </DockPanel>
+                                    <UniformGrid Columns="2" Margin="0,10,0,0">
+                                        <CheckBox AutomationProperties.AutomationId="WindowedModeCheck"
+                                                  Content="窗口化运行游戏" IsChecked="{Binding WindowedMode}" Margin="0,5,12,5"/>
+                                        <CheckBox AutomationProperties.AutomationId="BorderlessWindowedCheck"
+                                                  Content="无边框窗口化" IsChecked="{Binding BorderlessWindowed}" Margin="0,5,0,5"/>
+                                        <CheckBox AutomationProperties.AutomationId="BackBufferCheck"
+                                                  Content="显存后台缓冲（防卡顿）" IsChecked="{Binding BackBufferInVram}" Margin="0,5,12,5"/>
+                                        <CheckBox AutomationProperties.AutomationId="StretchMoviesCheck"
+                                                  Content="拉伸过场动画" IsChecked="{Binding StretchMovies}" Margin="0,5,0,5"/>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border AutomationProperties.AutomationId="GameplayPhobosCard"
+                                    Background="#99091F32" BorderBrush="#5539BEF1" BorderThickness="1" Padding="22,18" Margin="6">
+                                <StackPanel>
+                                    <TextBlock Foreground="#73E5FF" FontFamily="{DynamicResource FontTitleZh}"
+                                               FontSize="{DynamicResource FontSizeSection}" Text="战场操控与 Phobos 战术辅助" Margin="0,0,0,12"/>
+                                    <DockPanel Margin="0,5">
+                                        <TextBlock Text="战场滚屏速度" Width="175" VerticalAlignment="Center"/>
+                                        <ComboBox AutomationProperties.AutomationId="ScrollRateCombo"
+                                                  ItemsSource="{Binding ScrollRateOptions}"
+                                                  DisplayMemberPath="Value"
+                                                  SelectedValuePath="Key"
+                                                  SelectedValue="{Binding SelectedScrollRate}"/>
+                                    </DockPanel>
+                                    <UniformGrid Columns="2" Margin="0,10,0,0">
+                                        <CheckBox AutomationProperties.AutomationId="UnitActionLinesCheck"
+                                                  Content="显示单位行动路径线" IsChecked="{Binding UnitActionLines}" Margin="0,6,12,6"/>
+                                        <CheckBox AutomationProperties.AutomationId="ToolTipsCheck"
+                                                  Content="显示悬停提示 (ToolTips)" IsChecked="{Binding ToolTips}" Margin="0,6,0,6"/>
+                                        <CheckBox AutomationProperties.AutomationId="SidebarCameoTextCheck"
+                                                  Content="侧边栏图标文字提示" IsChecked="{Binding SidebarCameoText}" Margin="0,6,12,6"/>
+                                        <CheckBox AutomationProperties.AutomationId="ShowDesignatorRangeCheck"
+                                                  Content="显示射程/信标辅助圈" IsChecked="{Binding ShowDesignatorRange}" Margin="0,6,0,6"/>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Right Column: Audio + Launcher/Tools -->
+                        <StackPanel Grid.Column="1">
+                            <Border AutomationProperties.AutomationId="AudioSettingsCard"
+                                    Background="#99091F32" BorderBrush="#5539BEF1" BorderThickness="1" Padding="22,18" Margin="6">
+                                <StackPanel>
+                                    <TextBlock Foreground="#73E5FF" FontFamily="{DynamicResource FontTitleZh}"
+                                               FontSize="{DynamicResource FontSizeSection}" Text="游戏音频与局内配乐" Margin="0,0,0,12"/>
+                                    <DockPanel Margin="0,7">
+                                        <TextBlock Text="背景音乐音量" Width="165" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Width="64" TextAlignment="Right" VerticalAlignment="Center"
+                                                   Text="{Binding MusicVolumePercent, StringFormat={}{0}%}"/>
+                                        <Slider AutomationProperties.AutomationId="MusicVolumeSlider"
+                                                Minimum="0" Maximum="100" IsSnapToTickEnabled="True" Value="{Binding MusicVolumePercent}"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,7">
+                                        <TextBlock Text="战场音效音量" Width="165" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Width="64" TextAlignment="Right" VerticalAlignment="Center"
+                                                   Text="{Binding SoundVolumePercent, StringFormat={}{0}%}"/>
+                                        <Slider AutomationProperties.AutomationId="SoundVolumeSlider"
+                                                Minimum="0" Maximum="100" IsSnapToTickEnabled="True" Value="{Binding SoundVolumePercent}"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,7">
+                                        <TextBlock Text="单位语音音量" Width="165" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Width="64" TextAlignment="Right" VerticalAlignment="Center"
+                                                   Text="{Binding VoiceVolumePercent, StringFormat={}{0}%}"/>
+                                        <Slider AutomationProperties.AutomationId="VoiceVolumeSlider"
+                                                Minimum="0" Maximum="100" IsSnapToTickEnabled="True" Value="{Binding VoiceVolumePercent}"/>
+                                    </DockPanel>
+                                    <UniformGrid Columns="3" Margin="0,10,0,0">
+                                        <CheckBox AutomationProperties.AutomationId="InGameMusicCheck"
+                                                  Content="局内播放配乐" IsChecked="{Binding InGameMusic}" Margin="0,5,8,5"/>
+                                        <CheckBox AutomationProperties.AutomationId="ScoreRepeatCheck"
+                                                  Content="单曲循环播放" IsChecked="{Binding IsScoreRepeat}" Margin="0,5,8,5"/>
+                                        <CheckBox AutomationProperties.AutomationId="ScoreShuffleCheck"
+                                                  Content="随机播放曲目" IsChecked="{Binding IsScoreShuffle}" Margin="0,5,0,5"/>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border AutomationProperties.AutomationId="LauncherAndToolsCard"
+                                    Background="#99091F32" BorderBrush="#5539BEF1" BorderThickness="1" Padding="22,18" Margin="6">
+                                <StackPanel>
+                                    <TextBlock Foreground="#73E5FF" FontFamily="{DynamicResource FontTitleZh}"
+                                               FontSize="{DynamicResource FontSizeSection}" Text="启动器界面、联机与地图编辑器" Margin="0,0,0,12"/>
+                                    <DockPanel Margin="0,5">
+                                        <TextBlock Text="界面字体大小" Width="165" VerticalAlignment="Center"/>
+                                        <ComboBox AutomationProperties.AutomationId="UiScaleCombo"
+                                                  ItemsSource="{Binding UiScaleOptions}"
+                                                  DisplayMemberPath="Value"
+                                                  SelectedValuePath="Key"
+                                                  SelectedValue="{Binding SelectedUiScale}"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,8">
+                                        <TextBlock Text="联机昵称" Width="165" VerticalAlignment="Center"/>
+                                        <TextBox AutomationProperties.AutomationId="CnCNetNicknameBox"
+                                                 Text="{Binding CnCNetNickname, UpdateSourceTrigger=PropertyChanged}"
+                                                 MinHeight="36" ToolTip="留空将根据指挥官昵称自动生成"/>
+                                    </DockPanel>
+                                    <UniformGrid Columns="2" Margin="0,10,0,6">
+                                        <Button Content="切换全屏 / 窗口 (F11)"
+                                                Margin="0,0,8,0"
+                                                Command="{Binding ToggleLauncherFullscreenCommand}"
+                                                Style="{StaticResource HudPillButtonStyle}"/>
+                                        <Button AutomationProperties.AutomationId="LaunchMapEditorButton"
+                                                Content="启动地图编辑器 (FinalAlert)"
+                                                Margin="8,0,0,0"
+                                                Command="{Binding LaunchMapEditorCommand}"
+                                                ToolTip="{Binding MapEditorStatusHint}"
+                                                Style="{StaticResource HudPillButtonStyle}"/>
+                                    </UniformGrid>
+                                    <TextBlock AutomationProperties.AutomationId="MapEditorStatusText"
+                                               Text="{Binding MapEditorStatusHint}"
+                                               FontSize="{DynamicResource FontSizeXs}"
+                                               Foreground="#8DCBE0"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,2,0,8"/>
+                                    <UniformGrid Columns="2" Margin="0,4,0,0">
+                                        <CheckBox Content="启动器默认全屏显示" IsChecked="{Binding StartFullscreen}" Margin="0,5,10,5"/>
+                                        <CheckBox Content="启用视差背景动画" IsChecked="{Binding EnableParallax}" Margin="0,5,0,5"/>
+                                        <CheckBox Content="软件渲染兼容（老旧 Win7）" IsChecked="{Binding UseSoftwareRendering}" Margin="0,5,10,5"/>
+                                        <CheckBox Content="开局后自动关闭启动器" IsChecked="{Binding CloseAfterLaunch}"
+                                                  ToolTip="联机时客户端会隐藏并维持对战连接，游戏退出后自动恢复。" Margin="0,5,0,5"/>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+
+                <!-- ==================== TAB 2: HOTKEYS (KeyboardMD.ini) ==================== -->
+                <Grid Grid.Row="2" Margin="4,14,4,0"
+                      Visibility="{Binding SettingsSubTab, Converter={StaticResource EqToVis}, ConverterParameter=Hotkeys}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Category Bar & Search / Reset All -->
+                    <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBox AutomationProperties.AutomationId="HotkeySearchBox"
+                                     Width="210" MinHeight="36" Margin="0,0,12,0"
+                                     Text="{Binding HotkeySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="按指令名、INI 键名或按键搜索"/>
+                            <Button AutomationProperties.AutomationId="ResetAllHotkeysButton"
+                                    Content="全部恢复默认"
+                                    Margin="0,0,10,0"
+                                    Style="{StaticResource HudPillButtonStyle}"
+                                    Command="{Binding ResetAllHotkeysCommand}"/>
+                            <Button AutomationProperties.AutomationId="SaveHotkeysButton"
+                                    Content="立即写入 KeyboardMD"
+                                    Style="{StaticResource HudPillButtonStyle}"
+                                    Command="{Binding SaveHotkeysCommand}"/>
+                        </StackPanel>
+
+                        <ListBox AutomationProperties.AutomationId="HotkeyCategoryList"
+                                 ItemsSource="{Binding HotkeyCategories}"
+                                 SelectedItem="{Binding SelectedHotkeyCategory}"
+                                 Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal"/>
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                    <Setter Property="Cursor" Value="Hand"/>
+                                    <Setter Property="Foreground" Value="#A9D2E2"/>
+                                    <Setter Property="Margin" Value="0,0,8,0"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="CatTab" Background="#66081D2E" BorderBrush="#5539BEF1"
+                                                        BorderThickness="1" Padding="16,7">
+                                                    <TextBlock Text="{TemplateBinding Content}"
+                                                               FontFamily="{DynamicResource FontTitleZh}"
+                                                               FontSize="{DynamicResource FontSizeSm}"
+                                                               HorizontalAlignment="Center"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="CatTab" Property="Background" Value="#CC114568"/>
+                                                        <Setter TargetName="CatTab" Property="BorderBrush" Value="#FF73F4FF"/>
+                                                        <Setter Property="Foreground" Value="White"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="CatTab" Property="BorderBrush" Value="#CC73F4FF"/>
+                                                        <Setter Property="Foreground" Value="White"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                        </ListBox>
+                    </DockPanel>
+
+                    <!-- Two-column Hotkey List + Recorder Panel -->
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="460"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left: Command Table -->
+                        <Border Grid.Column="0" Background="#99071A2B" BorderBrush="#5539BEF1" BorderThickness="1" Margin="0,0,14,0">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="42"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <Border Grid.Row="0" Background="#CC09243A" BorderBrush="#4439BEF1" BorderThickness="0,0,0,1" Padding="18,0">
+                                    <Grid TextElement.Foreground="#8BE4FF" TextElement.FontSize="{DynamicResource FontSizeSm}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="230"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="170"/>
+                                            <ColumnDefinition Width="150"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="战术指令" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="1" Text="KeyboardMD 键名" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="2" Text="当前绑定" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="3" Text="默认按键" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </Border>
+                                <ListBox Grid.Row="1"
+                                         x:Name="HotkeyListBox"
+                                         AutomationProperties.AutomationId="HotkeyItemsList"
+                                         ItemsSource="{Binding FilteredHotkeys}"
+                                         SelectedItem="{Binding SelectedHotkeyItem}"
+                                         HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="14,7">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="230"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="170"/>
+                                                    <ColumnDefinition Width="150"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding UIName}" Foreground="White"
+                                                           FontFamily="{DynamicResource FontTitleZh}" VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding IniName}" Foreground="#82AFC0"
+                                                           FontSize="{DynamicResource FontSizeXs}" VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <Border Grid.Column="2" x:Name="KeyBadge" Background="#550E3650" BorderBrush="#8839BEF1"
+                                                        BorderThickness="1" Padding="10,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="KeyText" Text="{Binding CurrentDisplay}" Foreground="#73F4FF"
+                                                               FontSize="{DynamicResource FontSizeSm}"/>
+                                                </Border>
+                                                <TextBlock Grid.Column="3" Text="{Binding DefaultDisplay}" Foreground="#88B5C8"
+                                                           FontSize="{DynamicResource FontSizeXs}" VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                            </Grid>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding IsModified}" Value="True">
+                                                    <Setter TargetName="KeyBadge" Property="BorderBrush" Value="#CCFFC847"/>
+                                                    <Setter TargetName="KeyText" Property="Foreground" Value="#FFC847"/>
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                        </Border>
+
+                        <!-- Right: Detail & Key Recorder Card -->
+                        <Border Grid.Column="1"
+                                AutomationProperties.AutomationId="HotkeyDetailCard"
+                                Background="#99091F32" BorderBrush="#5539BEF1" BorderThickness="1" Padding="24">
+                            <StackPanel>
+                                <TextBlock Text="按键录制与冲突检查"
+                                           Foreground="#73E5FF"
+                                           FontFamily="{DynamicResource FontTitleZh}"
+                                           FontSize="{DynamicResource FontSizeSection}"/>
+                                <Rectangle Height="1" Fill="#4439BEF1" Margin="0,12,0,16"/>
+
+                                <TextBlock Text="{Binding SelectedHotkeyItem.UIName, FallbackValue='未选择指令'}"
+                                           FontFamily="{DynamicResource FontTitleZh}"
+                                           FontSize="28" Foreground="White"/>
+                                <TextBlock Text="{Binding SelectedHotkeyItem.IniName, StringFormat='INI 键名：{0}'}"
+                                           Foreground="#7FB8CC" FontSize="{DynamicResource FontSizeXs}" Margin="0,4,0,12"/>
+                                <TextBlock Text="{Binding SelectedHotkeyItem.Description}"
+                                           Foreground="#CCEAF5" FontSize="{DynamicResource FontSizeSm}"
+                                           TextWrapping="Wrap" MinHeight="48"/>
+
+                                <!-- Recorder Box -->
+                                <Border x:Name="RecorderSurface"
+                                        AutomationProperties.AutomationId="HotkeyRecorderBox"
+                                        Margin="0,18,0,14" Padding="16,18"
+                                        Background="#CC051320" BorderBrush="#8839BEF1" BorderThickness="1.5"
+                                        Focusable="True">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsRecordingHotkey}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="#FFFFC847"/>
+                                                    <Setter Property="Background" Value="#CC1B2214"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding HasHotkeyConflict}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="#FFFF5A4E"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding HotkeyRecorderPrompt}"
+                                               Foreground="#EAF9FF"
+                                               FontSize="{DynamicResource FontSizeSm}"
+                                               TextWrapping="Wrap"
+                                               HorizontalAlignment="Center"
+                                               TextAlignment="Center"/>
+                                </Border>
+
+                                <!-- Conflict Warning Banner -->
+                                <Border AutomationProperties.AutomationId="HotkeyConflictBanner"
+                                        Visibility="{Binding HotkeyConflictWarning, Converter={StaticResource NotEmptyToVis}}"
+                                        Background="#CC2E1014" BorderBrush="#FFFF5A4E" BorderThickness="1.5"
+                                        Padding="14,12" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding HotkeyConflictWarning}"
+                                                   Foreground="#FFD6D2"
+                                                   FontSize="{DynamicResource FontSizeXs}"
+                                                   TextWrapping="Wrap"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                                            <Button AutomationProperties.AutomationId="CancelConflictHotkeyButton"
+                                                    Content="放弃修改"
+                                                    Margin="0,0,10,0" Padding="14,6"
+                                                    Style="{StaticResource HudPillButtonStyle}"
+                                                    Command="{Binding CancelRecordingHotkeyCommand}"/>
+                                            <Button AutomationProperties.AutomationId="ConfirmConflictHotkeyButton"
+                                                    Content="确认替换绑定"
+                                                    Padding="14,6"
+                                                    Background="#CC5A1A1A" BorderBrush="#FFFF7A70"
+                                                    Style="{StaticResource HudPillButtonStyle}"
+                                                    Command="{Binding ConfirmConflictHotkeyCommand}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Action Buttons -->
+                                <Button AutomationProperties.AutomationId="RecordHotkeyButton"
+                                        Content="{Binding RecordButtonLabel}"
+                                        Height="46" Margin="0,4,0,10"
+                                        Click="OnRecordButtonClick"
+                                        Command="{Binding ToggleRecordHotkeyCommand}"
+                                        Style="{StaticResource HudPillButtonStyle}"/>
+
+                                <UniformGrid Columns="2" Margin="0,0,0,12">
+                                    <Button AutomationProperties.AutomationId="ClearHotkeyButton"
+                                            Content="清除此项绑定"
+                                            Height="42" Margin="0,0,6,0"
+                                            Command="{Binding ClearSelectedHotkeyCommand}"
+                                            Style="{StaticResource HudPillButtonStyle}"/>
+                                    <Button AutomationProperties.AutomationId="ResetSelectedHotkeyButton"
+                                            Content="恢复此项默认"
+                                            Height="42" Margin="6,0,0,0"
+                                            Command="{Binding ResetSelectedHotkeyCommand}"
+                                            Style="{StaticResource HudPillButtonStyle}"/>
+                                </UniformGrid>
+
+                                <TextBlock Text="说明：保存时仅更新已知热键项，完整保留 KeyboardMD.ini 中其它自定义或扩展热键。"
+                                           Foreground="#7FAEC0"
+                                           FontSize="{DynamicResource FontSizeXs}"
+                                           TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

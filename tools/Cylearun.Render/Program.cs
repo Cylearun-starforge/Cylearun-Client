@@ -97,6 +97,7 @@ internal static partial class Program
         InspectProfile(args[0]);
         InspectSupportReport(args[0]);
         InspectResourcePack(args[0]);
+        InspectGameSettings(args[0]);
     }
 
     private static void InspectMapPreview(string output)

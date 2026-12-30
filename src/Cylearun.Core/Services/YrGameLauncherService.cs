@@ -185,47 +185,158 @@ public sealed partial class YrGameLauncherService
     public static void UpdateRa2MdVideoSettings(string gameDirectory, LauncherSettings settings) =>
         UpdateGameSettings(gameDirectory, settings, isCylearun: false);
 
-    private static string ModSettingsPath(string root) =>
-        Path.Combine(root, SettingsService.IsLightCone(root) ? "RA2LC.ini" : "RA2CY.ini");
+    public sealed record ModProfileDefaults(
+        string CompatibilityRenderer,
+        int DetailLevel,
+        bool ToolTips,
+        bool SidebarCameoText,
+        bool ShowDesignatorRange,
+        int? VoiceVolumePercent,
+        bool InGameMusic,
+        bool IsScoreRepeat,
+        bool IsScoreShuffle);
 
-    private static void UpdateGameSettings(string gameDirectory, LauncherSettings settings, bool isCylearun)
+    public static ModProfileDefaults ReadModProfileDefaults(string? gameDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(gameDirectory) || !Directory.Exists(gameDirectory))
+            return new ModProfileDefaults("", 2, true, true, true, null, true, false, true);
+
+        IniDocument doc;
+        try
+        {
+            string settingsPath = ModSettingsPath(gameDirectory);
+            if (!File.Exists(settingsPath))
+                return new ModProfileDefaults("", 2, true, true, true, null, true, false, true);
+
+            doc = IniDocument.LoadFile(settingsPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return new ModProfileDefaults("", 2, true, true, true, null, true, false, true);
+        }
+        int? voicePercent = null;
+        string rawVoice = doc.GetValue("Audio", "VoiceVolume").Trim();
+        if (double.TryParse(rawVoice, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double parsedVoice))
+        {
+            voicePercent = Math.Clamp((int)Math.Round(parsedVoice * 100.0), 0, 100);
+        }
+
+        return new ModProfileDefaults(
+            CompatibilityRenderer: doc.GetValue("Compatibility", "Renderer").Trim(),
+            DetailLevel: Math.Clamp(doc.GetInt("Options", "DetailLevel", 2), 0, 2),
+            ToolTips: doc.GetBool("Options", "ToolTips", true),
+            SidebarCameoText: doc.GetBool("Options", "SidebarCameoText", true),
+            ShowDesignatorRange: doc.GetBool("Phobos", "ShowDesignatorRange", true),
+            VoiceVolumePercent: voicePercent,
+            InGameMusic: doc.GetBool("Audio", "InGameMusic", true),
+            IsScoreRepeat: doc.GetBool("Audio", "IsScoreRepeat", false),
+            IsScoreShuffle: doc.GetBool("Audio", "IsScoreShuffle", true));
+    }
+
+    public static string ModSettingsPath(string root) =>
+        Directory.Exists(root)
+            ? RendererService.ResolveModSettingsPath(root)
+            : Path.Combine(root, SettingsService.IsLightCone(root) ? "RA2LC.ini" : "RA2CY.ini");
+
+    public static void UpdateGameSettings(string gameDirectory, LauncherSettings settings, bool isCylearun = true)
     {
         var settingsPath = isCylearun ? ModSettingsPath(gameDirectory) : Path.Combine(gameDirectory, "ra2md.ini");
         var doc = File.Exists(settingsPath) ? IniDocument.LoadFile(settingsPath) : new IniDocument();
         doc.SetValue("Video", "ScreenWidth", settings.ScreenWidth);
         doc.SetValue("Video", "ScreenHeight", settings.ScreenHeight);
         doc.SetValue("Video", "StretchMovies", settings.StretchMovies, "yes", "no");
-        // The CY cnc-ddraw profile controls its own window. Enabling both paths
-        // leaves the legacy game window white even while the simulation runs.
-        var path = Path.Combine(gameDirectory, "ddraw.ini");
-        bool wrapperWindow = isCylearun && File.Exists(path) && File.Exists(Path.Combine(gameDirectory, "ddraw.dll"));
-        doc.SetValue("Video", "Video.Windowed", settings.WindowedMode && !wrapperWindow, "yes", "no");
-        doc.SetValue("Video", "NoWindowFrame", settings.BorderlessWindowed, "yes", "no");
         doc.SetValue("Video", "VideoBackBuffer", settings.BackBufferInVram, "yes", "no");
+
+        bool hasRenderersIni = isCylearun && RendererService.HasRenderersIni(gameDirectory);
+        RendererOption? appliedRenderer = null;
+        if (hasRenderersIni)
+        {
+            string previousRenderer = doc.GetValue("Compatibility", "Renderer");
+            appliedRenderer = new RendererService().ApplyRendererToFiles(
+                gameDirectory,
+                settings.Renderer,
+                previousRenderer,
+                settings.WindowedMode,
+                settings.BorderlessWindowed,
+                settings.ScreenWidth,
+                settings.ScreenHeight);
+            doc.SetValue("Compatibility", "Renderer", appliedRenderer.InternalName);
+            doc.SetValue("Video", "Video.Windowed", settings.WindowedMode && !appliedRenderer.UsesCustomWindowedOption, "yes", "no");
+            doc.SetValue("Video", "NoWindowFrame", settings.BorderlessWindowed && !appliedRenderer.UsesCustomBorderlessOption, "yes", "no");
+        }
+        else
+        {
+            // The CY cnc-ddraw profile controls its own window. Enabling both paths
+            // leaves the legacy game window white even while the simulation runs.
+            var ddrawIniPath = Path.Combine(gameDirectory, "ddraw.ini");
+            bool wrapperWindow = isCylearun && File.Exists(ddrawIniPath) && File.Exists(Path.Combine(gameDirectory, "ddraw.dll"));
+            doc.SetValue("Video", "Video.Windowed", settings.WindowedMode && !wrapperWindow, "yes", "no");
+            doc.SetValue("Video", "NoWindowFrame", settings.BorderlessWindowed, "yes", "no");
+            if (isCylearun && !string.IsNullOrWhiteSpace(settings.Renderer) &&
+                (!doc.ContainsSection("Compatibility") || !string.Equals(settings.Renderer, "CNC-DDraw", StringComparison.Ordinal)))
+            {
+                doc.SetValue("Compatibility", "Renderer", settings.Renderer);
+            }
+        }
 
         static string Volume(int percent) => (Math.Clamp(percent, 0, 100) / 100.0)
             .ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
 
         doc.SetValue("Audio", "ScoreVolume", Volume(settings.MusicVolumePercent));
         doc.SetValue("Audio", "SoundVolume", Volume(settings.SoundVolumePercent));
-        doc.SetValue("Audio", "VoiceVolume", Volume(settings.SoundVolumePercent));
+        if (isCylearun)
+        {
+            if (settings.VoiceVolumePercent.HasValue)
+                doc.SetValue("Audio", "VoiceVolume", Volume(settings.VoiceVolumePercent.Value));
+            else if (string.IsNullOrWhiteSpace(doc.GetValue("Audio", "VoiceVolume")))
+                doc.SetValue("Audio", "VoiceVolume", Volume(settings.SoundVolumePercent));
+
+            if (settings.InGameMusic.HasValue)
+                doc.SetValue("Audio", "InGameMusic", settings.InGameMusic.Value, "yes", "no");
+            if (settings.IsScoreRepeat.HasValue)
+                doc.SetValue("Audio", "IsScoreRepeat", settings.IsScoreRepeat.Value, "yes", "no");
+            if (settings.IsScoreShuffle.HasValue)
+                doc.SetValue("Audio", "IsScoreShuffle", settings.IsScoreShuffle.Value, "True", "False");
+        }
+        else
+        {
+            doc.SetValue("Audio", "VoiceVolume", Volume(settings.VoiceVolumePercent ?? settings.SoundVolumePercent));
+            doc.SetValue("Audio", "IsScoreShuffle", settings.IsScoreShuffle ?? true, "yes", "no");
+        }
+
         doc.SetValue("Options", "ScrollRate", Math.Clamp(settings.ScrollRate, 0, 6));
         doc.SetValue("Options", "UnitActionLines", settings.UnitActionLines, "yes", "no");
-        if (!isCylearun)
+        if (isCylearun)
+        {
+            if (settings.DetailLevel.HasValue)
+                doc.SetValue("Options", "DetailLevel", Math.Clamp(settings.DetailLevel.Value, 0, 2));
+            if (settings.ToolTips.HasValue)
+                doc.SetValue("Options", "ToolTips", settings.ToolTips.Value, "True", "False");
+            if (settings.SidebarCameoText.HasValue)
+                doc.SetValue("Options", "SidebarCameoText", settings.SidebarCameoText.Value, "yes", "no");
+            if (settings.ShowDesignatorRange.HasValue)
+                doc.SetValue("Phobos", "ShowDesignatorRange", settings.ShowDesignatorRange.Value, "True", "False");
+        }
+        else
         {
             doc.SetValue("Options", "Renderer", settings.Renderer);
-            doc.SetValue("Options", "DetailLevel", 2);
-            doc.SetValue("Audio", "IsScoreShuffle", "yes");
+            doc.SetValue("Options", "DetailLevel", Math.Clamp(settings.DetailLevel ?? 2, 0, 2));
         }
+
         doc.SaveFile(settingsPath);
 
-        if (!File.Exists(path)) return;
-        var wrapper = IniDocument.LoadFile(path);
+        if (hasRenderersIni) return;
+        var legacyWrapperPath = isCylearun && Directory.Exists(gameDirectory)
+            ? GamePathGuard.ResolveSafeChildPath(gameDirectory, "ddraw.ini", singleFileNameOnly: true)
+            : Path.Combine(gameDirectory, "ddraw.ini");
+        if (!File.Exists(legacyWrapperPath)) return;
+        var wrapper = IniDocument.LoadFile(legacyWrapperPath);
         wrapper.SetValue("ddraw", "width", settings.ScreenWidth);
         wrapper.SetValue("ddraw", "height", settings.ScreenHeight);
         wrapper.SetValue("ddraw", "windowed", settings.WindowedMode, "true", "false");
         wrapper.SetValue("ddraw", "border", !settings.BorderlessWindowed, "true", "false");
-        wrapper.SaveFile(path);
+        wrapper.SaveFile(legacyWrapperPath);
     }
 
     private static LaunchCommandInfo MakeInfo(string exePath, string args, string workDir, GameLaunchMethod method) =>
