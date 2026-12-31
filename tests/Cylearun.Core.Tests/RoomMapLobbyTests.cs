@@ -2107,14 +2107,29 @@ GameModes=标准对决-传统");
             await refresh;
             var tunnel = _guest.Tunnels.Single();
 
-            // 1. Legacy CY dropdown values 1000000 credits / 20 units (docs/0.4.0-xna.md:61) must be rejected by R2 rooms.
+            // 1. Legacy CY dropdown values 1000000 credits / 20 units (docs/0.4.0-xna.md:61) must be rejected by R2 rooms,
+            //    BOTH when passed as effective 1000000/20 AND when disguised as raw 10000/0 with LegacyMode's RuleHash!
             _host.LocalMap = legacyMap;
             var legacyOpts = legacyMap.ApplyForcedOptions(new GameMatchOptions { GameMode = "LegacyMode", NavalCombat = true }, network: true);
             Assert.AreEqual(1000000, legacyOpts.Credits);
             Assert.AreEqual(20, legacyOpts.UnitCount);
-            legacyOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, legacyMap, legacyOpts with { RuleHash = "" }, network: true).Hash;
+            string legacyHash = MatchRuleFiles.Load(dir.FullName, legacyMap, legacyOpts with { RuleHash = "" }, network: true).Hash;
+            legacyOpts.RuleHash = legacyHash;
             await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
                 _host.CreateRoomAsync("LegacyRejected", 2, null, tunnel, legacyMap.DisplayName, Sha1Of(legacyMap), legacyOpts, Token));
+
+            var disguisedLegacyOpts = new GameMatchOptions
+            {
+                GameMode = "LegacyMode",
+                Credits = 10000,
+                UnitCount = 0,
+                NavalCombat = true,
+                RuleHash = legacyHash
+            };
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                _host.CreateRoomAsync("DisguisedLegacyRejected", 2, null, tunnel, legacyMap.DisplayName, Sha1Of(legacyMap), disguisedLegacyOpts, Token));
+            Assert.ThrowsException<InvalidOperationException>(() =>
+                MatchRuleFiles.Load(dir.FullName, legacyMap, disguisedLegacyOpts, network: true));
 
             // 2. Direct lock Credits=5000 / UnitCount=0 is accepted on host, preserved across guest initial sync (before VerifiedMap exists),
             //    and passes RoomReadinessProbe + ToggleReadyAsync once verified against DirectLock.
@@ -2173,6 +2188,24 @@ GameModes=标准对决-传统");
                 Assert.ThrowsException<InvalidOperationException>(() =>
                     MatchRuleFiles.Load(dir.FullName, plainMap, afterForged.MatchOptions!, network: true));
             }
+
+            // Also verify guest rejects a forged wire packet for LegacyDropdown carrying raw Credits=10000/UnitCount=0 + legacyHash before Ready!
+            var forgedLegacy = DecodeState(validPlainWire);
+            forgedLegacy.Revision = 12;
+            forgedLegacy.Map = legacyMap.DisplayName;
+            forgedLegacy.MapSha1 = Convert.FromHexString(Sha1Of(legacyMap));
+            forgedLegacy.Mode = "LegacyMode";
+            forgedLegacy.Rules!.Credits = 10000;
+            forgedLegacy.Rules.UnitCount = 0;
+            forgedLegacy.Rules.RuleHash = Convert.FromHexString(legacyHash);
+            string forgedLegacyB64 = Convert.ToBase64String(MessagePackSerializer.Serialize(
+                forgedLegacy, MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray)));
+            await DeliverState($"NOTICE {chan} :\u0001LCMP {forgedLegacyB64}\u0001");
+            var legacyMismatch = await ReadGuestNotice(guestOut, "LCREADY");
+            StringAssert.Contains(legacyMismatch, "LCREADY 0 12 0 3");
+            Assert.AreEqual(RoomReadyBlocker.RuleMismatch,
+                _guest.ActiveRoom.Slots.Single(s => s.IsLocalPlayer).ReadyBlocker);
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.ToggleReadyAsync());
 
             await _guest.LeaveActiveRoomAsync(Token);
             await _host.LeaveActiveRoomAsync(Token);

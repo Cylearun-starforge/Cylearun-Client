@@ -80,19 +80,32 @@ public sealed class MapCatalogService
         {
             var section = catalog.GetSection(key) ?? catalog.GetSection(key.Replace('\\', '/'));
             if (!indexed.Contains(key) || section == null) continue;
-            var modes = section.Get("GameModes").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            var playable = modes.Where(m => GameModeCatalog.IsValidId(m) && (IncludeTestMode || !m.Equals("测试", StringComparison.OrdinalIgnoreCase)))
-                .Distinct()
-                .Select(mode => GameModeCatalog.Read(catalog, mode, controls, section, order.GetValueOrDefault(mode, int.MaxValue))).ToArray();
-            if (playable.Length == 0) continue;
-
-            bool disableNaval = !catalog.GetBool(section.Get("ForcedOptions"), "chkNavalCombat", defaultValue: true);
-            bool isCoop = catalog.GetBool(section.Name, "IsCoopMission") || playable.Any(m => catalog.GetBool(m.Id, "IsCoopMission"));
-            var map = TryParseMapFile(file, false, new BattleMap(key, section, modes, playable, disableNaval, isCoop),
-                lightCone: lightCone, gameOptions: gameOptions);
+            var battleMap = TryCreateBattleMap(catalog, controls, order, key, section, IncludeTestMode);
+            if (battleMap == null) continue;
+            var map = TryParseMapFile(file, false, battleMap, lightCone: lightCone, gameOptions: gameOptions);
             if (map != null) maps.Add(map);
         }
         return OrderForDisplay(maps);
+    }
+
+    private static BattleMap? TryCreateBattleMap(
+        IniDocument catalog,
+        IniDocument controls,
+        Dictionary<string, int> order,
+        string key,
+        IniSection section,
+        bool includeTestMode)
+    {
+        var modes = section.Get("GameModes").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var playable = modes.Where(m => GameModeCatalog.IsValidId(m) && (includeTestMode || !m.Equals("测试", StringComparison.OrdinalIgnoreCase)))
+            .Distinct()
+            .Select(mode => GameModeCatalog.Read(catalog, mode, controls, section, order.GetValueOrDefault(mode, int.MaxValue)))
+            .ToArray();
+        if (playable.Length == 0) return null;
+
+        bool disableNaval = !catalog.GetBool(section.Get("ForcedOptions"), "chkNavalCombat", defaultValue: true);
+        bool isCoop = catalog.GetBool(section.Name, "IsCoopMission") || playable.Any(m => catalog.GetBool(m.Id, "IsCoopMission"));
+        return new BattleMap(key, section, modes, playable, disableNaval, isCoop);
     }
 
     private static string? NormalizeIndexedKey(string raw)
@@ -203,22 +216,19 @@ public sealed class MapCatalogService
                 GameMapInfo? parsed = null;
                 if (section != null)
                 {
-                    var modes = section.Get("GameModes").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-                    var playable = modes.Where(GameModeCatalog.IsValidId)
-                        .Distinct()
-                        .Select(mode => GameModeCatalog.Read(catalog, mode, controls, section, order.GetValueOrDefault(mode, int.MaxValue)))
-                        .ToArray();
-                    if (playable.Length > 0)
+                    var battleMap = TryCreateBattleMap(catalog, controls, order, key, section, includeTestMode: true);
+                    if (battleMap != null)
                     {
-                        bool disableNaval = !catalog.GetBool(section.Get("ForcedOptions"), "chkNavalCombat", defaultValue: true);
-                        bool isCoop = catalog.GetBool(section.Name, "IsCoopMission") || playable.Any(m => catalog.GetBool(m.Id, "IsCoopMission"));
-                        parsed = TryParseMapFile(file.FullName, false, new BattleMap(key, section, modes, playable, disableNaval, isCoop),
-                            lightCone: lightCone, gameOptions: gameOptions);
+                        parsed = TryParseMapFile(file.FullName, false, battleMap,
+                            lightCone: lightCone, gameOptions: gameOptions, diagnosticSoloAllowed: true);
                     }
                 }
-                parsed ??= TryParseMapFile(file.FullName, false, null, custom: true, lightCone: lightCone,
-                    customCatalog: catalog, customControls: controls, gameOptions: gameOptions,
-                    diagnosticSoloAllowed: true, diagnosticModeId: fallbackModeId);
+                else
+                {
+                    parsed = TryParseMapFile(file.FullName, false, null, custom: true, lightCone: lightCone,
+                        customCatalog: catalog, customControls: controls, gameOptions: gameOptions,
+                        diagnosticSoloAllowed: true, diagnosticModeId: fallbackModeId);
+                }
                 if (parsed != null) results.Add(parsed);
             }
             return OrderForDisplay(results);

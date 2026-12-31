@@ -21,26 +21,36 @@ public sealed class RoomRules
     {
         int directCredits = -1;
         bool hasDirectCredits = mode != null && mode.TryGetDirectCreditsLock(out directCredits, out _);
-        bool creditsAllowed = allowPendingDirectLock
-            ? options.Credits >= 0
-            : hasDirectCredits && options.RuleHash is { Length: 64 }
-                ? options.Credits == directCredits
-                : (hasDirectCredits && options.Credits == directCredits) ||
-                  (options.Credits is >= 10000 and <= 50000 &&
-                   (options.RuleHash is not { Length: 64 } || GameMatchOptions.CreditCandidates.Contains(options.Credits)));
-
         int directUnits = -1;
         bool hasDirectUnits = mode != null && mode.TryGetDirectUnitCountLock(out directUnits, out _);
-        bool unitsAllowed = allowPendingDirectLock
-            ? options.UnitCount >= 0
+
+        bool ValidCredits(int credits) => allowPendingDirectLock
+            ? credits >= 0
+            : hasDirectCredits && options.RuleHash is { Length: 64 }
+                ? credits == directCredits
+                : (hasDirectCredits && credits == directCredits) ||
+                  (credits is >= 10000 and <= 50000 &&
+                   (options.RuleHash is not { Length: 64 } || GameMatchOptions.CreditCandidates.Contains(credits)));
+
+        bool ValidUnits(int units) => allowPendingDirectLock
+            ? units >= 0
             : hasDirectUnits && options.RuleHash is { Length: 64 }
-                ? options.UnitCount == directUnits
-                : (hasDirectUnits && options.UnitCount == directUnits) ||
-                  GameMatchOptions.UnitCountCandidates.Contains(options.UnitCount);
+                ? units == directUnits
+                : (hasDirectUnits && units == directUnits) ||
+                  GameMatchOptions.UnitCountCandidates.Contains(units);
+
+        bool effectiveAllowed = true;
+        if (mode != null && !allowPendingDirectLock)
+        {
+            var effective = options.Copy();
+            mode.Apply(effective, network: true, lightCone: false);
+            effectiveAllowed = ValidCredits(effective.Credits) && ValidUnits(effective.UnitCount);
+        }
 
         if (!GameModeCatalog.IsValidId(options.GameMode) ||
-            !creditsAllowed ||
-            !unitsAllowed ||
+            !ValidCredits(options.Credits) ||
+            !ValidUnits(options.UnitCount) ||
+            !effectiveAllowed ||
             options.Fps is not (10 or 12 or 15 or 20 or 30 or 45 or 60 or 120) ||
             options.TechLevel is < 1 or > 10 ||
             !GameMatchOptions.BattleTimeCandidates.Any(t => t.Key == options.BattleTime) ||

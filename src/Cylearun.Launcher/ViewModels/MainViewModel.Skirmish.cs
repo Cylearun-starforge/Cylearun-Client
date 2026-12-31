@@ -16,6 +16,7 @@ public sealed partial class MainViewModel
 {
     private bool _skirmishRunning;
     private bool _previewMapsOnly;
+    partial void AllowDiagnosticMapWhenPreviewOnly(GameMapInfo? map, ref bool allowed);
     public IReadOnlyList<ChoiceOption<int>> SkirmishSpeeds { get; } = new ChoiceOption<int>[]
     {
         new(120, "不限速"), new(60, "快速 (60 FPS)"), new(30, "正常 (30 FPS)"),
@@ -37,7 +38,9 @@ public sealed partial class MainViewModel
         using var mission = raid ? RaidMapFile.OpenForLaunch(AllMaps, ActiveRaid) : null;
         var map = raid ? mission!.Map : SelectedMap;
         var slots = raid ? RaidSlots : SkirmishSlots;
-        if (!preview && (_previewMapsOnly || map == null))
+        bool diagnosticAllowed = false;
+        if (!raid) AllowDiagnosticMapWhenPreviewOnly(map, ref diagnosticAllowed);
+        if (!preview && ((_previewMapsOnly && !diagnosticAllowed) || map == null))
             throw new InvalidOperationException("未找到可用的遭遇战地图，请检查《虚幻》整合包。");
         if (!raid && map != null && SkirmishCapacityWarning(map) is { } warning)
             throw new InvalidOperationException(warning);

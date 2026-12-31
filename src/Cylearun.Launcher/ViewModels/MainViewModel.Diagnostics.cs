@@ -26,6 +26,11 @@ public sealed partial class MainViewModel : IDiagnosticsHost
 
     partial void OnDiagnosticMapsRefreshed() => RebuildTestScenariosCore();
 
+    partial void AllowDiagnosticMapWhenPreviewOnly(GameMapInfo? map, ref bool allowed)
+    {
+        allowed = map != null && _diagnosticMapsByKey.Values.Any(m => ReferenceEquals(m, map));
+    }
+
     public string CurrentStatusSummary
     {
         get
@@ -453,7 +458,6 @@ public sealed partial class MainViewModel : IDiagnosticsHost
             string.IsNullOrWhiteSpace(map.FilePath) || !File.Exists(map.FilePath))
             throw new FileNotFoundException("未找到所选测试地图文件，请刷新列表。");
 
-        _previewMapsOnly = false;
         string primaryMode = GameModeCatalog.DisplayName(map.Modes.FirstOrDefault() ?? GameMatchOptions.TraditionalMode);
         CommitMapChoice(map, primaryMode);
         AdjustSkirmishSlotsForDiagnosticMap(map, primaryMode);

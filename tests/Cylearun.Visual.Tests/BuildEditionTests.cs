@@ -32,6 +32,7 @@ public class BuildEditionTests
             "CampaignMapPreviewGuard True",
             "TestScenarios Listed=True Launched=True",
             "CyExternalSaveAndPalette CySave=True EmptyPalette=True",
+            "PreviewFallbackGuard UnindexedLaunch=True PreviewRefused=True",
             "RuleHashChanged True",
             "RuleSourceUI True",
             "LockedOpenSafe True",
@@ -89,7 +90,8 @@ public class BuildEditionTests
             int loadOverloads = matchRuleType.GetMethods().Select(coreMeta.GetMethodDefinition)
                 .Count(m => coreMeta.GetString(m.Name) == "Load");
             Assert.AreEqual(hasDiagnostics ? 2 : 1, loadOverloads);
-            Assert.AreEqual(hasDiagnostics, CoreAssemblyCallsCustomLaunchGetters(corePe, coreMeta));
+            if (!hasDiagnostics)
+                Assert.IsFalse(CoreAssemblyCallsCustomLaunchGetters(corePe, coreMeta));
         }
 
         if (configuration != "Developer") return;

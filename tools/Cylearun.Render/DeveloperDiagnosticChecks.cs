@@ -349,6 +349,69 @@ internal static partial class Program
             };
             bool emptyPaletteOk = vm.SkirmishSlots[0].ColorOptions.Count == 0;
 
+            // #252: In a game root with valid LC files and ONLY an unindexed Maps\Test map (no MultiMaps),
+            // launching the unindexed diagnostic map succeeds while bundled fallback previews in AllMaps remain refused!
+            string unindexedOnlyGame = Path.Combine(root, "UnindexedOnlyWorkbench");
+            Directory.CreateDirectory(Path.Combine(unindexedOnlyGame, "Maps", "Test"));
+            foreach (string lcStub in new[]
+            {
+                "Syringe.exe", "gamemd.exe", "BINKW32.dll", "Blowfish.dll", "language.mix", "langmd.mix",
+                "ra2.mix", "ra2md.mix", "Ares.dll", "Phobos.dll", "cncnet5.dll", "rename.dll",
+                "ruleslc.ini", "artlc.ini", "ailc.ini", "PatcherLoader.dll", "DynamicPatcher.dll",
+                "DynamicPatcher/Projects/Projects.sln", "DynamicPatcher/compiler.config.json", "Bin/LcData01.mix"
+            })
+            {
+                string p = Path.Combine(unindexedOnlyGame, lcStub);
+                Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+                File.WriteAllText(p, "stub");
+            }
+            File.WriteAllText(Path.Combine(unindexedOnlyGame, "Maps", "Test", "仅测试图.map"),
+                "[Basic]\r\nName=仅测试图\r\nMultiplayerOnly=yes\r\nMinPlayer=1\r\nMaxPlayer=1\r\n[Header]\r\nNumberStartingPoints=1\r\nWaypoint1=120,120\r\n");
+            Directory.CreateDirectory(Path.Combine(unindexedOnlyGame, "INI", "Game Options"));
+            File.WriteAllText(Path.Combine(unindexedOnlyGame, "INI", "Game Options", "NoSpawnPreview.ini"),
+                "[Header]\r\nSize=0,0,0,0\r\n[Preview]\r\nSize=0,0,0,0\r\n");
+
+            host.ApplyGameDirectoryOverride(unindexedOnlyGame);
+            vm.Settings.SyncVideoSettingsToRa2MdIni = false;
+            var soloDiagnostic = host.AvailableTestScenarios.Single(s => s.RelativePath.EndsWith("仅测试图.map", StringComparison.OrdinalIgnoreCase));
+            var prevSyncCtx = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            bool unindexedLaunchedOk;
+            bool previewFallbackRefused;
+            try
+            {
+                var launchTask = host.LaunchTestScenarioAsync(soloDiagnostic.Key);
+                var waitSw = Stopwatch.StartNew();
+                while (!launchTask.IsCompleted && waitSw.ElapsedMilliseconds < 4000)
+                {
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+                    Thread.Sleep(15);
+                }
+                launchTask.GetAwaiter().GetResult();
+                string unindexedSpawn = Path.Combine(unindexedOnlyGame, "spawn.ini");
+                unindexedLaunchedOk = File.Exists(unindexedSpawn);
+                File.WriteAllText(unindexedSpawn, "SENTINEL-BEFORE-FALLBACK");
+
+                vm.SelectedMap = vm.AllMaps.First();
+                vm.SkirmishSlots[1].State = SlotState.Bot;
+                vm.SkirmishSlots[1].Team = PlayerTeam.B;
+                vm.StatusMessage = "";
+                vm.StartSkirmishCommand.Execute(null);
+                var fbSw = Stopwatch.StartNew();
+                while (!vm.StartSkirmishCommand.CanExecute(null) && fbSw.ElapsedMilliseconds < 4000)
+                {
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+                    Thread.Sleep(15);
+                }
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+                previewFallbackRefused = vm.StatusMessage.Contains("未找到可用的遭遇战地图", StringComparison.Ordinal) &&
+                                         File.ReadAllText(unindexedSpawn) == "SENTINEL-BEFORE-FALLBACK";
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(prevSyncCtx);
+            }
+
             // Tab: Polygon Wireframe
             SelectTab("多边形热区");
             var wireframeCheck = VisibleParts(view).OfType<CheckBox>().Single();
@@ -404,6 +467,7 @@ internal static partial class Program
                 $"CampaignMapPreviewGuard {campaignSpawnIniOk && campaignSpawnMapGuarded}",
                 $"TestScenarios Listed={scenariosListed} Launched={scenariosLaunched}",
                 $"CyExternalSaveAndPalette CySave={cyExternalSaveRoutedOk} EmptyPalette={emptyPaletteOk}",
+                $"PreviewFallbackGuard UnindexedLaunch={unindexedLaunchedOk} PreviewRefused={previewFallbackRefused}",
                 $"RuleHashChanged {overlayHash != baseHash}",
                 $"RuleSourceUI {hasRenderedSummary && hasRenderedMapLayer && hasRenderedModeLayer && hasRenderedOverlayLayer}",
                 $"LockedOpenSafe {lockedOpenSafe}",

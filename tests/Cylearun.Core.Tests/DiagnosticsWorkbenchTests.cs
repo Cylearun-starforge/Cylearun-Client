@@ -415,18 +415,31 @@ UnitCount=2");
 ForcedSpawnIniOptions=测试Spawn
 [测试Spawn]
 GameMode=1
+[Trial]
+UIName=孤胆试炼
+ForcedOptions=TrialLocks
+[TrialLocks]
+chkCrates=true
 [Maps\Battle\Arena]
 GameModes=标准对决-传统
 [Maps\Test\testmap]
 GameModes=测试
 MinPlayers=1
 MaxPlayers=1
-Description=[1] 未入索引但有节定义的测试图");
+Description=[1] 未入索引但有节定义的测试图
+[Maps\Test\contradiction]
+GameModes=测试
+MaxPlayers=1
+[Maps\Survival\solo_trial]
+GameModes=Trial
+MinPlayers=1");
 
         Write(@"Maps\Battle\Arena.map", "[Header]\r\nWaypoint1=10,10\r\nWaypoint2=40,40\r\n");
         Write(@"Maps\Test\testmap.map", "[Basic]\r\nMinPlayer=2\r\nMaxPlayer=2\r\n[Header]\r\nNumberStartingPoints=1\r\nWaypoint1=100,100\r\n");
+        Write(@"Maps\Test\contradiction.map", "[Basic]\r\nMultiplayerOnly=yes\r\nMinPlayer=2\r\nMaxPlayer=2\r\n[Header]\r\nWaypoint1=10,10\r\nWaypoint2=40,40\r\n");
         const string soloMapBody = "[Basic]\r\nName=单人试炼\r\nMultiplayerOnly=yes\r\nMinPlayer=1\r\nMaxPlayer=1\r\n[Header]\r\nNumberStartingPoints=1\r\nWaypoint1=120,120\r\n";
         Write(@"Maps\Test\solo_wip.map", soloMapBody);
+        Write(@"Maps\Survival\solo_trial.map", soloMapBody);
         Write(@"Maps\Custom\solo_custom_rejected.map", soloMapBody);
         Write(@"Maps\Test\campaign_only.map", "[Basic]\r\nName=纯单机剧情\r\nMultiplayerOnly=no\r\n[Header]\r\nNumberStartingPoints=1\r\nWaypoint1=120,120\r\n");
 
@@ -435,7 +448,16 @@ Description=[1] 未入索引但有节定义的测试图");
         Assert.AreEqual(0, svc.LoadCustomMaps(_root).Count);
 
         var discovered = svc.LoadUnindexedDiagnosticMaps(_root, "Test", new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        // contradiction (catalog MaxPlayers=1 < Basic MinPlayer=2) must NOT fall back to generic 2-player custom map!
         CollectionAssert.AreEquivalent(new[] { "testmap", "solo_wip" }, discovered.Select(m => m.Id).ToArray());
+
+        var survivalDiscovered = svc.LoadUnindexedDiagnosticMaps(_root, "Survival", new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var soloTrial = survivalDiscovered.Single();
+        Assert.AreEqual("solo_trial", soloTrial.Id);
+        CollectionAssert.AreEqual(new[] { "Trial" }, soloTrial.Modes.ToArray());
+        Assert.AreEqual(1, soloTrial.MinPlayers);
+        Assert.AreEqual(1, soloTrial.MaxPlayers);
+        Assert.IsTrue(soloTrial.ApplyForcedOptions(new GameMatchOptions { GameMode = "Trial", Crate = false }, network: false).Crate);
 
         var sectionMap = discovered.Single(m => m.Id == "testmap");
         CollectionAssert.AreEqual(new[] { "测试" }, sectionMap.Modes.ToArray());
