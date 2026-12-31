@@ -533,7 +533,33 @@ public sealed class GameSettingsParityTests
         Assert.IsTrue(File.Exists(Path.Combine(_tempRoot, "ddraw.ini")));
         Assert.AreEqual("Reshade", IniDocument.LoadFile(Path.Combine(_tempRoot, "RA2LC.ini")).GetValue("Compatibility", "Renderer"));
 
-        // 2. Read-only RA2LC.ini -> fails and leaves Reshade files & profile untouched with no partial DxWnd install!
+        // 2. Read-only pre-existing target dxwnd.ini -> fails MID-TRANSACTION at line 240 AFTER deleting Reshade files
+        // and copying DxWnd's ddraw.dll + dxwnd.dll, exercising full RestoreBackups rollback!
+        string preExistingDxwndIni = Path.Combine(_tempRoot, "dxwnd.ini");
+        File.WriteAllText(preExistingDxwndIni, "[DxWnd]\r\nRunInWindow=False\r\n");
+        File.SetAttributes(preExistingDxwndIni, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.ThrowsException<UnauthorizedAccessException>(() =>
+                svc.ApplyRenderer(_tempRoot, "DxWnd", true, false, 1280, 720, RendererOsVersion.WIN810));
+
+            Assert.AreEqual("DLL:reshade-ddraw", File.ReadAllText(Path.Combine(_tempRoot, "ddraw.dll")));
+            Assert.AreEqual("PLAYER-PRESET", File.ReadAllText(Path.Combine(_tempRoot, "DefaultPreset.ini")));
+            Assert.IsTrue(File.Exists(Path.Combine(_tempRoot, "d3d9.dll")));
+            Assert.IsTrue(File.Exists(Path.Combine(_tempRoot, "reshade.ini")));
+            Assert.IsTrue(File.Exists(Path.Combine(_tempRoot, "ddraw.ini")));
+            Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "dxwnd.dll")));
+            Assert.AreEqual("[DxWnd]\r\nRunInWindow=False\r\n", File.ReadAllText(preExistingDxwndIni));
+            Assert.IsTrue((File.GetAttributes(preExistingDxwndIni) & FileAttributes.ReadOnly) != 0);
+            Assert.AreEqual("Reshade", IniDocument.LoadFile(Path.Combine(_tempRoot, "RA2LC.ini")).GetValue("Compatibility", "Renderer"));
+        }
+        finally
+        {
+            File.SetAttributes(preExistingDxwndIni, FileAttributes.Normal);
+            File.Delete(preExistingDxwndIni);
+        }
+
+        // 3. Read-only RA2LC.ini -> also fails cleanly without partial DxWnd install!
         string ra2LcPath = Path.Combine(_tempRoot, "RA2LC.ini");
         File.SetAttributes(ra2LcPath, FileAttributes.ReadOnly);
         try
@@ -546,12 +572,10 @@ public sealed class GameSettingsParityTests
             File.SetAttributes(ra2LcPath, FileAttributes.Normal);
         }
         Assert.AreEqual("DLL:reshade-ddraw", File.ReadAllText(Path.Combine(_tempRoot, "ddraw.dll")));
-        Assert.AreEqual("PLAYER-PRESET", File.ReadAllText(Path.Combine(_tempRoot, "DefaultPreset.ini")));
         Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "dxwnd.dll")));
-        Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "dxwnd.ini")));
         Assert.AreEqual("Reshade", IniDocument.LoadFile(ra2LcPath).GetValue("Compatibility", "Renderer"));
 
-        // 3. Missing ConfigFileName template when destination ddraw.ini is absent -> fails instead of silently skipping config!
+        // 4. Missing ConfigFileName template when destination ddraw.ini is absent -> fails instead of silently skipping config!
         svc.ApplyRenderer(_tempRoot, "Default", false, false, 1280, 720, RendererOsVersion.WIN810);
         Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "ddraw.ini")));
         File.Delete(Path.Combine(_tempRoot, "Resources", "Compatibility", "Configs", "ddraw-gdi.ini"));
@@ -574,18 +598,57 @@ public sealed class GameSettingsParityTests
         Assert.AreEqual("VANILLA-UNTOUCHED", File.ReadAllText(Path.Combine(_tempRoot, "ra2md.ini")));
         Assert.AreEqual("1366", IniDocument.LoadFile(Path.Combine(_tempRoot, "RA2CY.ini")).GetValue("Video", "ScreenWidth"));
 
-        // Invalid wrapper target (ddraw.ini colliding with a directory) throws InvalidOperationException BEFORE modifying RA2CY.ini or spawn files!
+        // Directory named RA2LC.ini in an LC root must return safe defaults from ReadModProfileDefaults (never throw on startup!)
+        string dirCollisionRoot = Directory.CreateDirectory(Path.Combine(_tempRoot, "DirCollisionLC")).FullName;
+        File.WriteAllText(Path.Combine(dirCollisionRoot, "ruleslc.ini"), "[General]");
+        Directory.CreateDirectory(Path.Combine(dirCollisionRoot, "RA2LC.ini"));
+        var safeDefaults = YrGameLauncherService.ReadModProfileDefaults(dirCollisionRoot);
+        Assert.AreEqual(2, safeDefaults.DetailLevel);
+
+        // Exercise actual LaunchSkirmish AND Launch (ExecuteLaunch) with invalid wrapper (ddraw.ini directory):
+        // must fail BEFORE overwriting existing spawn.ini, spawnmap.ini, or RA2CY.ini!
+        SeedMinimalPlayableCyRoot(_tempRoot);
+        string mapPath = Path.Combine(_tempRoot, "Maps", "arena.map");
+        Directory.CreateDirectory(Path.GetDirectoryName(mapPath)!);
+        File.WriteAllText(mapPath, "[Basic]\r\nName=Arena\r\n[Map]\r\nSize=0,0,50,50\r\n[Waypoints]\r\n0=12012\r\n1=14014\r\n");
+        var parsedMap = new MapCatalogService().TryParseMapFile(mapPath)!;
+
         string ra2CyBefore = File.ReadAllText(Path.Combine(_tempRoot, "RA2CY.ini"));
         File.WriteAllText(Path.Combine(_tempRoot, "spawn.ini"), "ORIGINAL-SPAWN");
         File.WriteAllText(Path.Combine(_tempRoot, "spawnmap.ini"), "ORIGINAL-MAP");
         Directory.CreateDirectory(Path.Combine(_tempRoot, "ddraw.ini"));
         settings.ScreenWidth = 1920;
 
+        var launcher = new YrGameLauncherService();
+        var spawnDoc = IniDocument.Parse("[Settings]\r\nScenario=spawnmap.ini\r\nAlliesAllowed=True\r\n");
         Assert.ThrowsException<InvalidOperationException>(() =>
-            YrGameLauncherService.UpdateGameSettings(_tempRoot, settings, isCylearun: true));
+            launcher.LaunchSkirmish(spawnDoc, settings, parsedMap));
         Assert.AreEqual(ra2CyBefore, File.ReadAllText(Path.Combine(_tempRoot, "RA2CY.ini")));
         Assert.AreEqual("ORIGINAL-SPAWN", File.ReadAllText(Path.Combine(_tempRoot, "spawn.ini")));
         Assert.AreEqual("ORIGINAL-MAP", File.ReadAllText(Path.Combine(_tempRoot, "spawnmap.ini")));
+
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            launcher.Launch(spawnDoc, settings, sourceMapPath: mapPath));
+        Assert.AreEqual(ra2CyBefore, File.ReadAllText(Path.Combine(_tempRoot, "RA2CY.ini")));
+        Assert.AreEqual("ORIGINAL-SPAWN", File.ReadAllText(Path.Combine(_tempRoot, "spawn.ini")));
+        Assert.AreEqual("ORIGINAL-MAP", File.ReadAllText(Path.Combine(_tempRoot, "spawnmap.ini")));
+    }
+
+    private static void SeedMinimalPlayableCyRoot(string root)
+    {
+        string[] requiredFiles =
+        {
+            "Syringe.exe", "gamemd.exe", "BINKW32.dll", "Blowfish.dll", "language.mix", "langmd.mix",
+            "ra2.mix", "ra2md.mix", "Ares.dll", "Phobos.dll", "cncnet5.dll", "rename.dll",
+            "Ladder.dll", "rulescy.ini", "artcy.ini"
+        };
+        foreach (string f in requiredFiles)
+        {
+            string p = Path.Combine(root, f);
+            if (!File.Exists(p)) File.WriteAllText(p, "stub");
+        }
+        string binDir = Directory.CreateDirectory(Path.Combine(root, "Bin")).FullName;
+        File.WriteAllText(Path.Combine(binDir, "CyData01.mix"), "stub");
     }
 
     private static void SeedRenderersFixture(string gameRoot)

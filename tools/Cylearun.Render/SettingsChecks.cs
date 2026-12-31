@@ -245,13 +245,12 @@ internal static partial class Program
         string badGame = Directory.CreateDirectory(Path.Combine(badInstall, "Game")).FullName;
         string badRes = Directory.CreateDirectory(Path.Combine(badGame, "Resources")).FullName;
         File.WriteAllText(Path.Combine(badGame, "ruleslc.ini"), "[General]");
-        // Missing [Renderers] section, read-only RA2LC.ini, and escaping MapEditorExePath & KeyboardINI!
+        // Missing [Renderers] section, RA2LC.ini colliding with a DIRECTORY (exercises startup InvalidDataException/InvalidOperationException guard!),
+        // and escaping MapEditorExePath & KeyboardINI!
         File.WriteAllText(Path.Combine(badRes, "Renderers.ini"), "[BrokenSection]\r\nFoo=Bar\r\n");
         File.WriteAllText(Path.Combine(badRes, "ClientDefinitions.ini"),
             "[Settings]\r\nKeyboardINI=..\\escape_kb.ini\r\nMapEditorExePath=..\\escape.bat\r\n");
-        string badRa2Lc = Path.Combine(badGame, "RA2LC.ini");
-        File.WriteAllText(badRa2Lc, "[Options]\r\nDetailLevel=2\r\n");
-        File.SetAttributes(badRa2Lc, FileAttributes.ReadOnly);
+        Directory.CreateDirectory(Path.Combine(badGame, "RA2LC.ini"));
 
         var svc = new SettingsService(Path.Combine(badInstall, "settings.toml"), badInstall);
         var badVm = new MainViewModel(offline: true, settingsService: svc);
@@ -266,7 +265,6 @@ internal static partial class Program
         }
         finally
         {
-            File.SetAttributes(badRa2Lc, FileAttributes.Normal);
             badVm.Shutdown();
         }
     }

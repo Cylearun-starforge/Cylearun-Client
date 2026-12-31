@@ -210,13 +210,14 @@ public sealed partial class YrGameLauncherService
         IniDocument doc;
         try
         {
-            string settingsPath = ModSettingsPath(gameDirectory);
+            string settingsPath = RendererService.ResolveModSettingsPath(gameDirectory);
             if (!File.Exists(settingsPath))
                 return ModProfileDefaults.Default;
 
             doc = IniDocument.LoadFile(settingsPath);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+                                       or UnauthorizedAccessException or ArgumentException)
         {
             return ModProfileDefaults.Default;
         }
@@ -278,7 +279,20 @@ public sealed partial class YrGameLauncherService
 
     public static void UpdateGameSettings(string gameDirectory, LauncherSettings settings, bool isCylearun = true)
     {
-        string settingsPath = isCylearun ? ModSettingsPath(gameDirectory) : Path.Combine(gameDirectory, "ra2md.ini");
+        string settingsPath;
+        try
+        {
+            settingsPath = isCylearun
+                ? ModSettingsPath(gameDirectory)
+                : Directory.Exists(gameDirectory)
+                    ? GamePathGuard.ResolveSafeChildPath(gameDirectory, "ra2md.ini", singleFileNameOnly: true)
+                    : Path.Combine(gameDirectory, "ra2md.ini");
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new InvalidOperationException(ex.Message, ex);
+        }
+
         RendererService.EnsureWritableTargetIfPresent(settingsPath);
 
         var doc = File.Exists(settingsPath) ? IniDocument.LoadFile(settingsPath) : new IniDocument();
@@ -303,7 +317,7 @@ public sealed partial class YrGameLauncherService
             }
             else
             {
-                wrapperPath = isCylearun && Directory.Exists(gameDirectory)
+                wrapperPath = Directory.Exists(gameDirectory)
                     ? GamePathGuard.ResolveSafeChildPath(gameDirectory, "ddraw.ini", singleFileNameOnly: true)
                     : Path.Combine(gameDirectory, "ddraw.ini");
             }

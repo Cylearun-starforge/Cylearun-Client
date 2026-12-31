@@ -523,9 +523,10 @@ public sealed partial class MainViewModel
                 }
                 return;
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+                                           or UnauthorizedAccessException or ArgumentException)
             {
-                // Fall back to static options below if Renderers.ini is malformed or unsafe.
+                // Fall back to static options below if Renderers.ini or profile path is malformed or unsafe.
             }
         }
 
@@ -557,7 +558,8 @@ public sealed partial class MainViewModel
             IsMapEditorAvailable = inspection.IsConfigured && inspection.ExecutableExists;
             MapEditorStatusHint = inspection.StatusMessage;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+                                       or UnauthorizedAccessException or ArgumentException)
         {
             IsMapEditorAvailable = false;
             MapEditorStatusHint = ex.Message;
@@ -574,7 +576,8 @@ public sealed partial class MainViewModel
                 ? _keyboardService.Load(gameDir)
                 : _keyboardService.CreatePreviewSession();
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+                                       or UnauthorizedAccessException or ArgumentException)
         {
             _hotkeySession = _keyboardService.CreatePreviewSession();
             StatusMessage = ex.Message;
