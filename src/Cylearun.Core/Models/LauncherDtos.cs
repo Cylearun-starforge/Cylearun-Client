@@ -100,6 +100,16 @@ public sealed class LauncherSettings
     public bool StretchMovies { get; set; } = true;
     public string Renderer { get; set; } = "CNC-DDraw";
 
+    // LC / CY extended game settings synced to RA2LC.ini / RA2CY.ini
+    public int? VoiceVolumePercent { get; set; }
+    public bool? InGameMusic { get; set; }
+    public bool? IsScoreRepeat { get; set; }
+    public bool? IsScoreShuffle { get; set; }
+    public int? DetailLevel { get; set; }
+    public bool? ToolTips { get; set; }
+    public bool? SidebarCameoText { get; set; }
+    public bool? ShowDesignatorRange { get; set; }
+
     // Launcher UI & Win7 compatibility
     public bool UseSoftwareRendering { get; set; }
     public bool StartFullscreen { get; set; }
