@@ -115,9 +115,9 @@ public sealed partial class MainViewModel
     // games keep the room open, and failures need the launcher to display them.
     public async Task<bool> CompleteMatchAsync(Task<MatchConclusion> completion, MatchContext match)
     {
-        var window = Application.Current.MainWindow;
+        var window = Application.Current?.MainWindow;
         bool closeLauncher = false;
-        window.Hide();
+        window?.Hide();
         try
         {
             var conclusion = await completion;
@@ -127,7 +127,7 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            if (!closeLauncher && !window.IsVisible && !window.Dispatcher.HasShutdownStarted)
+            if (window != null && !closeLauncher && !window.IsVisible && !window.Dispatcher.HasShutdownStarted)
             {
                 window.Show();
                 if (window.ShowActivated) window.Activate();

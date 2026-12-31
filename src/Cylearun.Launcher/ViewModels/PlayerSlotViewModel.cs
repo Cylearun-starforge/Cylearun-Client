@@ -89,7 +89,6 @@ public sealed class PlayerSlotViewModel : ObservableObject
     private GameOptionsCatalog ActiveOptions => _gameOptions ?? FactionCatalog.Load(null, LightCone);
     private GameModeDefinition? _activeMode;
     private HashSet<int> _disallowedSides = new();
-    private HashSet<int> _disallowedColorPositions = new();
     private bool _botsAllowed = true;
     public bool BotsAllowed
     {
@@ -131,16 +130,8 @@ public sealed class PlayerSlotViewModel : ObservableObject
         ?? YrColorPalette.Get(ColorIndex).Hex;
     public string ColorHint => IsRoomSlot && !Model.IsHost && Model.IsLocalPlayer
         ? "选择未占用的颜色" : LocalSlots == null ? "选择颜色" : "选择颜色，选中已用颜色时双方会交换颜色";
-    public IReadOnlyList<YrColorPalette.ColorOption> ColorOptions
-    {
-        get
-        {
-            var all = ActiveOptions.Colors;
-            if (_disallowedColorPositions.Count == 0) return all;
-            var filtered = all.Where((_, pos) => !_disallowedColorPositions.Contains(pos)).ToArray();
-            return filtered.Length > 0 ? filtered : all;
-        }
-    }
+    public IReadOnlyList<YrColorPalette.ColorOption> ColorOptions =>
+        ActiveOptions.GetAllowedColors(_activeMode);
 
     public static int AvailableColor(IReadOnlyList<PlayerSlotViewModel> slots, int preferred)
     {
@@ -321,9 +312,6 @@ public sealed class PlayerSlotViewModel : ObservableObject
         var rawDisallowed = IsHuman ? mode?.DisallowedHumanPlayerSides : mode?.DisallowedComputerPlayerSides;
         _disallowedSides = rawDisallowed != null
             ? rawDisallowed.Where(i => i >= 0 && i < options.Sides.Count).ToHashSet()
-            : new HashSet<int>();
-        _disallowedColorPositions = mode?.DisallowedPlayerColors != null
-            ? mode.DisallowedPlayerColors.Where(i => i >= 0 && i < options.Colors.Count).ToHashSet()
             : new HashSet<int>();
         BotsAllowed = mode?.HumanPlayersOnly != true;
         ForcedCoopTeam = mode?.IsCoop == true;

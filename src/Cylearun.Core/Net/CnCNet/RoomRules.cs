@@ -17,12 +17,19 @@ public sealed class RoomRules
     [Key(5)] public int TechLevel { get; set; }
     [Key(6)] public byte[] RuleHash { get; set; } = Array.Empty<byte>();
 
-    internal static void Validate(GameMatchOptions options)
+    internal static void Validate(GameMatchOptions options, GameModeDefinition? mode = null, bool allowForcedRange = false)
     {
+        bool creditsAllowed = (allowForcedRange && options.Credits >= 0) ||
+            (mode != null && mode.IsLockedCreditsValue(options.Credits)) ||
+            (options.Credits is >= 10000 and <= 50000 &&
+             (options.RuleHash is not { Length: 64 } || GameMatchOptions.CreditCandidates.Contains(options.Credits)));
+        bool unitsAllowed = (allowForcedRange && options.UnitCount >= 0) ||
+            (mode != null && mode.IsLockedUnitCountValue(options.UnitCount)) ||
+            GameMatchOptions.UnitCountCandidates.Contains(options.UnitCount);
+
         if (!GameModeCatalog.IsValidId(options.GameMode) ||
-            options.Credits is < 10000 or > 50000 ||
-            (options.RuleHash is { Length: 64 } && !GameMatchOptions.CreditCandidates.Contains(options.Credits)) ||
-            !GameMatchOptions.UnitCountCandidates.Contains(options.UnitCount) ||
+            !creditsAllowed ||
+            !unitsAllowed ||
             options.Fps is not (10 or 12 or 15 or 20 or 30 or 45 or 60 or 120) ||
             options.TechLevel is < 1 or > 10 ||
             !GameMatchOptions.BattleTimeCandidates.Any(t => t.Key == options.BattleTime) ||

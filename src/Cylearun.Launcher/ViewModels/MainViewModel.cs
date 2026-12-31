@@ -52,6 +52,7 @@ public sealed class WatchlistItem
 public sealed partial class MainViewModel : ObservableObject
 {
     partial void AttachDiagnosticsHooks();
+    partial void OnDiagnosticMapsRefreshed();
 
     private readonly SettingsService _settingsService;
     private readonly MapCatalogService _mapService = new();
@@ -1162,6 +1163,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (CampaignSubPage == CampaignSubPage.FanMissions) RefreshFanMissionAvailability();
         else if (CampaignSubPage != CampaignSubPage.Hub) RefreshInstalledCampaigns();
         SyncGameSettingsDirectoryIfChanged();
+        OnDiagnosticMapsRefreshed();
     }
 
     private int _mapRefreshGeneration;

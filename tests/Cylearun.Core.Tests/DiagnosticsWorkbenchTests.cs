@@ -312,6 +312,100 @@ CustomIniPath=INI\Map Code\DoesNotExist.ini");
     }
 
     [TestMethod]
+    public void QuerySourceAndApplyForcedOptionsTrackExactMapVsModeLockProvenanceAndDirectCreditsUnitCountLocks()
+    {
+        Write("ruleslc.ini", "[General]\r\n");
+        Write(@"INI\LightConeMaps.ini", @"[MultiMaps]
+1=Maps\Battle\锁编队岛
+2=Maps\Battle\标准竞技场
+[标准对决-传统]
+ForcedOptions=TradModeLocks
+ForcedSpawnIniOptions=TradModeSpawn
+[TradModeLocks]
+chkCrates=true
+chkShortGame=true
+[TradModeSpawn]
+Credits=25000
+[TeamlessMode]
+ForceNoTeams=true
+ForcedSpawnIniOptions=TeamlessSpawn
+[TeamlessSpawn]
+Credits=30000
+UnitCount=4
+[Maps\Battle\锁编队岛]
+GameModes=标准对决-传统,TeamlessMode
+ForceNoTeams=true
+Credits=5000
+UnitCount=0
+[Maps\Battle\标准竞技场]
+GameModes=标准对决-传统,TeamlessMode");
+
+        Write(@"Maps\Battle\锁编队岛.map", "[Header]\r\nWaypoint1=10,10\r\nWaypoint2=40,40\r\n[Basic]\r\nName=锁编队岛\r\n");
+        Write(@"Maps\Battle\标准竞技场.map", "[Header]\r\nWaypoint1=10,10\r\nWaypoint2=40,40\r\n[Basic]\r\nName=标准竞技场\r\n");
+        Write(@"Maps\Custom\自订生存.map", @"[Basic]
+Name=自订生存
+MultiplayerOnly=1
+ForceNoTeams=true
+[Header]
+Waypoint1=15,25
+Waypoint2=55,65
+[ForcedOptions]
+chkCrates=false
+[ForcedSpawnIniOptions]
+Credits=6500
+UnitCount=2");
+
+        var catalogService = new MapCatalogService();
+        var customMap = catalogService.LoadCustomMaps(_root).Single();
+        var customEffective = customMap.ApplyForcedOptions(new GameMatchOptions { Credits = 15000, UnitCount = 7 }, network: false);
+        Assert.IsFalse(customEffective.Crate);
+        Assert.IsTrue(customEffective.FastGame);
+        Assert.AreEqual(6500, customEffective.Credits);
+        Assert.AreEqual(2, customEffective.UnitCount);
+
+        var customTrace = MatchRuleFiles.QuerySource(_root, customMap, new GameMatchOptions { NavalCombat = true },
+            network: false, "Basic", "Name");
+        Assert.IsNotNull(customTrace.LockedOptions);
+        StringAssert.Contains(customTrace.LockedOptions["chkCrates"], "地图 自订生存");
+        StringAssert.Contains(customTrace.LockedOptions["chkCrates"], "false");
+        StringAssert.Contains(customTrace.LockedOptions["chkShortGame"], "模式 标准对决-传统");
+        StringAssert.Contains(customTrace.LockedOptions["ForceNoTeams"], "地图 自订生存");
+        StringAssert.Contains(customTrace.LockedOptions["Credits"], "地图 自订生存");
+        StringAssert.Contains(customTrace.LockedOptions["Credits"], "6500");
+        StringAssert.Contains(customTrace.LockedOptions["UnitCount"], "地图 自订生存");
+        StringAssert.Contains(customTrace.LockedOptions["UnitCount"], "2");
+
+        var officialMaps = catalogService.LoadSkirmishMaps(_root);
+        var mapLocked = officialMaps.Single(m => m.Id == "锁编队岛");
+        var mapLockedEffective = mapLocked.ApplyForcedOptions(new GameMatchOptions { Credits = 20000, UnitCount = 5 }, network: false);
+        Assert.AreEqual(5000, mapLockedEffective.Credits);
+        Assert.AreEqual(0, mapLockedEffective.UnitCount);
+
+        var mapLockedTrace = MatchRuleFiles.QuerySource(_root, mapLocked, new GameMatchOptions { NavalCombat = true },
+            network: true, "Basic", "Name");
+        Assert.IsNotNull(mapLockedTrace.LockedOptions);
+        StringAssert.Contains(mapLockedTrace.LockedOptions["ForceNoTeams"], "地图 锁编队岛");
+        StringAssert.Contains(mapLockedTrace.LockedOptions["Credits"], "地图 锁编队岛");
+        StringAssert.Contains(mapLockedTrace.LockedOptions["Credits"], "5000");
+        StringAssert.Contains(mapLockedTrace.LockedOptions["UnitCount"], "地图 锁编队岛");
+        StringAssert.Contains(mapLockedTrace.LockedOptions["UnitCount"], "0");
+
+        var modeLocked = officialMaps.Single(m => m.Id == "标准竞技场");
+        var modeOpts = new GameMatchOptions { GameMode = "TeamlessMode", Credits = 10000, UnitCount = 1, NavalCombat = true };
+        var modeLockedEffective = modeLocked.ApplyForcedOptions(modeOpts, network: true);
+        Assert.AreEqual(30000, modeLockedEffective.Credits);
+        Assert.AreEqual(4, modeLockedEffective.UnitCount);
+
+        var modeLockedTrace = MatchRuleFiles.QuerySource(_root, modeLocked, modeOpts, network: true, "Basic", "Name");
+        Assert.IsNotNull(modeLockedTrace.LockedOptions);
+        StringAssert.Contains(modeLockedTrace.LockedOptions["ForceNoTeams"], "模式 TeamlessMode");
+        StringAssert.Contains(modeLockedTrace.LockedOptions["Credits"], "模式 TeamlessMode");
+        StringAssert.Contains(modeLockedTrace.LockedOptions["Credits"], "30000");
+        StringAssert.Contains(modeLockedTrace.LockedOptions["UnitCount"], "模式 TeamlessMode");
+        StringAssert.Contains(modeLockedTrace.LockedOptions["UnitCount"], "4");
+    }
+
+    [TestMethod]
     public void LauncherSkirmishAppliesDiagnosticOverlaysHookIntoSpawnMapAndRuleHash()
     {
         Write(@"INI\Game Options\ConYard Start.ini", "[Americans]\r\nStartInMultiplayer.WithConst=yes\r\n");

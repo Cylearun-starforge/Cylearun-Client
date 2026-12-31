@@ -114,13 +114,77 @@ public sealed class SkirmishLaunchTests
         settings.CustomExecutable = "Example.exe";
         settings.CustomArguments = "-fixture";
         var command = _launcher.ResolveSkirmishCommand(settings);
+        var direct = _launcher.ResolveLaunchCommand(_root, settings);
+        var calledMethods = ReadCalledMethodNames(typeof(YrGameLauncherService)
+            .GetMethod(nameof(YrGameLauncherService.ResolveLaunchCommand))!);
 #if DEBUG || DEVELOPER
         Assert.AreEqual(InGame("Example.exe"), command.ExecutablePath);
         Assert.AreEqual("-fixture", command.Arguments);
+        Assert.AreEqual(GameLaunchMethod.Custom, direct.ResolvedMethod);
+        CollectionAssert.Contains(calledMethods, "get_CustomExecutable");
+        CollectionAssert.Contains(calledMethods, "get_CustomArguments");
 #else
         Assert.AreEqual(InGame("Syringe.exe"), command.ExecutablePath);
         StringAssert.Contains(command.Arguments, "-SPEEDCONTROL -LOG");
+        Assert.AreNotEqual(GameLaunchMethod.Custom, direct.ResolvedMethod);
+        CollectionAssert.DoesNotContain(calledMethods, "get_CustomExecutable");
+        CollectionAssert.DoesNotContain(calledMethods, "get_CustomArguments");
 #endif
+    }
+
+    private static List<string> ReadCalledMethodNames(System.Reflection.MethodInfo method)
+    {
+        var oneByte = new System.Reflection.Emit.OpCode[256];
+        var twoByte = new System.Reflection.Emit.OpCode[256];
+        foreach (var field in typeof(System.Reflection.Emit.OpCodes).GetFields(
+                     System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
+        {
+            if (field.GetValue(null) is not System.Reflection.Emit.OpCode op) continue;
+            ushort v = unchecked((ushort)op.Value);
+            if (v < 0x100) oneByte[v] = op;
+            else if ((v & 0xFF00) == 0xFE00) twoByte[v & 0xFF] = op;
+        }
+
+        byte[] il = method.GetMethodBody()!.GetILAsByteArray()!;
+        var module = method.Module;
+        var names = new List<string>();
+        int pos = 0;
+        while (pos < il.Length)
+        {
+            var op = il[pos] == 0xFE ? twoByte[il[++pos]] : oneByte[il[pos]];
+            pos++;
+            switch (op.OperandType)
+            {
+                case System.Reflection.Emit.OperandType.InlineNone:
+                    break;
+                case System.Reflection.Emit.OperandType.ShortInlineBrTarget:
+                case System.Reflection.Emit.OperandType.ShortInlineI:
+                case System.Reflection.Emit.OperandType.ShortInlineVar:
+                    pos += 1;
+                    break;
+                case System.Reflection.Emit.OperandType.InlineVar:
+                    pos += 2;
+                    break;
+                case System.Reflection.Emit.OperandType.InlineI8:
+                case System.Reflection.Emit.OperandType.InlineR:
+                    pos += 8;
+                    break;
+                case System.Reflection.Emit.OperandType.InlineSwitch:
+                    int count = BitConverter.ToInt32(il, pos);
+                    pos += 4 + 4 * count;
+                    break;
+                case System.Reflection.Emit.OperandType.InlineMethod:
+                    int token = BitConverter.ToInt32(il, pos);
+                    pos += 4;
+                    if (module.ResolveMethod(token) is { } target)
+                        names.Add(target.Name);
+                    break;
+                default:
+                    pos += 4;
+                    break;
+            }
+        }
+        return names;
     }
 
     private void InstallBundle(bool lightCone = false)
@@ -352,6 +416,52 @@ class Fixture {
         Assert.AreEqual("True", profile.GetValue("Channels", "LC"));
         Assert.AreEqual("old client", File.ReadAllText(InGame("RA2CY.ini")));
         Assert.AreEqual("vanilla", File.ReadAllText(InGame("RA2MD.ini")));
+    }
+
+    [TestMethod]
+    public void CyLoadSaveWritesPlayerSettingsAndModRendererToRa2CyIniLeavingVanillaRa2MdUntouched()
+    {
+        InstallTestProcess(lightCone: false);
+        File.WriteAllText(InGame("RA2CY.ini"), "[Video]\nClientResolutionX=1680\n[Video]\nScreenWidth=1920\n");
+        File.WriteAllText(InGame("ra2md.ini"), "VANILLA-SENTINEL");
+        File.WriteAllText(InGame("ddraw.dll"), "fixture");
+        File.WriteAllText(InGame("ddraw.ini"), "[ddraw]\nwindowed=false\nborder=true\nrenderer=opengl\n");
+
+        var settings = Settings;
+        settings.ScreenWidth = 1280;
+        settings.ScreenHeight = 720;
+        settings.WindowedMode = true;
+        settings.BorderlessWindowed = true;
+        settings.VoiceVolumePercent = 65;
+        settings.IsScoreShuffle = false;
+        settings.DetailLevel = 1;
+        settings.ShowDesignatorRange = false;
+
+        var saveIni = SpawnIniBuilder.BuildLoadSaveIni("CY001.SAV", "Commander");
+        var result = _launcher.Launch(saveIni, settings);
+        Assert.IsTrue(result.Launched);
+        if (result.ProcessId is int pid)
+        {
+            try { Process.GetProcessById(pid).WaitForExit(5000); }
+            catch (ArgumentException) { }
+        }
+
+        Assert.AreEqual("VANILLA-SENTINEL", File.ReadAllText(InGame("ra2md.ini")));
+        var cy = IniDocument.LoadFile(InGame("RA2CY.ini"));
+        Assert.AreEqual("1280", cy.GetValue("Video", "ScreenWidth"));
+        Assert.AreEqual("720", cy.GetValue("Video", "ScreenHeight"));
+        Assert.AreEqual("1680", cy.GetValue("Video", "ClientResolutionX"));
+        // CY cnc-ddraw wrapper owns windowed mode, so engine Video.Windowed stays "no".
+        Assert.AreEqual("no", cy.GetValue("Video", "Video.Windowed"));
+        Assert.AreEqual("0.65", cy.GetValue("Audio", "VoiceVolume"));
+        Assert.AreEqual("False", cy.GetValue("Audio", "IsScoreShuffle"));
+        Assert.AreEqual("1", cy.GetValue("Options", "DetailLevel"));
+        Assert.AreEqual("False", cy.GetValue("Phobos", "ShowDesignatorRange"));
+
+        var wrapper = IniDocument.LoadFile(InGame("ddraw.ini"));
+        Assert.AreEqual("true", wrapper.GetValue("ddraw", "windowed"));
+        Assert.AreEqual("false", wrapper.GetValue("ddraw", "border"));
+        Assert.AreEqual("opengl", wrapper.GetValue("ddraw", "renderer"));
     }
 
     [TestMethod]

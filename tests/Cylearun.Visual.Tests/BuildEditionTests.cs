@@ -24,11 +24,14 @@ public class BuildEditionTests
     {
         CollectionAssert.AreEqual(new[]
         {
-            "Tabs 路径与协议,规则叠加,规则来源查询,Spawn / 地图与存档,联机与 IRC 监控,多边形热区",
+            "Tabs 路径与协议,规则叠加,规则来源查询,测试图与测试关,Spawn / 地图与存档,联机与 IRC 监控,多边形热区",
             "Overlays ConYard Start.ini,DebugMode.ini,NoSpawnPreview.ini",
             @"CustomAdded INI\Custom\ExtraLight.ini",
             "SpawnIni [Settings] True",
             "SpawnMap StartInMultiplayer.WithConst=yes Ambient=0.200000 ExportGuard=True",
+            "CampaignMapPreviewGuard True",
+            "TestScenarios Listed=True Launched=True",
+            "CyExternalSaveAndPalette CySave=True EmptyPalette=True",
             "RuleHashChanged True",
             "RuleSourceUI True",
             "LockedOpenSafe True",
@@ -80,7 +83,7 @@ public class BuildEditionTests
                 coreMeta.GetString(coreMeta.GetTypeDefinition(handle).Name) is
                     "RuleOverlayCatalog" or "RuleOverlayEntry" or "RuleSourceTrace" or "RuleLayerEntry" or "RuleLayerKind"));
             Assert.AreEqual(hasDiagnostics, coreMeta.MethodDefinitions.Any(handle =>
-                coreMeta.GetString(coreMeta.GetMethodDefinition(handle).Name) == "QuerySource"));
+                coreMeta.GetString(coreMeta.GetMethodDefinition(handle).Name) is "QuerySource" or "LoadUnindexedDiagnosticMaps"));
             var matchRuleType = coreMeta.TypeDefinitions.Select(coreMeta.GetTypeDefinition)
                 .Single(t => coreMeta.GetString(t.Name) == "MatchRuleFiles");
             int loadOverloads = matchRuleType.GetMethods().Select(coreMeta.GetMethodDefinition)

@@ -74,7 +74,8 @@ public sealed partial class MainViewModel
     private bool IsForced(string key) => ActiveModeDefinition?.ForcedOptions.ContainsKey(key) == true;
     public bool AllowAllianceChanges => !IsForced("chkIngameAllying");
     public bool AllowNavalChanges => SelectedMap?.DisableNavalCombat != true && !IsForced("chkNavalCombat");
-    public string RuleNotice => !AllowTeams || !AllowNavalChanges || ActiveModeDefinition?.HumanPlayersOnly == true || ActiveModeDefinition?.ForcedOptions.Count > 0 ? "当前模式或地图已锁定部分规则" :
+    public string RuleNotice => !AllowTeams || !AllowNavalChanges || !AllowCreditsChanges || !AllowUnitCountChanges ||
+        ActiveModeDefinition?.HumanPlayersOnly == true || ActiveModeDefinition?.ForcedOptions.Count > 0 ? "当前模式或地图已锁定部分规则" :
         IsInMultiplayerRoom && !IsRoomHost ? "规则由房主设置，变更后请重新准备" : "游戏规则";
     private static readonly ChoiceOption<int>[] NetworkSpeeds =
     {
@@ -152,13 +153,13 @@ public sealed partial class MainViewModel
         get => DisplayedRules.AutoRepair;
         set { if (AllowAutoRepairChanges) SetRule(MatchOptions with { AutoRepair = value }); }
     }
-    public bool AllowUnitCountChanges => !IsForced("cmbStartingUnits");
+    public bool AllowUnitCountChanges => ActiveModeDefinition?.LocksUnitCount != true;
     public int OptUnitCount
     {
         get => DisplayedRules.UnitCount;
         set { if (AllowUnitCountChanges && UnitOptions.Contains(value)) SetRule(MatchOptions with { UnitCount = value }); }
     }
-    public bool AllowCreditsChanges => !IsForced("cmbCredits");
+    public bool AllowCreditsChanges => ActiveModeDefinition?.LocksCredits != true;
     public int OptCredits
     {
         get => DisplayedRules.Credits;

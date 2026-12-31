@@ -164,6 +164,48 @@ public sealed class MapCatalogService
         }
     }
 
+#if DEBUG || DEVELOPER
+    public IReadOnlyList<GameMapInfo> LoadUnindexedDiagnosticMaps(
+        string gameDirectory,
+        string subFolder,
+        IReadOnlySet<string> excludedFullPaths)
+    {
+        if (!Directory.Exists(gameDirectory)) return Array.Empty<GameMapInfo>();
+        try
+        {
+            var gameRoot = new DirectoryInfo(gameDirectory);
+            var mapsDir = new DirectoryInfo(Path.Combine(gameDirectory, "Maps"));
+            var targetRoot = new DirectoryInfo(Path.Combine(mapsDir.FullName, subFolder));
+            if (!targetRoot.Exists ||
+                gameRoot.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                mapsDir.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                targetRoot.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                return Array.Empty<GameMapInfo>();
+
+            bool lightCone = SettingsService.IsLightCone(gameDirectory);
+            var index = Path.Combine(gameDirectory, "INI", lightCone ? "LightConeMaps.ini" : "CylearunMaps.ini");
+            var catalog = File.Exists(index) ? IniDocument.LoadFile(index) : new IniDocument();
+            var controls = LoadControls(gameDirectory);
+            var gameOptions = FactionCatalog.Load(gameDirectory, lightCone);
+
+            var skipReparse = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, RecurseSubdirectories = true };
+            var results = new List<GameMapInfo>();
+            foreach (var file in targetRoot.EnumerateFiles("*.map", skipReparse))
+            {
+                if (excludedFullPaths.Contains(file.FullName)) continue;
+                var parsed = TryParseMapFile(file.FullName, false, null, custom: true, lightCone: lightCone,
+                    customCatalog: catalog, customControls: controls, gameOptions: gameOptions);
+                if (parsed != null) results.Add(parsed);
+            }
+            return OrderForDisplay(results);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Array.Empty<GameMapInfo>();
+        }
+    }
+#endif
+
     public IReadOnlyList<GameMapInfo> LoadMaps(IEnumerable<string> searchDirectories)
     {
         EncodingInitializer.EnsureRegistered();

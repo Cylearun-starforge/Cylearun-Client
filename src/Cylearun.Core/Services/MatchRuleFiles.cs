@@ -344,50 +344,42 @@ public sealed class MatchRuleFiles
             ? gm
             : "(省略)";
 
-        var locks = DescribeLockedOptions(root, activeMap, modeId, definition);
+        var locks = DescribeLockedOptions(activeMap, modeId, definition);
         return new RuleSourceTrace(section, key, current, layers, modeId, uiName, engineMode, locks);
     }
 
     private static IReadOnlyDictionary<string, string> DescribeLockedOptions(
-        string root, GameMapInfo map, string modeId, GameModeDefinition? definition)
+        GameMapInfo map, string modeId, GameModeDefinition? definition)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var mapForcedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string mapLookupKey = !string.IsNullOrWhiteSpace(map.CatalogKey) ? map.CatalogKey : map.Id;
-        if (!string.IsNullOrWhiteSpace(root) && !string.IsNullOrWhiteSpace(mapLookupKey))
+        string Owner(OptionLockSource source) => source switch
         {
-            try
-            {
-                string catalogPath = Path.Combine(root, "INI",
-                    SettingsService.IsLightCone(root) ? "LightConeMaps.ini" : "CylearunMaps.ini");
-                if (File.Exists(catalogPath))
-                {
-                    var catalog = IniDocument.LoadFile(catalogPath);
-                    var mapSec = catalog.GetSection(mapLookupKey) ?? catalog.GetSection(mapLookupKey.Replace('\\', '/'));
-                    foreach (string secName in (mapSec?.Get("ForcedOptions") ?? "")
-                                 .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        if (catalog.GetSection(secName) is { } sec)
-                            foreach (var entry in sec.Entries)
-                                mapForcedKeys.Add(entry.Key);
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
-        }
+            OptionLockSource.Map => $"地图 {map.DisplayName}",
+            OptionLockSource.Global => "全局配置 GameOptions",
+            _ => $"模式 {modeId}"
+        };
 
         if (definition != null)
         {
             if (definition.ForceNoTeams)
-                result["ForceNoTeams"] = $"模式 {modeId} 锁定 (禁止预编队)";
+                result["ForceNoTeams"] = $"{Owner(definition.ForceNoTeamsSource)} 锁定 (禁止预编队)";
             foreach (var (optKey, optVal) in definition.ForcedOptions)
             {
-                result[optKey] = mapForcedKeys.Contains(optKey)
-                    ? $"地图 {map.DisplayName} 锁定 ({optVal})"
-                    : $"模式 {modeId} 锁定 ({optVal})";
+                var source = definition.ForcedOptionSources.TryGetValue(optKey, out var s) ? s : OptionLockSource.Mode;
+                result[optKey] = $"{Owner(source)} 锁定 ({optVal})";
+            }
+            if (definition.TryGetDirectCreditsLock(out int directCredits, out var creditsSource))
+            {
+                result.Remove("cmbCredits");
+                result["Credits"] = $"{Owner(creditsSource)} 锁定 ({directCredits})";
+            }
+            if (definition.TryGetDirectUnitCountLock(out int directUnits, out var unitsSource))
+            {
+                result.Remove("cmbStartingUnits");
+                result["UnitCount"] = $"{Owner(unitsSource)} 锁定 ({directUnits})";
             }
         }
-        if (map.DisableNavalCombat)
+        if (map.DisableNavalCombat && !result.ContainsKey("chkNavalCombat"))
             result["chkNavalCombat"] = $"地图 {map.DisplayName} 锁定 (DisableNavalCombat)";
         return result;
     }
