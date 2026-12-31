@@ -56,10 +56,20 @@ public sealed partial class ComponentUpdateService
         using var session = OpenSession();
         var record = revision.HasValue ? NewInstall(expected.Component, revision.Value) : ReadPending();
         if (record?.Offer != expected) throw new InvalidDataException("待安装的更新已变更，请重新检查。");
-        using var package = CachedPackage(expected).OpenRead();
-        using var sha = SHA256.Create();
-        if (!Convert.ToHexString(sha.ComputeHash(package)).Equals(expected.Sha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("本机更新包 SHA-256 校验失败，请保留备份。");
+        if (StagedFiles(expected) is { } index)
+        {
+            var folder = PartsFolder(expected);
+            foreach (var file in index)
+                if (!file.Matches(ComponentInstaller.CheckedLauncherPath(InstallRoot, file.Path)))
+                    file.Extract(PartPath(folder, file), Stream.Null);
+        }
+        else
+        {
+            using var package = CachedPackage(expected).OpenRead();
+            using var sha = SHA256.Create();
+            if (!Convert.ToHexString(sha.ComputeHash(package)).Equals(expected.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("本机更新包 SHA-256 校验失败，请保留备份。");
+        }
 
         using var gate = LockRunner();
         string runner = IdleRunner();
@@ -179,12 +189,7 @@ public sealed partial class ComponentUpdateService
     {
         using var session = OpenSession(installing: true);
         var record = NewInstall(component, revision);
-        var offer = record.Offer;
-        var file = CachedPackage(offer);
-        ComponentInstaller.Apply(InstallRoot, component, file.FullName, offer.Sha256, offer.Version, verifyOnly: false,
-            beforeInstall: () => WritePending(record),
-            afterRollback: () => ClearPending(record));
-        FinishInstall(file, record);
+        ApplyCached(record, () => WritePending(record), () => ClearPending(record));
     }
 
     private void WritePending(InstallRecord record)
@@ -215,7 +220,7 @@ public sealed partial class ComponentUpdateService
     public ComponentUpdate? ReadPendingInstall()
     {
         var pending = ReadPending();
-        if (pending != null) CachedPackage(pending.Offer);
+        if (pending != null && StagedFiles(pending.Offer) == null) CachedPackage(pending.Offer);
         return pending?.Offer;
     }
 
@@ -257,10 +262,37 @@ public sealed partial class ComponentUpdateService
         var offer = pending.Offer;
         if (expected != null && expected != offer)
             throw new InvalidDataException("待恢复的更新已变更，请重新打开更新程序。");
-        var file = CachedPackage(offer);
-        ComponentInstaller.Apply(InstallRoot, offer.Component, file.FullName, offer.Sha256, offer.Version,
-            verifyOnly: pending.Committed, beforeInstall: () => RequirePending(pending));
-        FinishInstall(file, pending);
+        ApplyCached(pending, () => RequirePending(pending), null);
+    }
+
+    // Old clients can stage a full ZIP even when the signed catalog also carries an index.
+    // The marker selects a transport only. Every installation re-verifies all signed content.
+    private IReadOnlyList<UpdateFile>? StagedFiles(ComponentUpdate offer)
+    {
+        if (offer.Component != UpdateComponent.Launcher) return null;
+        var catalog = ReadCached();
+        if (catalog == null || !catalog.Includes(offer)) throw new InvalidDataException("更新清单已改变。");
+        if (catalog.Files.Count == 0) return null;
+        var folder = PartsFolder(offer);
+        return Directory.Exists(folder) && File.Exists(ReadyPath(folder)) ? catalog.Files : null;
+    }
+
+    private void ApplyCached(InstallRecord record, Action beforeInstall, Action? afterRollback)
+    {
+        var offer = record.Offer;
+        if (StagedFiles(offer) is { } index)
+        {
+            string folder = PartsFolder(offer);
+            ComponentInstaller.ApplyFiles(InstallRoot, index, file => PartPath(folder, file), offer.Version,
+                record.Committed, beforeInstall, afterRollback);
+            ClearPending(record with { Committed = true });
+            CleanupParts(offer, index);
+            return;
+        }
+        var package = CachedPackage(offer);
+        ComponentInstaller.Apply(InstallRoot, offer.Component, package.FullName, offer.Sha256, offer.Version,
+            record.Committed, beforeInstall, afterRollback);
+        FinishInstall(package, record);
     }
 
     private FileInfo CachedPackage(ComponentUpdate offer)

@@ -40,6 +40,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ./scripts/test_release_version.ps1
+          ./scripts/test_file_index.ps1
           . ./scripts/release_version.ps1
           $tags = @(Get-ReleaseTags)
           $route = Get-ReleaseRoute $env:RELEASE_TAG $env:GITHUB_REF $tags

@@ -4,6 +4,7 @@ param(
     [ValidateSet('player','developer')][string]$Channel = 'player',
     [ValidateSet('win-x64','win-x86')][string]$Runtime = 'win-x64',
     [string]$Baseline, [string]$Release,
+    [switch]$AllowLegacyCatalog,
     [switch]$ExerciseInterruption # Kept for old invocations. Recovery is always tested.
 )
 $ErrorActionPreference = 'Stop'
@@ -50,13 +51,20 @@ if ($LASTEXITCODE) { throw 'Cannot build rehearsal controller' }
 if ((Get-FileHash "$source/Cylearun.Core.dll").Hash -ne (Get-FileHash "$root/probe/Cylearun.Core.dll").Hash) {
     throw 'Controller did not load the baseline Core'
 }
-foreach ($mode in 'install','interrupt') {
+foreach ($mode in 'install','interrupt','fallback') {
     $client = "$root/$mode/Client"
     [IO.Directory]::CreateDirectory("$root/$mode") | Out-Null
     Copy-Item -LiteralPath $source -Destination $client -Recurse
     foreach ($target in $targets) {
         $payload = if ($developer -or !$Release) { "$target/Client" } else { "$target/Cylearun-Portable-Win7-11-$($Runtime.Substring(4))" }
-        & "$root/probe/UpdateRehearsal.exe" $mode $client "$target/$asset" $payload
+        # A release gate must fail if the signer drops the entire index. Only historical fixtures may opt out.
+        $transport = 'indexed'
+        if (!(Select-String -LiteralPath "$target/$asset.signed" -Pattern '^# CYFILE1 ' -Quiet)) {
+            if (!$Release -or !$AllowLegacyCatalog) { throw "Missing signed file index for $asset" }
+            $transport = 'legacy'
+        }
+        if ($mode -eq 'fallback' -and $transport -eq 'legacy') { continue }
+        & "$root/probe/UpdateRehearsal.exe" $mode $client "$target/$asset" $payload $transport
         if ($LASTEXITCODE) { throw "Rehearsal failed: $asset $mode ($root)" }
     }
 }

@@ -53,6 +53,14 @@ public class UpdateTests
     }
 #endif
     [TestMethod]
+    public void IndexedOfferDistinguishesFullSizeFromTransferSize()
+    {
+        var text = File.ReadAllText(Path.Combine(Output, "IndexedOffer.txt"));
+        StringAssert.Contains(text, "按需下载");
+        StringAssert.Contains(text, "完整包 116 MB");
+    }
+
+    [TestMethod]
     public void OfflineStartupUsesOnlyItsOwnSignedChannelAndPermittedGameRoot()
     {
 #if DEBUG || DEVELOPER

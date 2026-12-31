@@ -7,7 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Cylearun.Core.Tests;
 
 [TestClass]
-public class ComponentUpdateTests
+public partial class ComponentUpdateTests
 {
     private const string PlayerHeader = "Channel = 'player'\n";
     private const string DeveloperHeader = "Channel = 'developer'\n";

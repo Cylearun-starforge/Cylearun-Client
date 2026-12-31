@@ -40,6 +40,9 @@ public static class ComponentInstaller
         ".dll", ".exe", ".json", ".config", ".dat", ".txt", ".pdb", ".xml", ".cypak", ".cybin"
     };
 
+    // Version and dependency validation needs the entire release, even when only a few files change.
+    private sealed record StagedUpdate(Dictionary<string, string> Files, Dictionary<string, string> Changes);
+
     public static void Apply(string installRoot, UpdateComponent component, string packagePath,
         string expectedSha256, string targetVersion) =>
         Apply(installRoot, component, packagePath, expectedSha256, targetVersion, verifyOnly: false);
@@ -54,6 +57,56 @@ public static class ComponentInstaller
         if (!digest.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("更新包 SHA-256 校验失败。若上次安装中断，请保留备份并使用完整安装包修复。否则请重新下载。");
 
+        package.Position = 0;
+        ApplyStaged(installRoot, component, targetVersion, verifyOnly, beforeInstall, afterRollback, (root, work) =>
+        {
+            try
+            {
+                using var zip = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
+                var files = Stage(zip, root, work, component, verifyOnly);
+                return new StagedUpdate(files, files);
+            }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException($"更新包 ZIP 校验失败。{error.Message}", error);
+            }
+        });
+    }
+
+    internal static void ApplyFiles(string installRoot, IReadOnlyList<UpdateFile> index,
+        Func<UpdateFile, string> partPath, string targetVersion, bool verifyOnly,
+        Action beforeInstall, Action? afterRollback = null)
+    {
+        ApplyStaged(installRoot, UpdateComponent.Launcher, targetVersion, verifyOnly, beforeInstall, afterRollback, (root, work) =>
+        {
+            var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var changes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in index)
+            {
+                // Rebuild the plan under the install lock. A previous attempt may have already
+                // replaced part of the release, and an unchanged file may no longer match.
+                string target = CheckedLauncherPath(root, entry.Path);
+                if (entry.Matches(target))
+                {
+                    files.Add(entry.Path, target);
+                    continue;
+                }
+                if (verifyOnly)
+                    throw new InvalidDataException($"已更新的文件缺失或内容有变化：{entry.Path}。请使用完整安装包修复。");
+                CheckDestination(root, entry.Path, directory: false);
+                string staged = Path.Combine(work, changes.Count.ToString());
+                using var output = File.Open(staged, FileMode.CreateNew, FileAccess.Write);
+                entry.Extract(partPath(entry), output);
+                changes.Add(entry.Path, staged);
+                files.Add(entry.Path, staged);
+            }
+            return new StagedUpdate(files, changes);
+        });
+    }
+
+    private static void ApplyStaged(string installRoot, UpdateComponent component, string targetVersion,
+        bool verifyOnly, Action? beforeInstall, Action? afterRollback, Func<string, string, StagedUpdate> stage)
+    {
         installRoot = Path.GetFullPath(installRoot);
         string root = component switch
         {
@@ -66,27 +119,19 @@ public static class ComponentInstaller
             if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("安装目录不能是链接或联接点。");
 
-        package.Position = 0;
         string work = Path.Combine(installRoot, $".update-{Guid.NewGuid():N}");
         Directory.CreateDirectory(work);
         bool keepBackup = false;
         try
         {
-            Dictionary<string, string> files;
-            try
-            {
-                using var zip = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
-                files = Stage(zip, root, work, component, verifyOnly);
-            }
-            catch (InvalidDataException error)
-            {
-                throw new InvalidDataException($"更新包 ZIP 校验失败。{error.Message}", error);
-            }
-            ValidateVersion(component, files, targetVersion);
+            var update = stage(root, work);
+            ValidateVersion(component, update.Files, targetVersion);
             if (verifyOnly)
             {
-                // An interruption after the version commit may leave only the cache cleanup unfinished.
-                foreach (var file in files)
+                // Indexed files were checked against their signed hashes during staging.
+                // For a full ZIP, compare the installation with every extracted file.
+                using var sha = SHA256.Create();
+                foreach (var file in update.Changes)
                 {
                     string target = CheckDestination(root, file.Key, directory: false, verifyOnly: true);
                     if (!File.Exists(target))
@@ -100,14 +145,14 @@ public static class ComponentInstaller
                 return;
             }
             beforeInstall?.Invoke();
-            try { Install(root, work, files, component, targetVersion, ref keepBackup); }
+            try { Install(root, work, update, component, targetVersion, ref keepBackup); }
             catch (InvalidDataException) when (!keepBackup)
             {
                 // A failed recovery rolls back to the interrupted state, which still needs its record.
                 afterRollback?.Invoke();
                 throw;
             }
-            if (component == UpdateComponent.Launcher) RemoveLegacyUpdater(root, files.Keys);
+            if (component == UpdateComponent.Launcher) RemoveLegacyUpdater(root, update.Files.Keys);
         }
         finally
         {
@@ -143,10 +188,10 @@ public static class ComponentInstaller
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or BadImageFormatException) { }
     }
 
-    private static void Install(string root, string work, Dictionary<string, string> files,
+    private static void Install(string root, string work, StagedUpdate update,
         UpdateComponent component, string targetVersion, ref bool keepBackup)
     {
-        var changes = new Stack<(string Path, string? Backup)>(files.Count);
+        var changes = new Stack<(string Path, string? Backup)>(update.Changes.Count);
         var created = new Stack<string>();
         string backupRoot = Path.Combine(work, "backup");
         string path = "";
@@ -163,7 +208,7 @@ public static class ComponentInstaller
                 "VERSION" or "CYLEARUN.LAUNCHER.DLL" => 5,
                 _ => 0
             };
-            foreach (var file in files.OrderBy(f => CommitOrder(f.Key)))
+            foreach (var file in update.Changes.OrderBy(f => CommitOrder(f.Key)))
             {
                 path = file.Key;
                 string target = CheckDestination(root, path, directory: false);
@@ -190,7 +235,7 @@ public static class ComponentInstaller
                 }
             }
             // Keep the backups until the installed binaries and version marker have been read back.
-            var installed = files.Keys.ToDictionary(key => key, key => Path.Combine(root, key), StringComparer.OrdinalIgnoreCase);
+            var installed = update.Files.Keys.ToDictionary(key => key, key => Path.Combine(root, key), StringComparer.OrdinalIgnoreCase);
             ValidateVersion(component, installed, targetVersion);
         }
         catch (Exception error)
@@ -215,6 +260,40 @@ public static class ComponentInstaller
             keepBackup = false;
             throw new InvalidDataException($"更新 {path} 失败，已撤销本次更改。请检查文件占用和写入权限。", error);
         }
+    }
+
+    private static void ValidatePath(string path, bool directory, UpdateComponent component)
+    {
+        string[] parts = path.Split('/');
+        if (path.Length > 240 || path.Contains('\\') || parts.Length > 32 || parts.Any(InvalidName))
+            throw new InvalidDataException($"更新包路径无效：{path}");
+        CheckComponent(parts, directory, component);
+    }
+
+    private static void CheckFileParents(IEnumerable<string> paths, Func<string, bool> isFile)
+    {
+        foreach (string path in paths)
+            for (int i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
+                if (isFile(path[..i]))
+                    throw new InvalidDataException($"更新包中的文件和目录重名：{path}");
+    }
+
+    internal static void ValidateLauncherPaths(IEnumerable<string> paths)
+    {
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in paths)
+        {
+            ValidatePath(path, directory: false, UpdateComponent.Launcher);
+            if (!files.Add(path)) throw new InvalidDataException($"更新包路径重复：{path}");
+        }
+        CheckFileParents(files, files.Contains);
+    }
+
+    internal static string CheckedLauncherPath(string root, string relative)
+    {
+        ValidatePath(relative, directory: false, UpdateComponent.Launcher);
+        // A matching file is never replaced, so read-only files are allowed at this point.
+        return CheckDestination(root, relative, directory: false, verifyOnly: true);
     }
 
     private static string CheckDestination(string root, string path, bool directory, bool verifyOnly = false)
@@ -389,10 +468,7 @@ public static class ComponentInstaller
                 (unixType != 0 && unixType != (directory ? 0x4000 : 0x8000)))
                 throw new InvalidDataException($"更新包包含链接或特殊文件：{path}");
             if (directory) path = path[..^1];
-            string[] parts = path.Split('/');
-            if (path.Length > 240 || parts.Length > 32 || parts.Any(InvalidName))
-                throw new InvalidDataException($"更新包路径无效：{path}");
-            CheckComponent(parts, directory, component);
+            ValidatePath(path, directory, component);
             CheckDestination(root, path, directory, verifyOnly);
             if (!paths.Add(path)) throw new InvalidDataException($"更新包路径重复：{path}");
             if (directory) continue;
@@ -418,10 +494,7 @@ public static class ComponentInstaller
             if (left != 0 || ~crc != entry.Crc32)
                 throw new InvalidDataException($"更新包中的文件不完整：{path}");
         }
-        foreach (string path in paths)
-            for (int i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
-                if (files.ContainsKey(path[..i]))
-                    throw new InvalidDataException($"更新包中的文件和目录重名：{path}");
+        CheckFileParents(paths, files.ContainsKey);
         return files;
     }
 }

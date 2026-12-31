@@ -16,6 +16,7 @@ public sealed partial class MainViewModel
     private IDisposable? _updateSession;
     private CancellationTokenSource? _transfer;
     private long _revision;
+    private bool _indexedLauncher;
     private bool _updateCenterOpen;
     private bool _updateUnavailable;
     private ComponentUpdate? _pendingInstall;
@@ -66,7 +67,9 @@ public sealed partial class MainViewModel
 #endif
         _pendingInstall?.Component == component ? $"安装中断   ·   目标版本 {_pendingInstall.Version}" :
         _updateUnavailable ? "暂停检查更新" : offer == null ? "暂无可用更新" :
-        $"{(offer.Required ? "需要更新" : "可选更新")}   {offer.Version}   ·   {offer.Bytes / 1048576d:0.##} MB";
+        $"{(offer.Required ? "需要更新" : "可选更新")}   {offer.Version}   ·   " +
+        (component == UpdateComponent.Launcher && _indexedLauncher ? "按需下载，完整包 " : "") +
+        $"{offer.Bytes / 1048576d:0.##} MB";
 
     private void InitializeUpdates(ComponentUpdateService? service, bool offline)
     {
@@ -197,6 +200,7 @@ public sealed partial class MainViewModel
     private void ShowCatalog(UpdateCatalog catalog)
     {
         _revision = catalog.Revision;
+        _indexedLauncher = catalog.HasLauncherFileIndex;
         var versions = _updates!.ReadInstalled();
         var offers = catalog.ForVersions(versions.Launcher, versions.Game);
         LauncherUpdate = offers.SingleOrDefault(x => x.Component == UpdateComponent.Launcher);
@@ -262,7 +266,17 @@ public sealed partial class MainViewModel
             : "正在下载，校验完成后会自动关闭并重启客户端。";
         try
         {
-            await _updates.StageAsync(offer, new Progress<int>(value => DownloadPercent = value), pending.Token);
+            bool indexed = offer.Component == UpdateComponent.Launcher && _indexedLauncher;
+            if (indexed) UpdateStatusText = "正在核对本机文件和上次下载进度…";
+            var plan = new Progress<long>(bytes =>
+            {
+                if (!indexed || downloaded || _transfer != pending) return;
+                string size = bytes < 1048576 ? $"{bytes / 1024d:0.##} KB" : $"{bytes / 1048576d:0.##} MB";
+                UpdateStatusText = bytes == 0 ? "文件已就绪，正在核验…" :
+                    bytes == offer.Bytes ? $"服务器返回完整包，需下载 {size}。取消后需重新下载完整包。" :
+                    $"本次需下载 {size}。校验后将重启启动器，可点击「取消」稍后继续。";
+            });
+            await _updates.StageAsync(offer, new Progress<int>(value => DownloadPercent = value), pending.Token, plan);
             downloaded = true;
             pending.Token.ThrowIfCancellationRequested();
             await StartUpdaterAsync(offer, _revision, pending.Token);

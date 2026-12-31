@@ -15,6 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/check_distribution.ps1"
 . "$PSScriptRoot/release_version.ps1"
+. "$PSScriptRoot/zip_file_index.ps1"
 if (!$Tag.StartsWith('v',[StringComparison]::Ordinal) -or $Revision -le 0) { throw 'Invalid tag or revision' }
 $version = $Tag.Substring(1)
 $parsed = ConvertTo-ReleaseVersion $version
@@ -35,32 +36,19 @@ $catalog = "$Directory/$asset.signed"
 if (Test-Path -LiteralPath $catalog) { throw 'Catalog already exists' }
 Assert-DistributionAssemblies $client $Channel $Runtime $version $pin
 
-# Sign only the exact tree which passed the distribution gate.
-$zip = [IO.Compression.ZipFile]::OpenRead($package)
+# Keep the same read handle for the verified file index and the full-package hash.
+$archive = [IO.File]::OpenRead($package)
 try {
-    $expected = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
-    foreach ($file in Get-ChildItem -LiteralPath $client -File -Recurse -Force) {
-        $name = [IO.Path]::GetRelativePath($client,$file.FullName).Replace('\','/')
-        $expected.Add($name,$file.FullName)
-    }
-    foreach ($entry in $zip.Entries) {
-        $name = $entry.FullName
-        if (!$expected.ContainsKey($name)) { throw "Unlisted ZIP file $name" }
-        $stream = $entry.Open()
-        try { $digest = (Get-FileHash -InputStream $stream).Hash }
-        finally { $stream.Dispose() }
-        if ($digest -ne (Get-FileHash -LiteralPath $expected[$name]).Hash) { throw "Changed file $name" }
-        $null = $expected.Remove($name)
-    }
-    if ($expected.Count) { throw 'Not all published files are archived' }
-} finally { $zip.Dispose() }
+    $index = (Get-ZipFileIndex $archive $client) -join "`n"
+    $bytes = $archive.Length
+    $archive.Position = 0
+    $hash = (Get-FileHash -InputStream $archive).Hash.ToLowerInvariant()
+} finally { $archive.Dispose() }
 
 $tags = if ($TrialKey) { $TrialTags } else { Get-ReleaseTags }
 $from = @(Get-SourceVersions $version $Channel $tags)
 if (!$from.Count) { throw 'No eligible source versions found. Fetch the release tags.' }
 $values = ($from | ForEach-Object { '"'+$_+'"' }) -join ', '
-$bytes = (Get-Item -LiteralPath $package).Length
-$hash = (Get-FileHash -LiteralPath $package).Hash.ToLowerInvariant()
 $toml = @"
 Channel = "$Channel"
 Revision = $Revision
@@ -73,6 +61,7 @@ Required = false
 Url = "https://github.com/Cylearun-starforge/Cylearun-Client/releases/download/$Tag/$asset.zip"
 Bytes = $bytes
 Sha256 = "$hash"
+$index
 "@
 $data = [Text.Encoding]::UTF8.GetBytes($toml.Replace("`r`n","`n")+"`n")
 $rsa = $TrialKey

@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Cylearun.Core.Services;
@@ -13,7 +16,8 @@ var runner = Path.Combine(cache, "runner", "Cylearun.Updater.exe");
 var updater = Path.Combine(root, "Cylearun.Updater.exe");
 var launcher = Path.Combine(root, "Cylearun.Launcher.exe");
 var runtime = Path.Combine(root, "coreclr.dll");
-using var http = new HttpClient();
+var server = new TrialRelease();
+using var http = new HttpClient(server);
 var service = ComponentUpdateService.ForDistribution(root, http) ?? throw new Exception("Missing pin");
 var old = service.ReadInstalled().Launcher;
 if (mode == "parent")
@@ -31,8 +35,13 @@ if (mode == "parent")
 
 Environment.SetEnvironmentVariable("CYLEARUN_DISABLE_LOCAL_LOG", "1");
 Environment.SetEnvironmentVariable("CYLEARUN_GAME_DIR", null);
+// Child processes have no access to the trial server. Keep any HTTP(S) requests on loopback.
+Environment.SetEnvironmentVariable("HTTPS_PROXY", "http://127.0.0.1:1");
+Environment.SetEnvironmentVariable("HTTP_PROXY", "http://127.0.0.1:1");
+Environment.SetEnvironmentVariable("NO_PROXY", null);
 var sentinel = new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 File.SetLastWriteTimeUtc(runtime, sentinel); // consecutive builds may contain byte-identical runtimes
+File.SetLastWriteTimeUtc(launcher, sentinel); // apphost version always changes before the launcher DLL
 var keep = new[] { "Game/version", "Game/ra2md.ini", "Game/Maps/Custom/试验.map", "Game/Saved Games/test.sav",
     "userdata/settings.toml", "userdata/records.toml", "userdata/test.sav" };
 foreach (var name in keep)
@@ -45,7 +54,7 @@ var legacy = Directory.CreateDirectory(Path.Combine(root, "Updater")).FullName;
 foreach (var culture in new[] { "zh-Hans", "en" }) Directory.CreateDirectory(Path.Combine(legacy, culture));
 var products = new[] { "Cylearun.Updater.dll", "Cylearun.Updater.exe", "coreclr.dll" };
 var personal = Path.Combine(legacy, "keep.txt");
-if (mode == "install") File.WriteAllText(personal, "preserve user content");
+if (mode != "interrupt") File.WriteAllText(personal, "preserve user content");
 foreach (var name in products)
     File.Copy(Path.Combine(root, name), Path.Combine(legacy, name));
 Directory.CreateDirectory(cache);
@@ -53,10 +62,37 @@ var bytes = File.ReadAllBytes(args[2] + ".signed");
 File.WriteAllBytes(catalog, bytes.Append((byte)32).ToArray());
 try { service.ReadCached(); throw new Exception("Accepted modified catalog"); }
 catch (InvalidDataException) { }
-File.WriteAllBytes(catalog, bytes);
-var update = service.ReadCached()!.ForVersions(old, "").Single();
+server.Catalog = bytes;
+var update = (await service.CheckAsync()).ForVersions(old, "").Single();
+Require(service.ReadCached()!.ForVersions(old, "").Single() == update, "Did not cache signed offer");
 var zip = service.PackagePath(update.Component);
-File.Copy(args[2] + ".zip", zip);
+var archive = args[2] + ".zip";
+var full = new FileInfo(archive).Length;
+Require(update.Bytes == full, "Wrong signed ZIP size");
+server.Archive = archive;
+server.Url = update.Url;
+server.ExpectRanges = args[4] == "indexed";
+server.IgnoreRange = mode == "fallback";
+var incremental = server.ExpectRanges && !server.IgnoreRange;
+var reuseRuntime = incremental && Digest(runtime).SequenceEqual(Digest(Path.Combine(args[3], "coreclr.dll")));
+long expected = incremental ? ChangedPayloadBytes(root, args[3], archive) : full;
+if (mode == "interrupt" && incremental)
+{
+    server.Truncate = true;
+    try { await service.StageAsync(update); throw new Exception("Accepted incomplete range"); }
+    catch (EndOfStreamException) { }
+    Require(server.Sent > 0 && server.Sent < expected && !File.Exists(zip) && !File.Exists(pending) &&
+        File.GetLastWriteTimeUtc(launcher) == sentinel && service.ReadInstalled().Launcher == old,
+        "Interrupted download changed installation or published an incomplete package");
+    service = ComponentUpdateService.ForDistribution(root, http)!;
+    Require(service.ReadCached()!.ForVersions(old, "").Single() == update, "Lost signed offer after interruption");
+}
+var staged = await service.StageAsync(update);
+Require(server.ResumeAt == null && server.Sent == expected && expected > 0 && (!incremental || expected < full),
+    $"Expected {expected} payload bytes, received {server.Sent} of {full}");
+Require(File.Exists(staged) && File.Exists(zip) != incremental, "Wrong staging result");
+Console.WriteLine($"{mode} {old} -> {update.Version}: {server.Sent:N0} compressed bytes / {full:N0} ZIP ({(double)server.Sent / full:P2})");
+http.Dispose(); // installation and both recovery paths must work with no network
 // A previous interrupted step keeps its backup. No new staging directory may appear yet.
 var backups = Directory.EnumerateDirectories(root, ".update-*").ToHashSet();
 using var parent = Process.Start(new ProcessStartInfo(Environment.ProcessPath!) {
@@ -80,8 +116,8 @@ try
         Until(() =>
         {
             if (shadow.HasExited) throw new Exception($"Shadow exited early ({shadow.ExitCode}) before partial install");
-            return File.Exists(pending) && File.GetLastWriteTimeUtc(runtime) != sentinel;
-        }, "No partial install", timeoutSeconds: 90, pollMs: 1);
+            return File.Exists(pending) && File.GetLastWriteTimeUtc(launcher) != sentinel;
+        }, "No partial install", timeoutSeconds: 90, pollMs: 0);
         shadow.Kill();
         Require(shadow.WaitForExit(10000) && service.ReadInstalled().Launcher == old &&
             service.ReadPendingInstall() == update, "No recoverable interruption");
@@ -106,18 +142,20 @@ try
     using var restarted = WaitForProgram(launcher);
     StopTrial(restarted);
     Require(service.ReadInstalled().Launcher == update.Version, "Wrong installed version");
-    Require(!File.Exists(pending) && !File.Exists(zip), "Leftover update state");
+    Require(!File.Exists(pending) && !File.Exists(staged) && !File.Exists(zip), "Leftover update state");
     if (interrupted != null)
     {
         Require(!Directory.Exists(legacy), "Legacy updater still present");
         // Recovery after the version commit can only verify existing files and clear the cache.
         var marker = Path.Combine(root, "Cylearun.Launcher.dll");
         File.SetLastWriteTimeUtc(marker, sentinel);
-        File.Copy(args[2] + ".zip", zip);
+        if (incremental) staged = await service.StageAsync(update); // all target files match, no HTTP
+        else File.Copy(archive, zip);
         File.WriteAllBytes(pending, interrupted);
         service.ResumeInterruptedInstall(update);
         Require(File.GetLastWriteTimeUtc(marker) == sentinel && service.ReadInstalled().Launcher == update.Version &&
-            !File.Exists(pending) && !File.Exists(zip), "Committed recovery rewrote launcher or left pending files");
+            !File.Exists(pending) && !File.Exists(staged) && !File.Exists(zip),
+            "Committed recovery rewrote launcher or left pending files");
         Console.WriteLine($"Committed {update.Version} verified without replacing launcher");
     }
     else
@@ -127,7 +165,7 @@ try
     }
     foreach (var name in keep)
         Require(File.ReadAllText(Path.Combine(root, name)) == "# keep " + name, "Modified " + name);
-    Require(File.GetLastWriteTimeUtc(runtime) != sentinel, "Shared runtime was not replaced");
+    Require((File.GetLastWriteTimeUtc(runtime) == sentinel) == reuseRuntime, "Unexpected shared runtime replacement");
     foreach (var target in Directory.EnumerateFiles(args[3], "*", SearchOption.AllDirectories))
     {
         string name = Path.GetRelativePath(args[3], target);
@@ -142,6 +180,21 @@ finally
         if (FindProgram(program) is { } owned) StopTrial(owned);
 }
 
+// Measure against the independently published trees and the ZIP central directory, not the signed index.
+static long ChangedPayloadBytes(string root, string target, string archive)
+{
+    using var zip = ZipFile.OpenRead(archive);
+    long bytes = 0;
+    foreach (string file in Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories))
+    {
+        string name = Path.GetRelativePath(target, file);
+        string installed = Path.Combine(root, name);
+        if (File.Exists(installed) && Digest(installed).SequenceEqual(Digest(file))) continue;
+        bytes += zip.GetEntry(name.Replace('\\', '/'))?.CompressedLength
+            ?? throw new InvalidDataException("Missing ZIP entry: " + name);
+    }
+    return bytes;
+}
 static byte[] Digest(string path)
 {
     using var stream = File.OpenRead(path);
@@ -200,6 +253,71 @@ static (IntPtr Dialog, IntPtr YesButton) FindRecoveryDialog(int processId)
         return false;
     }, IntPtr.Zero);
     return (foundDialog, foundYes);
+}
+
+// No public downloads. The pinned channel and its redirected package are served from trial artifacts.
+internal sealed class TrialRelease : HttpMessageHandler
+{
+    private static readonly Uri Blob = new("https://release-assets.githubusercontent.com/trial.zip");
+    public byte[] Catalog { get; set; } = Array.Empty<byte>();
+    public string Archive { get; set; } = "";
+    public Uri? Url { get; set; }
+    public bool ExpectRanges { get; set; }
+    public bool IgnoreRange { get; set; }
+    public bool Truncate { get; set; }
+    public (long From, long To)? ResumeAt { get; private set; }
+    private long _sent;
+    public long Sent => Interlocked.Read(ref _sent);
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var uri = request.RequestUri!;
+        if (request.Method != HttpMethod.Get) throw new Exception("Expected GET");
+        if (uri.Host == "github.com" && uri.AbsolutePath.EndsWith(".signed", StringComparison.Ordinal))
+            return Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(Catalog) });
+        if ((request.Headers.Range != null) != ExpectRanges)
+            throw new Exception($"Unexpected Range header for {uri}: {request.Headers.Range}");
+        if (uri == Url)
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = Blob } });
+        if (uri != Blob) throw new Exception("Unexpected download URL");
+        if (request.Headers.Range == null || IgnoreRange)
+        {
+            var file = File.OpenRead(Archive);
+            Interlocked.Add(ref _sent, file.Length);
+            return Task.FromResult(new HttpResponseMessage { Content = new StreamContent(file) });
+        }
+        using var input = File.OpenRead(Archive);
+        if (request.Headers.Range.Unit != "bytes" ||
+            request.Headers.Range.Ranges.Single() is not { From: long from, To: long to } || to >= input.Length)
+            throw new Exception("Expected a bounded byte range");
+        long length = to - from + 1;
+        long count = length;
+        if (Truncate)
+        {
+            Truncate = false;
+            count = length / 2;
+            ResumeAt = (from + count, to);
+        }
+        else if (ResumeAt is { } resume)
+        {
+            if ((from, to) != resume) throw new Exception($"Expected resume at {resume}, received {from}-{to}");
+            Console.WriteLine($"Resumed exactly at bytes={from}-{to} after {Sent} bytes");
+            ResumeAt = null;
+        }
+        input.Position = from;
+        using var reader = new BinaryReader(input);
+        var data = reader.ReadBytes(checked((int)count));
+        Interlocked.Add(ref _sent, data.Length);
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent)
+        {
+            RequestMessage = request,
+            Content = new ByteArrayContent(data)
+            {
+                Headers = { ContentLength = length, ContentRange = new ContentRangeHeaderValue(from, to, input.Length) }
+            }
+        });
+    }
 }
 
 internal static class Win32

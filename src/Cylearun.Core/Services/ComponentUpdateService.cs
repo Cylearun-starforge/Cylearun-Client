@@ -99,14 +99,16 @@ public sealed partial class ComponentUpdateService
     public string PackagePath(UpdateComponent component) => Path.Combine(_cache, component + ".zip");
 
     // The distribution's HTTP handler disables redirects. Validate every hop before sending another GET.
-    private async Task<HttpResponseMessage> GetUpdateAsync(Uri source, CancellationToken ct)
+    private async Task<HttpResponseMessage> GetUpdateAsync(Uri source, CancellationToken ct,
+        System.Net.Http.Headers.RangeHeaderValue? range = null)
     {
-        if (!IsReleaseChannel)
+        if (!IsReleaseChannel && range == null)
             return await _client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         Uri target = source;
         for (int redirects = 0; ; redirects++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, target);
+            request.Headers.Range = range;
             request.Headers.UserAgent.ParseAdd("CylearunLauncher/1.0");
             var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
@@ -137,17 +139,30 @@ public sealed partial class ComponentUpdateService
         return slash >= 0 && url[(slash + 1)..] == file && Regex.IsMatch(url[prefix.Length..slash], ReleaseVersion);
     }
 
-    public async Task<string> StageAsync(ComponentUpdate offer, IProgress<int>? progress = null, CancellationToken ct = default)
+    public async Task<string> StageAsync(ComponentUpdate offer, IProgress<int>? progress = null,
+        CancellationToken ct = default, IProgress<long>? plannedBytes = null)
     {
         using var session = OpenSession();
         EnsureNoPendingInstall();
+        var catalog = ReadCached();
         void CheckOffer()
         {
-            if (!Enum.IsDefined(offer.Component) || ReadCached()?.Includes(offer) != true)
+            var current = ReadCached();
+            if (!Enum.IsDefined(offer.Component) || current?.Includes(offer) != true || current.Revision != catalog?.Revision)
                 throw new InvalidDataException("更新清单已改变，请重新检查。");
         }
         CheckOffer();
+        if (offer.Component == UpdateComponent.Launcher && catalog!.Files.Count != 0)
+            return await Task.Run(() => StageFilesAsync(offer, catalog.Files, progress, plannedBytes, CheckOffer, ct), ct)
+                .ConfigureAwait(false);
+        plannedBytes?.Report(offer.Bytes);
         using var response = await GetUpdateAsync(offer.Url, ct).ConfigureAwait(false);
+        return await SavePackageAsync(offer, response, progress, CheckOffer, ct).ConfigureAwait(false);
+    }
+
+    private async Task<string> SavePackageAsync(ComponentUpdate offer, HttpResponseMessage response,
+        IProgress<int>? progress, Action checkOffer, CancellationToken ct)
+    {
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength is long bytes && bytes != offer.Bytes)
             throw new InvalidDataException("更新包大小不符。");
@@ -178,7 +193,7 @@ public sealed partial class ComponentUpdateService
             if (total != offer.Bytes || !Convert.ToHexString(hash.GetHashAndReset()).Equals(offer.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("更新包未通过完整性检查。");
             ct.ThrowIfCancellationRequested();
-            CheckOffer();
+            checkOffer();
             string destination = PackagePath(offer.Component);
             File.Move(temp, destination, overwrite: true);
             created = false;
@@ -231,6 +246,16 @@ public sealed partial class ComponentUpdateService
             File.Move(temporary, CatalogPath, overwrite: true);
         }
         finally { File.Delete(temporary); }
+        if (previous?.Launcher is { } old && previous.HasLauncherFileIndex &&
+            !old.Sha256.Equals(next.Launcher?.Sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                using var parts = LockParts();
+                CleanupParts(old, previous.Files);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { }
+        }
         return next;
     }
 }

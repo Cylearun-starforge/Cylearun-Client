@@ -45,8 +45,9 @@ Platform='{platform}'
 Version='99.0.0'
 From=['{current}']
 Url='https://example.invalid/launcher.zip'
-Bytes=3
-Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
+Bytes=121634816
+Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+# CYFILE1 128 3 0 3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad cnVudGltZS5kbGw=";
             var signature = key.SignData(Encoding.UTF8.GetBytes(policy), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             File.WriteAllText(Path.Combine(cache.FullName, "catalog.signed"), Convert.ToBase64String(signature) + "\n" + policy);
             File.WriteAllText(settings.SettingsFilePath, $"GameDirectory = '{external.FullName}'");
@@ -54,6 +55,7 @@ Sha256='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'";
             try
             {
                 outputFile.WriteLine($"{channel} {vm.LauncherUpdate?.Version ?? "none"} {Path.GetFileName(vm.Settings.GameDirectory)}");
+                if (vm.LauncherUpdate != null) File.WriteAllText(Path.Combine(output, "IndexedOffer.txt"), vm.LauncherOffer);
             }
             finally { vm.Shutdown(); }
         }

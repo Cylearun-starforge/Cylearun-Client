@@ -12,6 +12,8 @@ public sealed class UpdateCatalog
 {
     internal const int MaxBytes = 128 * 1024;
     private readonly Document _document;
+    internal IReadOnlyList<UpdateFile> Files { get; private init; } = Array.Empty<UpdateFile>();
+    public bool HasLauncherFileIndex => Files.Count > 0;
     public long Revision => _document.Revision;
     internal ComponentUpdate? Launcher => _document.Launcher?.Offer(UpdateComponent.Launcher);
     internal ComponentUpdate? Game => _document.Game?.Offer(UpdateComponent.Game);
@@ -24,6 +26,7 @@ public sealed class UpdateCatalog
         if (signed.Length > MaxBytes || split <= 0 || split > 2048)
             throw new InvalidDataException("更新清单格式有误。");
         Document doc;
+        IReadOnlyList<UpdateFile> files;
         try
         {
             using var rsa = RSA.Create();
@@ -33,8 +36,10 @@ public sealed class UpdateCatalog
                 !rsa.VerifyData(bytes, Convert.FromBase64String(Encoding.ASCII.GetString(signed, 0, split)),
                     HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
                 throw new InvalidDataException("更新清单签名无效。");
-            doc = Toml.ToModel<Document>(new UTF8Encoding(false, true).GetString(bytes),
+            var text = new UTF8Encoding(false, true).GetString(bytes);
+            doc = Toml.ToModel<Document>(text,
                 options: new TomlModelOptions { ConvertPropertyName = name => name });
+            files = UpdateFile.Parse(text, doc.Launcher?.Bytes ?? -1);
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException or TomlException or DecoderFallbackException)
         {
@@ -54,7 +59,7 @@ public sealed class UpdateCatalog
         if (doc.Revision <= 0) throw new InvalidDataException("缺少更新清单序号。");
         doc.Game?.Validate(false);
         doc.Launcher?.Validate(true);
-        return new UpdateCatalog(doc);
+        return new UpdateCatalog(doc) { Files = files };
     }
 
     public IReadOnlyList<ComponentUpdate> ForVersions(string launcher, string game)
