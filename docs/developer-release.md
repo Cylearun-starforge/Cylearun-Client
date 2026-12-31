@@ -2,7 +2,7 @@
 
 ## 领取和迁移
 
-首次使用请向制作组领取 Windows x64 整合包。解压后运行 `Client\Cylearun.Launcher.exe`。`Client\Game\` 放获准分发的本体，独立工具放在与 `Client\` 并列的 `Tools\`。开发者可用 `CYLEARUN_GAME_DIR` 或 `settings.toml` 的 `GameDirectory` 指向已有游戏目录。F12 可检查对局配置和按钮命中范围、复制或导出预览。协议和启动命令覆盖只在 Debug 提供。
+首次使用请向制作组领取 Windows x64 整合包。解压后运行 `Client\Cylearun.Launcher.exe`。`Client\Game\` 放获准分发的本体，独立工具放在与 `Client\` 并列的 `Tools\`。开发者可用 `CYLEARUN_GAME_DIR`、`settings.toml` 的 `GameDirectory` 或 F12 调试工作台切换已有游戏目录。F12 同时提供启动协议与参数调试、规则 INI 动态叠加、键值来源查询、外部 `.SAV` 载入、IRC 报文监控、`spawn.ini` / `spawnmap.ini` 预览导出和按钮命中轮廓。
 
 已有 `0.4.0` 开发者版需要一次手动迁移。
 
