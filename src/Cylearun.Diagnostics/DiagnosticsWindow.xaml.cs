@@ -37,6 +37,7 @@ public partial class DiagnosticsWindow : Window
         Status.Text = host.CurrentStatusSummary;
 
         Run(RebuildOverlayCheckboxes);
+        Run(RebuildScenarioRows);
         RefreshPreview();
         Run(ExecuteRuleQuery);
 
@@ -128,6 +129,7 @@ public partial class DiagnosticsWindow : Window
         _host.Settings.SyncVideoSettingsToRa2MdIni = Sync.IsChecked == true;
         _host.SaveSettings();
         RebuildOverlayCheckboxes();
+        RebuildScenarioRows();
         RefreshPreview();
         ExecuteRuleQuery();
         Status.Text = _host.CurrentStatusSummary;
@@ -210,6 +212,126 @@ public partial class DiagnosticsWindow : Window
         RebuildOverlayCheckboxes();
         Status.Text = "已清空所有调试规则叠加。";
     });
+
+    public void RebuildScenarioRows()
+    {
+        if (ScenarioList == null) return;
+        string filter = ScenarioFilter?.Text.Trim() ?? "";
+        var all = _host.AvailableTestScenarios;
+        ScenarioList.Children.Clear();
+        foreach (var entry in all)
+        {
+            if (filter.Length > 0 &&
+                !entry.Title.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                !entry.RelativePath.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                !entry.CategoryBadge.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                !entry.ModeOrGroup.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+            var launchBtn = new Button
+            {
+                Content = "一键启动",
+                Tag = entry.Key,
+                IsEnabled = entry.Available,
+                Padding = new Thickness(12, 3, 12, 3)
+            };
+            launchBtn.Click += LaunchScenarioClick;
+            DockPanel.SetDock(launchBtn, Dock.Right);
+
+            var selectBtn = new Button
+            {
+                Content = "定位预览",
+                Tag = entry.Key,
+                Padding = new Thickness(12, 3, 12, 3)
+            };
+            selectBtn.Click += SelectScenarioClick;
+            DockPanel.SetDock(selectBtn, Dock.Right);
+
+            string unavailable = entry.Available ? "" : $" [不可用: {entry.UnavailableReason}]";
+            var label = new TextBlock
+            {
+                Text = $"[{entry.CategoryBadge}] {entry.Title}  ({entry.RelativePath} · {entry.ModeOrGroup}){unavailable}",
+                ToolTip = entry.RelativePath,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = entry.Available ? Brushes.AliceBlue : Brushes.Salmon,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+
+            row.Children.Add(launchBtn);
+            row.Children.Add(selectBtn);
+            row.Children.Add(label);
+            ScenarioList.Children.Add(row);
+        }
+
+        int testCount = all.Count(e => e.Kind == DiagnosticScenarioKind.TestMap);
+        int survivalCount = all.Count(e => e.Kind == DiagnosticScenarioKind.SurvivalMap);
+        int missionCount = all.Count(e => e.Kind == DiagnosticScenarioKind.TextTestMission);
+        ScenarioSummary.Text = all.Count == 0
+            ? @"当前游戏目录未发现 Maps\Test\*、Maps\Survival\* 或 BattleLC.ini Text_Test 测试关卡。"
+            : $@"共发现 {all.Count} 项测试场景（Maps\Test: {testCount} · Maps\Survival: {survivalCount} · Text_Test: {missionCount}）。可一键定位预览或直接启动。";
+    }
+
+    private void FilterScenarios(object sender, TextChangedEventArgs e)
+    {
+        if (IsInitialized) Run(RebuildScenarioRows);
+    }
+
+    private void RefreshScenarios(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        _host.RefreshTestScenarios();
+        RebuildScenarioRows();
+    });
+
+    private void SelectScenarioClick(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        if (sender is not Button { Tag: string key }) return;
+        _host.SelectTestScenario(key);
+        RefreshPreview();
+        ExecuteRuleQuery();
+        Status.Text = $"已定位到测试场景：{key}";
+    });
+
+    private async void LaunchScenarioClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string key } btn) return;
+        btn.IsEnabled = false;
+        Exception? failure = null;
+        try
+        {
+            try
+            {
+                await _host.LaunchTestScenarioAsync(key);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+
+            void FinishUi()
+            {
+                RefreshPreview();
+                Run(ExecuteRuleQuery);
+                Status.Text = failure != null ? failure.Message : $"已启动测试场景：{key}";
+            }
+
+            if (Dispatcher.CheckAccess()) FinishUi();
+            else await Dispatcher.InvokeAsync(FinishUi);
+        }
+        finally
+        {
+            void RestoreButton()
+            {
+                var current = _host.AvailableTestScenarios.FirstOrDefault(
+                    s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+                btn.IsEnabled = current?.Available ?? true;
+            }
+
+            if (Dispatcher.CheckAccess()) RestoreButton();
+            else await Dispatcher.InvokeAsync(RestoreButton);
+        }
+    }
 
     private void RunRuleQuery(object sender, RoutedEventArgs e) => Run(ExecuteRuleQuery);
 

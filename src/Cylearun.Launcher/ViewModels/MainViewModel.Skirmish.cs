@@ -16,6 +16,7 @@ public sealed partial class MainViewModel
 {
     private bool _skirmishRunning;
     private bool _previewMapsOnly;
+    partial void AllowDiagnosticMapWhenPreviewOnly(GameMapInfo? map, ref bool allowed);
     public IReadOnlyList<ChoiceOption<int>> SkirmishSpeeds { get; } = new ChoiceOption<int>[]
     {
         new(120, "不限速"), new(60, "快速 (60 FPS)"), new(30, "正常 (30 FPS)"),
@@ -37,7 +38,9 @@ public sealed partial class MainViewModel
         using var mission = raid ? RaidMapFile.OpenForLaunch(AllMaps, ActiveRaid) : null;
         var map = raid ? mission!.Map : SelectedMap;
         var slots = raid ? RaidSlots : SkirmishSlots;
-        if (!preview && (_previewMapsOnly || map == null))
+        bool diagnosticAllowed = false;
+        if (!raid) AllowDiagnosticMapWhenPreviewOnly(map, ref diagnosticAllowed);
+        if (!preview && ((_previewMapsOnly && !diagnosticAllowed) || map == null))
             throw new InvalidOperationException("未找到可用的遭遇战地图，请检查《虚幻》整合包。");
         if (!raid && map != null && SkirmishCapacityWarning(map) is { } warning)
             throw new InvalidOperationException(warning);
@@ -49,9 +52,14 @@ public sealed partial class MainViewModel
         return _launcherService.LaunchSkirmish(ini, Settings, map, dryRunOnly: preview);
     }
 
-    private Task PlaySkirmishAsync(bool raid = false)
+    private Task PlaySkirmishAsync(bool raid = false) => PlaySkirmishCoreAsync(raid);
+
+    internal Task<(bool Launched, string? ErrorMessage)> PlaySkirmishCoreAsync(bool raid = false)
     {
-        if (_skirmishRunning || !CanPlayCurrentVersion()) return Task.CompletedTask;
+        if (_skirmishRunning)
+            return Task.FromResult<(bool, string?)>((false, "对局正在运行，请先退出当前对局。"));
+        if (!CanPlayCurrentVersion())
+            return Task.FromResult<(bool, string?)>((false, StatusMessage));
         var map = raid ? RaidMap : SelectedMap;
         var slots = raid ? RaidSlots : SkirmishSlots;
         var mode = GameModeCatalog.CatalogId(raid ? GameMatchOptions.TraditionalMode : OptGameMode);
@@ -63,38 +71,46 @@ public sealed partial class MainViewModel
         return PlayMatchAsync(() => PrepareSkirmish(preview: false, raid), match);
     }
 
-    private async Task PlayMatchAsync(Func<LaunchResult> launchMatch, MatchContext match, IDisposable? bridge = null)
+    private async Task<(bool Launched, string? ErrorMessage)> PlayMatchAsync(Func<LaunchResult> launchMatch, MatchContext match, IDisposable? bridge = null)
     {
         var session = match.Session;
         _skirmishRunning = true;
         bool closeLauncher = false;
+        bool processLaunched = false;
+        string? launchError = null;
         try
         {
             var launch = launchMatch();
             if (!launch.Launched || launch.Completion == null)
             {
                 session?.LaunchFailed();
-                ReportMatchFailure(match.Kind, "游戏未能启动，请检查《虚幻》整合包。");
-                return;
+                launchError = "游戏未能启动，请检查《虚幻》整合包。";
+                ReportMatchFailure(match.Kind, launchError);
+                return (false, launchError);
             }
+            processLaunched = true;
             session?.Started(launch.MapSha1, launch.RuleHash);
             closeLauncher = await CompleteMatchAsync(launch.Completion, match);
             if (match.Kind != MatchKind.Multiplayer) session?.ReturnToRoom(!closeLauncher);
+            return (true, null);
         }
         catch (InvalidOperationException ex)
         {
             session?.LaunchFailed(ex);
+            launchError = ex.Message;
             ReportMatchFailure(match.Kind, ex.Message);
         }
         catch (FileNotFoundException ex)
         {
             session?.LaunchFailed(ex);
+            launchError = string.IsNullOrWhiteSpace(ex.Message) ? "游戏文件或所选地图缺失，请检查《虚幻》整合包。" : ex.Message;
             ReportMatchFailure(match.Kind, "游戏文件或所选地图缺失，请检查《虚幻》整合包。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException)
         {
             session?.LaunchFailed(ex);
-            ReportMatchFailure(match.Kind, "启动失败，请检查游戏文件是否完整、可写且未被占用。");
+            launchError = "启动失败，请检查游戏文件是否完整、可写且未被占用。";
+            ReportMatchFailure(match.Kind, launchError);
         }
         finally
         {
@@ -103,6 +119,7 @@ public sealed partial class MainViewModel
             if (closeLauncher) Application.Current.Shutdown();
             CommandManager.InvalidateRequerySuggested();
         }
+        return (processLaunched, launchError);
     }
 
     private void ReportMatchFailure(MatchKind kind, string message)
@@ -115,9 +132,9 @@ public sealed partial class MainViewModel
     // games keep the room open, and failures need the launcher to display them.
     public async Task<bool> CompleteMatchAsync(Task<MatchConclusion> completion, MatchContext match)
     {
-        var window = Application.Current.MainWindow;
+        var window = Application.Current?.MainWindow;
         bool closeLauncher = false;
-        window.Hide();
+        window?.Hide();
         try
         {
             var conclusion = await completion;
@@ -127,7 +144,7 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            if (!closeLauncher && !window.IsVisible && !window.Dispatcher.HasShutdownStarted)
+            if (window != null && !closeLauncher && !window.IsVisible && !window.Dispatcher.HasShutdownStarted)
             {
                 window.Show();
                 if (window.ShowActivated) window.Activate();

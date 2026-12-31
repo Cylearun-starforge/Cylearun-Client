@@ -293,18 +293,10 @@ public static class SpawnIniBuilder
         bool lightCone = map?.IsLightCone == true;
         var gameOptions = map?.GameOptions ?? FactionCatalog.Load(null, lightCone);
         var playableFactions = gameOptions.Sides;
-        var fullPalette = gameOptions.Colors;
-        var disallowedColorIndices = new HashSet<int>();
-        if (modeDef != null)
-        {
-            foreach (int cPos in modeDef.DisallowedPlayerColors)
-                if (cPos >= 0 && cPos < fullPalette.Count)
-                    disallowedColorIndices.Add(fullPalette[cPos].Index);
-        }
-        var palette = fullPalette.Where(c => !disallowedColorIndices.Contains(c.Index)).ToList();
+        var palette = gameOptions.GetAllowedColors(modeDef);
         if (palette.Count == 0)
             throw new InvalidOperationException("当前模式或地图没有可用颜色。");
-        var validColors = palette.Select(c => c.Index).ToHashSet();
+        var validColors = gameOptions.GetAllowedColorIndices(modeDef).ToHashSet();
         if ((traditionalSkirmish || networkSession != null) && validColors.Count < activeSlots.Count)
             throw new InvalidOperationException("当前模式或地图的可用颜色数量不足，无法为所有席位分配不重复的颜色。");
 

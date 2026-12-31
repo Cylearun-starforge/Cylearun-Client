@@ -50,7 +50,7 @@ public sealed partial class YrGameLauncherService
             };
         }
 
-        bool useModCommand = SettingsService.IsLightCone(gameDirectory);
+        bool useModCommand = SettingsService.IsCylearunMod(gameDirectory);
 #if DEBUG || DEVELOPER
         useModCommand &= settings.LaunchMethod is GameLaunchMethod.Auto or GameLaunchMethod.Syringe;
 #else
@@ -71,11 +71,13 @@ public sealed partial class YrGameLauncherService
                 return MakeInfo(gamemdSpawn, "-SPAWN", gameDirectory, GameLaunchMethod.SpawnerExe);
             case GameLaunchMethod.DirectGamemd:
                 return MakeInfo(gamemd, "-SPAWN", gameDirectory, GameLaunchMethod.DirectGamemd);
+#if DEBUG || DEVELOPER
             case GameLaunchMethod.Custom:
                 var customExe = Path.IsPathRooted(settings.CustomExecutable)
                     ? settings.CustomExecutable
                     : Path.Combine(gameDirectory, settings.CustomExecutable);
                 return MakeInfo(customExe, settings.CustomArguments, gameDirectory, GameLaunchMethod.Custom);
+#endif
             default:
                 if (File.Exists(syringe) && File.Exists(gamemd))
                     return MakeInfo(syringe, "\"gamemd.exe\" -SPAWN", gameDirectory, GameLaunchMethod.Syringe);
@@ -99,9 +101,9 @@ public sealed partial class YrGameLauncherService
             : settings.GameDirectory;
 
         var cmd = ResolveLaunchCommand(targetDir, settings);
-        bool lightCone = SettingsService.IsLightCone(targetDir);
-        if (lightCone && !dryRunOnly) ValidateCylearunFiles(cmd);
-        return ExecuteLaunch(spawnIni, settings, cmd, sourceMapPath, dryRunOnly, isCylearun: lightCone);
+        bool isCylearun = SettingsService.IsCylearunMod(targetDir);
+        if (isCylearun && !dryRunOnly) ValidateCylearunFiles(cmd);
+        return ExecuteLaunch(spawnIni, settings, cmd, sourceMapPath, dryRunOnly, isCylearun);
     }
 
     public LaunchResult LaunchMission(CampaignMission mission, CampaignDifficulty difficulty, LauncherSettings settings,
@@ -309,7 +311,7 @@ public sealed partial class YrGameLauncherService
         {
             if (activeRenderer != null)
             {
-                if (activeRenderer.UsesCustomWindowedOption && !string.IsNullOrEmpty(activeRenderer.ConfigFileName))
+                if (activeRenderer.UsesCustomWrapperWindowSettings && !string.IsNullOrEmpty(activeRenderer.ConfigFileName))
                 {
                     wrapperPath = GamePathGuard.ResolveSafeChildPath(
                         gameDirectory, Path.GetFileName(activeRenderer.ConfigFileName), singleFileNameOnly: true);
@@ -337,6 +339,7 @@ public sealed partial class YrGameLauncherService
 
         if (activeRenderer != null)
         {
+            bool hasWrapperFile = wrapperPath != null && File.Exists(wrapperPath);
             string existingComp = doc.GetValue("Compatibility", "Renderer").Trim();
             string rendererNameToWrite = !string.IsNullOrEmpty(existingComp) ? existingComp : activeRenderer.InternalName;
             RendererService.WriteModRendererAndWindowFlags(
@@ -344,8 +347,8 @@ public sealed partial class YrGameLauncherService
                 rendererNameToWrite,
                 settings.WindowedMode,
                 settings.BorderlessWindowed,
-                activeRenderer.UsesCustomWindowedOption,
-                activeRenderer.UsesCustomBorderlessOption);
+                hasWrapperFile && activeRenderer.UsesCustomWindowedOption,
+                hasWrapperFile && activeRenderer.UsesCustomBorderlessOption);
         }
         else
         {

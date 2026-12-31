@@ -31,9 +31,15 @@ public sealed record RendererOption(
 {
     public bool IsDummy => string.IsNullOrEmpty(DllName);
     public bool UsesCustomWindowedOption =>
-        !string.IsNullOrEmpty(WindowedModeSection) && !string.IsNullOrEmpty(WindowedModeKey);
+        !string.IsNullOrEmpty(ConfigFileName) &&
+        !string.IsNullOrEmpty(WindowedModeSection) &&
+        !string.IsNullOrEmpty(WindowedModeKey);
     public bool UsesCustomBorderlessOption =>
-        !string.IsNullOrEmpty(WindowedModeSection) && !string.IsNullOrEmpty(BorderlessWindowedModeKey);
+        !string.IsNullOrEmpty(ConfigFileName) &&
+        !string.IsNullOrEmpty(WindowedModeSection) &&
+        !string.IsNullOrEmpty(BorderlessWindowedModeKey);
+    internal bool UsesCustomWrapperWindowSettings =>
+        UsesCustomWindowedOption || UsesCustomBorderlessOption;
 
     public bool IsAllowedForOs(RendererOsVersion os) => !DisallowedOperatingSystems.Contains(os);
     public override string ToString() => UIName;
@@ -236,13 +242,13 @@ public sealed class RendererService
                 if (!targetCfgExisted && stagedNewConfigBytes != null)
                     WriteRootFileBytes(cleanRoot, selectedTargetCfg, stagedNewConfigBytes);
 
-                if (selected.UsesCustomWindowedOption || backendRendererSelector != null)
+                if (selected.UsesCustomWrapperWindowSettings || backendRendererSelector != null)
                 {
                     EnsureWritableTargetIfPresent(targetCfgFull);
                     var wrapperDoc = File.Exists(targetCfgFull) ? IniDocument.LoadFile(targetCfgFull) : new IniDocument();
                     if (backendRendererSelector != null)
                         wrapperDoc.SetValue("ddraw", "Renderer", backendRendererSelector);
-                    if (selected.UsesCustomWindowedOption)
+                    if (selected.UsesCustomWrapperWindowSettings)
                         WriteWrapperWindowSettings(wrapperDoc, selected, windowedMode, borderlessWindowed, screenWidth, screenHeight);
                     wrapperDoc.SaveFile(targetCfgFull);
                 }
@@ -311,11 +317,13 @@ public sealed class RendererService
         int screenWidth,
         int screenHeight)
     {
-        if (!renderer.UsesCustomWindowedOption)
+        if (!renderer.UsesCustomWrapperWindowSettings)
             return;
 
-        wrapperDoc.SetValue(renderer.WindowedModeSection, renderer.WindowedModeKey, windowedMode, "true", "false");
-        if (!string.IsNullOrEmpty(renderer.BorderlessWindowedModeKey))
+        if (renderer.UsesCustomWindowedOption)
+            wrapperDoc.SetValue(renderer.WindowedModeSection, renderer.WindowedModeKey, windowedMode, "true", "false");
+
+        if (renderer.UsesCustomBorderlessOption)
         {
             bool borderlessVal = renderer.IsBorderlessWindowedModeKeyReversed
                 ? !borderlessWindowed
@@ -332,7 +340,7 @@ public sealed class RendererService
 
     public (bool WindowedMode, bool BorderlessWindowed)? TryReadWrapperWindowedState(string gameDirectory, RendererOption renderer)
     {
-        if (!renderer.UsesCustomWindowedOption || string.IsNullOrEmpty(renderer.ConfigFileName))
+        if (!renderer.UsesCustomWrapperWindowSettings || string.IsNullOrEmpty(renderer.ConfigFileName))
             return null;
 
         string cleanRoot = GamePathGuard.EnsureCleanDirectoryAncestry(gameDirectory);
@@ -342,9 +350,18 @@ public sealed class RendererService
             return null;
 
         var doc = IniDocument.LoadFile(cfgFull);
-        bool windowed = doc.GetBool(renderer.WindowedModeSection, renderer.WindowedModeKey, false);
+        string? modPath = null;
+        bool ReadModFlag(string key)
+        {
+            modPath ??= ResolveModSettingsPath(cleanRoot);
+            return File.Exists(modPath) && IniDocument.LoadFile(modPath).GetBool("Video", key, false);
+        }
+
+        bool windowed = renderer.UsesCustomWindowedOption
+            ? doc.GetBool(renderer.WindowedModeSection, renderer.WindowedModeKey, false)
+            : ReadModFlag("Video.Windowed");
         bool borderless;
-        if (!string.IsNullOrEmpty(renderer.BorderlessWindowedModeKey))
+        if (renderer.UsesCustomBorderlessOption)
         {
             bool raw = doc.GetBool(renderer.WindowedModeSection, renderer.BorderlessWindowedModeKey,
                 defaultValue: renderer.IsBorderlessWindowedModeKeyReversed);
@@ -352,8 +369,7 @@ public sealed class RendererService
         }
         else
         {
-            string modPath = ResolveModSettingsPath(cleanRoot);
-            borderless = File.Exists(modPath) && IniDocument.LoadFile(modPath).GetBool("Video", "NoWindowFrame", false);
+            borderless = ReadModFlag("NoWindowFrame");
         }
         return (windowed, borderless);
     }

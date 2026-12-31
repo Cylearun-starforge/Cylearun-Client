@@ -17,7 +17,7 @@ public sealed class GameMapInfo
 {
     public string Id { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
-    internal string CatalogDescription { get; init; } = "";
+    public string CatalogDescription { get; init; } = "";
     public string CatalogKey { get; init; } = "";
     public string FilePath { get; init; } = string.Empty;
     internal bool IsIndexedBattleMap { get; init; }

@@ -100,6 +100,22 @@
                 </DockPanel>
             </TabItem>
 
+            <TabItem Header="测试图与测试关" x:Name="TestScenariosTab">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="刷新列表" Click="RefreshScenarios"/>
+                        <TextBlock DockPanel.Dock="Left" Text="筛选：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBox x:Name="ScenarioFilter" TextChanged="FilterScenarios" VerticalContentAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock DockPanel.Dock="Top" x:Name="ScenarioSummary" Foreground="#8EE6FF" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                    <Border Background="#07131E" BorderBrush="#294B65" BorderThickness="1" Padding="12">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="ScenarioList"/>
+                        </ScrollViewer>
+                    </Border>
+                </DockPanel>
+            </TabItem>
+
             <TabItem Header="Spawn / 地图与存档" x:Name="SpawnTab">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">

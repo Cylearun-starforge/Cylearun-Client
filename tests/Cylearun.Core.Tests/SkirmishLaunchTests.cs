@@ -114,12 +114,18 @@ public sealed class SkirmishLaunchTests
         settings.CustomExecutable = "Example.exe";
         settings.CustomArguments = "-fixture";
         var command = _launcher.ResolveSkirmishCommand(settings);
+        var direct = _launcher.ResolveLaunchCommand(_root, settings);
 #if DEBUG || DEVELOPER
         Assert.AreEqual(InGame("Example.exe"), command.ExecutablePath);
         Assert.AreEqual("-fixture", command.Arguments);
+        Assert.AreEqual(GameLaunchMethod.Custom, direct.ResolvedMethod);
+        Assert.AreEqual(InGame("Example.exe"), direct.ExecutablePath);
+        Assert.AreEqual("-fixture", direct.Arguments);
 #else
         Assert.AreEqual(InGame("Syringe.exe"), command.ExecutablePath);
         StringAssert.Contains(command.Arguments, "-SPEEDCONTROL -LOG");
+        Assert.AreNotEqual(GameLaunchMethod.Custom, direct.ResolvedMethod);
+        Assert.AreEqual(InGame("Syringe.exe"), direct.ExecutablePath);
 #endif
     }
 
@@ -352,6 +358,52 @@ class Fixture {
         Assert.AreEqual("True", profile.GetValue("Channels", "LC"));
         Assert.AreEqual("old client", File.ReadAllText(InGame("RA2CY.ini")));
         Assert.AreEqual("vanilla", File.ReadAllText(InGame("RA2MD.ini")));
+    }
+
+    [TestMethod]
+    public void CyLoadSaveWritesPlayerSettingsAndModRendererToRa2CyIniLeavingVanillaRa2MdUntouched()
+    {
+        InstallTestProcess(lightCone: false);
+        File.WriteAllText(InGame("RA2CY.ini"), "[Video]\nClientResolutionX=1680\n[Video]\nScreenWidth=1920\n");
+        File.WriteAllText(InGame("ra2md.ini"), "VANILLA-SENTINEL");
+        File.WriteAllText(InGame("ddraw.dll"), "fixture");
+        File.WriteAllText(InGame("ddraw.ini"), "[ddraw]\nwindowed=false\nborder=true\nrenderer=opengl\n");
+
+        var settings = Settings;
+        settings.ScreenWidth = 1280;
+        settings.ScreenHeight = 720;
+        settings.WindowedMode = true;
+        settings.BorderlessWindowed = true;
+        settings.VoiceVolumePercent = 65;
+        settings.IsScoreShuffle = false;
+        settings.DetailLevel = 1;
+        settings.ShowDesignatorRange = false;
+
+        var saveIni = SpawnIniBuilder.BuildLoadSaveIni("CY001.SAV", "Commander");
+        var result = _launcher.Launch(saveIni, settings);
+        Assert.IsTrue(result.Launched);
+        if (result.ProcessId is int pid)
+        {
+            try { Process.GetProcessById(pid).WaitForExit(5000); }
+            catch (ArgumentException) { }
+        }
+
+        Assert.AreEqual("VANILLA-SENTINEL", File.ReadAllText(InGame("ra2md.ini")));
+        var cy = IniDocument.LoadFile(InGame("RA2CY.ini"));
+        Assert.AreEqual("1280", cy.GetValue("Video", "ScreenWidth"));
+        Assert.AreEqual("720", cy.GetValue("Video", "ScreenHeight"));
+        Assert.AreEqual("1680", cy.GetValue("Video", "ClientResolutionX"));
+        // CY cnc-ddraw wrapper owns windowed mode, so engine Video.Windowed stays "no".
+        Assert.AreEqual("no", cy.GetValue("Video", "Video.Windowed"));
+        Assert.AreEqual("0.65", cy.GetValue("Audio", "VoiceVolume"));
+        Assert.AreEqual("False", cy.GetValue("Audio", "IsScoreShuffle"));
+        Assert.AreEqual("1", cy.GetValue("Options", "DetailLevel"));
+        Assert.AreEqual("False", cy.GetValue("Phobos", "ShowDesignatorRange"));
+
+        var wrapper = IniDocument.LoadFile(InGame("ddraw.ini"));
+        Assert.AreEqual("true", wrapper.GetValue("ddraw", "windowed"));
+        Assert.AreEqual("false", wrapper.GetValue("ddraw", "border"));
+        Assert.AreEqual("opengl", wrapper.GetValue("ddraw", "renderer"));
     }
 
     [TestMethod]

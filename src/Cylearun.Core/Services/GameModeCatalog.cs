@@ -5,11 +5,19 @@ namespace Cylearun.Core.Services;
 
 public readonly record struct CoopHouseInfo(int Side, int Color, int StartingLocation);
 
+public enum OptionLockSource
+{
+    Mode,
+    Map,
+    Global
+}
+
 /// <summary>Resolved local rules for one map and mode. Only the mode ID travels in room state.</summary>
 public sealed class GameModeDefinition
 {
     public string Id { get; init; } = "";
     public bool ForceNoTeams { get; init; }
+    internal OptionLockSource ForceNoTeamsSource { get; init; } = OptionLockSource.Mode;
     public bool IsCoop { get; init; }
     public int CoopDifficultyLevel { get; init; }
     public bool HumanPlayersOnly { get; init; }
@@ -37,8 +45,55 @@ public sealed class GameModeDefinition
     public string MapCodeIniName { get; init; } = "";
     public IReadOnlyDictionary<string, string> ForcedOptions { get; init; } = new Dictionary<string, string>();
     public IReadOnlyDictionary<string, string> ForcedSpawnIniOptions { get; init; } = new Dictionary<string, string>();
+    internal IReadOnlyDictionary<string, OptionLockSource> ForcedOptionSources { get; init; } =
+        new Dictionary<string, OptionLockSource>(StringComparer.OrdinalIgnoreCase);
+    internal IReadOnlyDictionary<string, OptionLockSource> ForcedSpawnIniOptionSources { get; init; } =
+        new Dictionary<string, OptionLockSource>(StringComparer.OrdinalIgnoreCase);
     internal IniDocument? Controls { get; init; }
     internal int CatalogOrder { get; init; } = int.MaxValue;
+
+    public bool LocksCredits => ForcedOptions.ContainsKey("cmbCredits") || TryGetDirectCreditsLock(out _, out _);
+    public bool LocksUnitCount => ForcedOptions.ContainsKey("cmbStartingUnits") || TryGetDirectUnitCountLock(out _, out _);
+
+    public bool TryGetDirectCreditsLock(out int credits, out OptionLockSource source)
+    {
+        if (ForcedCredits >= 0)
+        {
+            credits = ForcedCredits;
+            source = OptionLockSource.Map;
+            return true;
+        }
+        if (ForcedSpawnIniOptions.TryGetValue("Credits", out var raw) &&
+            int.TryParse(raw.Trim(), out int parsed) && parsed >= 0)
+        {
+            credits = parsed;
+            source = ForcedSpawnIniOptionSources.TryGetValue("Credits", out var s) ? s : OptionLockSource.Mode;
+            return true;
+        }
+        credits = -1;
+        source = OptionLockSource.Mode;
+        return false;
+    }
+
+    public bool TryGetDirectUnitCountLock(out int unitCount, out OptionLockSource source)
+    {
+        if (ForcedUnitCount >= 0)
+        {
+            unitCount = ForcedUnitCount;
+            source = OptionLockSource.Map;
+            return true;
+        }
+        if (ForcedSpawnIniOptions.TryGetValue("UnitCount", out var raw) &&
+            int.TryParse(raw.Trim(), out int parsed) && parsed >= 0)
+        {
+            unitCount = parsed;
+            source = ForcedSpawnIniOptionSources.TryGetValue("UnitCount", out var s) ? s : OptionLockSource.Mode;
+            return true;
+        }
+        unitCount = -1;
+        source = OptionLockSource.Mode;
+        return false;
+    }
 
     private static readonly int[] LocalSpeeds = { 120, 60, 30, 20, 15, 12, 10 };
     private static readonly int[] LightConeRoomSpeeds = { 60, 45, 30, 20, 15, 12, 10 };
@@ -73,6 +128,10 @@ public sealed class GameModeDefinition
         options.HideLocation = Check("chkNoSpawnPreviews", Check("chkNoSpawnPreview", options.HideLocation));
         options.UnitCount = Number("cmbStartingUnits", options.UnitCount, GameMatchOptions.UnitCountCandidates);
         options.Credits = Number("cmbCredits", options.Credits, GameMatchOptions.CreditCandidates);
+        if (TryGetDirectUnitCountLock(out int directUnits, out _))
+            options.UnitCount = directUnits;
+        if (TryGetDirectCreditsLock(out int directCredits, out _))
+            options.Credits = directCredits;
         if (Index("cmbCombatTime") is >= 0 and < 5 and var time)
             options.BattleTime = GameMatchOptions.BattleTimeCandidates[time].Key;
         var speeds = network && lightCone ? LightConeRoomSpeeds : LocalSpeeds;
@@ -117,22 +176,27 @@ public static class GameModeCatalog
     internal static GameModeDefinition Read(IniDocument catalog, string id, IniDocument controls,
         IniSection? map = null, int order = int.MaxValue, bool isCustomMap = false, IniDocument? customMapDoc = null)
     {
-        Dictionary<string, string> Resolve(string key, bool spawn)
+        (Dictionary<string, string> Values, Dictionary<string, OptionLockSource> Sources) Resolve(string key, bool spawn)
         {
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            void Merge(IniSection? section)
+            var sources = new Dictionary<string, OptionLockSource>(StringComparer.OrdinalIgnoreCase);
+            void Merge(IniSection? section, OptionLockSource source)
             {
                 if (section == null) return;
-                foreach (var entry in section.Entries) result[entry.Key] = entry.Value;
+                foreach (var entry in section.Entries)
+                {
+                    result[entry.Key] = entry.Value;
+                    sources[entry.Key] = source;
+                }
             }
-            if (spawn) Merge(controls.GetSection(key));
-            Merge(catalog.GetSection(catalog.GetValue(id, key, spawn ? id + key : "")));
+            if (spawn) Merge(controls.GetSection(key), OptionLockSource.Global);
+            Merge(catalog.GetSection(catalog.GetValue(id, key, spawn ? id + key : "")), OptionLockSource.Mode);
             if (isCustomMap)
-                Merge(customMapDoc?.GetSection(key));
+                Merge(customMapDoc?.GetSection(key), OptionLockSource.Map);
             else if (map != null)
                 foreach (var section in map.Get(key).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                    Merge(catalog.GetSection(section));
-            return result;
+                    Merge(catalog.GetSection(section), OptionLockSource.Map);
+            return (result, sources);
         }
 
         static bool? ReadBool(IniSection? sec, string key)
@@ -183,7 +247,10 @@ public static class GameModeCatalog
         bool humanOnly = ReadBool(map, "HumanPlayersOnly") ?? ReadBool(modeSec, "HumanPlayersOnly") ?? false;
         bool mpOnly = ReadBool(map, isCustomMap ? "ClientMultiplayerOnly" : "MultiplayerOnly")
                       ?? ReadBool(modeSec, "MultiplayerOnly") ?? false;
-        bool forceNoTeams = !isCoop && (ReadBool(map, "ForceNoTeams") ?? ReadBool(modeSec, "ForceNoTeams") ?? false);
+        bool? mapForceNoTeams = ReadBool(map, "ForceNoTeams");
+        bool? modeForceNoTeams = ReadBool(modeSec, "ForceNoTeams");
+        bool forceNoTeams = !isCoop && (mapForceNoTeams ?? modeForceNoTeams ?? false);
+        var forceNoTeamsSource = mapForceNoTeams == true ? OptionLockSource.Map : OptionLockSource.Mode;
 
         var mapCoopSource = ReadBool(map, "IsCoopMission") == true ? map : null;
         var modeCoopSource = ReadBool(modeSec, "IsCoopMission") == true ? modeSec : null;
@@ -201,11 +268,15 @@ public static class GameModeCatalog
             .Concat(ReadInts(modeSec, "DisallowedComputerPlayerSides")).Distinct().ToArray();
         var disallowedColors = ReadInts(coopSource, "DisallowedPlayerColors").Distinct().ToArray();
 
+        var (forcedOptions, forcedOptionSources) = Resolve("ForcedOptions", false);
+        var (forcedSpawnOptions, forcedSpawnSources) = Resolve("ForcedSpawnIniOptions", true);
+
         return new GameModeDefinition
         {
             Id = id,
             CatalogOrder = order,
             ForceNoTeams = forceNoTeams,
+            ForceNoTeamsSource = forceNoTeamsSource,
             IsCoop = isCoop,
             CoopDifficultyLevel = coopDiff,
             HumanPlayersOnly = humanOnly,
@@ -226,8 +297,10 @@ public static class GameModeCatalog
             // IniDocument also accepts the older MapCodeININame spelling (case insensitive).
             MapCodeIniName = catalog.GetValue(id, "MapCodeIniName"),
             Controls = controls,
-            ForcedOptions = Resolve("ForcedOptions", false),
-            ForcedSpawnIniOptions = Resolve("ForcedSpawnIniOptions", true)
+            ForcedOptions = forcedOptions,
+            ForcedOptionSources = forcedOptionSources,
+            ForcedSpawnIniOptions = forcedSpawnOptions,
+            ForcedSpawnIniOptionSources = forcedSpawnSources
         };
     }
 }

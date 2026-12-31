@@ -153,8 +153,16 @@ public sealed class SettingsService
         return local;
     }
 
-    private static bool IsGameRoot(string root) =>
-        IsLightCone(root) || File.Exists(Path.Combine(root, "rulescy.ini"));
+    private static bool IsGameRoot(string root) => IsCylearunMod(root);
+
+    public static bool IsCylearunMod(string gameDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(gameDirectory)) return false;
+        return IsLightCone(gameDirectory) ||
+               File.Exists(Path.Combine(gameDirectory, "rulescy.ini")) ||
+               File.Exists(Path.Combine(gameDirectory, "artcy.ini")) ||
+               File.Exists(Path.Combine(gameDirectory, "INI", "CylearunMaps.ini"));
+    }
 
     public static bool IsLightCone(string gameDirectory)
     {

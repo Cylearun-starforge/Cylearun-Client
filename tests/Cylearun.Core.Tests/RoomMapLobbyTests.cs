@@ -1944,4 +1944,287 @@ IsCoopMission=true");
             dir.Delete(true);
         }
     }
+
+    [TestMethod]
+    public async Task DisallowedPlayerColorsExcludesSharedEngineIdsAndRejectsSelectionWhenAllColorsAreBanned()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "color-ban-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Resources"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "INI", "Game Options"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Maps", "Survival"));
+            File.WriteAllText(Path.Combine(dir.FullName, "ruleslc.ini"), "[General]");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "Game Options", "NavalCombat.ini"), "[GAYARD]\r\nTechLevel=11\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Resources", "GameOptions.ini"), @"[General]
+Sides=盟军,苏联
+InternalSideIndices=0,2
+[MPColors]
+金黄=255,223,94,3
+浅金=255,240,120,3
+赤红=222,0,0,7");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Survival\DupColor
+2=Maps\Survival\AllBanned
+[Survival]
+UIName=绝境逢生
+[Maps\Survival\DupColor]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=2
+IsCoopMission=true
+DisallowedPlayerColors=0
+[Maps\Survival\AllBanned]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=2
+IsCoopMission=true
+DisallowedPlayerColors=0,1,2");
+            const string starts = "[Header]\r\nNumberStartingPoints=2\r\nWaypoint1=20,30\r\nWaypoint2=60,90\r\n";
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Survival", "DupColor.map"), starts + "[Basic]\r\nName=DupColor\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Survival", "AllBanned.map"), starts + "[Basic]\r\nName=AllBanned\r\n");
+
+            var maps = new MapCatalogService().LoadSkirmishMaps(dir.FullName);
+            var dupMap = maps.Single(m => m.Id == "DupColor");
+            var allBannedMap = maps.Single(m => m.Id == "AllBanned");
+            string dupSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(dupMap.FilePath))).ToLowerInvariant();
+            string allBannedSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(allBannedMap.FilePath))).ToLowerInvariant();
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await ReadNotice("GAME");
+            _guest.IsLightCone = _host.IsLightCone = true;
+            var refresh = _guest.RefreshTunnelsAsync(ct: Token);
+            var packet = await _relay.ReceiveAsync(Token);
+            await _relay.SendAsync(packet.Buffer.AsMemory(0, 12), packet.RemoteEndPoint, Token);
+            await refresh;
+
+            await _guest.RefreshReadinessMapsAsync(dir.FullName, maps);
+            _host.LocalMap = _guest.LocalMap = dupMap;
+            var dupOpts = new GameMatchOptions { GameMode = "Survival", NavalCombat = true };
+            dupOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, dupMap, dupOpts, network: true).Hash;
+            await _host.CreateRoomAsync("DupColorRoom", 2, null, _guest.Tunnels.Single(), dupMap.DisplayName, dupSha1, dupOpts, Token);
+            await ReadNotice("GAME");
+            var chan = _host.ActiveRoom!.Room.ChannelName;
+            await _guest.JoinRoomAsync(_host.ActiveRoom.Room, ct: Token);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {chan} :@Alice Bob\r\n:server 366 Alice {chan} :End\r\n"), Token);
+            await DeliverState(await ReadNotice("LCMP"));
+
+            // Position 0 (engine ID 3) is disallowed, so position 1 sharing engine ID 3 must ALSO be rejected.
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.RequestPlayerOptionsAsync(new PlayerSlot
+            {
+                State = SlotState.Human, Username = "Bob", FactionId = "allied", ColorIndex = 3, SpawnLocation = 2, Team = PlayerTeam.None
+            }));
+
+            // Switch to AllBanned where all palette positions 0,1,2 are disallowed: room must NOT restore banned colors.
+            _host.LocalMap = _guest.LocalMap = allBannedMap;
+            var allBannedOpts = new GameMatchOptions { GameMode = "Survival", NavalCombat = true };
+            allBannedOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, allBannedMap, allBannedOpts, network: true).Hash;
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom.Slots, allBannedMap.DisplayName, allBannedOpts, allBannedSha1);
+            await DeliverState(await ReadNotice("LCMP"));
+
+            foreach (int rejectedColor in new[] { 3, 7, -1 })
+            {
+                await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.RequestPlayerOptionsAsync(new PlayerSlot
+                {
+                    State = SlotState.Human, Username = "Bob", FactionId = "allied", ColorIndex = rejectedColor, SpawnLocation = 2, Team = PlayerTeam.None
+                }));
+            }
+
+            Assert.ThrowsException<InvalidOperationException>(() =>
+                RoomLaunchReadiness.CheckCapacity(_host.ActiveRoom.Room, allBannedMap, _host.ActiveRoom.Slots));
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await _guest.RefreshReadinessMapsAsync("", Array.Empty<GameMapInfo>());
+        }
+        finally
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (dir.Exists) dir.Delete(true);
+                    break;
+                }
+                catch (IOException) when (attempt < 20)
+                {
+                    await Task.Delay(25);
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task R2AcceptsExactDirectCreditsAndUnitLocksButRejectsLegacyDropdownsAndUnforcedOutOfRangeSnapshotsBeforeReady()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "r2-direct-locks-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Resources"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "INI", "Game Options"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Maps", "Battle"));
+            File.WriteAllText(Path.Combine(dir.FullName, "ruleslc.ini"), "[General]");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "Game Options", "NavalCombat.ini"), "[GAYARD]\r\nTechLevel=11\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Resources", "GameOptions.ini"),
+                "[cmbCredits]\r\nItems=1000000,10000,20000\r\n[cmbStartingUnits]\r\nItems=20,0,1\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Battle\LegacyDropdown
+2=Maps\Battle\DirectLock
+3=Maps\Battle\PlainArena
+[LegacyMode]
+ForcedOptions=LegacyForced
+[LegacyForced]
+cmbCredits=0
+cmbStartingUnits=0
+[Maps\Battle\LegacyDropdown]
+GameModes=LegacyMode
+[Maps\Battle\DirectLock]
+GameModes=标准对决-传统
+Credits=5000
+UnitCount=0
+[Maps\Battle\PlainArena]
+GameModes=标准对决-传统");
+            const string starts = "[Header]\r\nWaypoint1=20,30\r\nWaypoint2=60,90\r\n";
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Battle", "LegacyDropdown.map"), starts + "[Basic]\r\nName=LegacyDropdown\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Battle", "DirectLock.map"), starts + "[Basic]\r\nName=DirectLock\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Battle", "PlainArena.map"), starts + "[Basic]\r\nName=PlainArena\r\n");
+
+            var maps = new MapCatalogService().LoadSkirmishMaps(dir.FullName);
+            var legacyMap = maps.Single(m => m.Id == "LegacyDropdown");
+            var directMap = maps.Single(m => m.Id == "DirectLock");
+            var plainMap = maps.Single(m => m.Id == "PlainArena");
+            string Sha1Of(GameMapInfo m) => Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(m.FilePath))).ToLowerInvariant();
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await ReadNotice("GAME");
+            _guest.IsLightCone = _host.IsLightCone = true;
+            var refresh = _guest.RefreshTunnelsAsync(ct: Token);
+            var packet = await _relay.ReceiveAsync(Token);
+            await _relay.SendAsync(packet.Buffer.AsMemory(0, 12), packet.RemoteEndPoint, Token);
+            await refresh;
+            var tunnel = _guest.Tunnels.Single();
+
+            // 1. Legacy CY dropdown values 1000000 credits / 20 units (docs/0.4.0-xna.md:61) must be rejected by R2 rooms,
+            //    BOTH when passed as effective 1000000/20 AND when disguised as raw 10000/0 with LegacyMode's RuleHash!
+            _host.LocalMap = legacyMap;
+            var legacyOpts = legacyMap.ApplyForcedOptions(new GameMatchOptions { GameMode = "LegacyMode", NavalCombat = true }, network: true);
+            Assert.AreEqual(1000000, legacyOpts.Credits);
+            Assert.AreEqual(20, legacyOpts.UnitCount);
+            string legacyHash = MatchRuleFiles.Load(dir.FullName, legacyMap, legacyOpts with { RuleHash = "" }, network: true).Hash;
+            legacyOpts.RuleHash = legacyHash;
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                _host.CreateRoomAsync("LegacyRejected", 2, null, tunnel, legacyMap.DisplayName, Sha1Of(legacyMap), legacyOpts, Token));
+
+            var disguisedLegacyOpts = new GameMatchOptions
+            {
+                GameMode = "LegacyMode",
+                Credits = 10000,
+                UnitCount = 0,
+                NavalCombat = true,
+                RuleHash = legacyHash
+            };
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                _host.CreateRoomAsync("DisguisedLegacyRejected", 2, null, tunnel, legacyMap.DisplayName, Sha1Of(legacyMap), disguisedLegacyOpts, Token));
+            Assert.ThrowsException<InvalidOperationException>(() =>
+                MatchRuleFiles.Load(dir.FullName, legacyMap, disguisedLegacyOpts, network: true));
+
+            // 2. Direct lock Credits=5000 / UnitCount=0 is accepted on host, preserved across guest initial sync (before VerifiedMap exists),
+            //    and passes RoomReadinessProbe + ToggleReadyAsync once verified against DirectLock.
+            using var guestOut = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            await _guest.RefreshReadinessMapsAsync(dir.FullName, maps);
+            _host.LocalMap = directMap;
+            var directOpts = directMap.ApplyForcedOptions(new GameMatchOptions { NavalCombat = true }, network: true);
+            Assert.AreEqual(5000, directOpts.Credits);
+            Assert.AreEqual(0, directOpts.UnitCount);
+            directOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, directMap, directOpts, network: true).Hash;
+
+            await _host.CreateRoomAsync("Direct5000", 2, null, tunnel, directMap.DisplayName, Sha1Of(directMap), directOpts, Token);
+            await ReadNotice("GAME");
+            var chan = _host.ActiveRoom!.Room.ChannelName;
+            await _guest.JoinRoomAsync(_host.ActiveRoom.Room, ct: Token);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {chan} :@Alice Bob\r\n:server 366 Alice {chan} :End\r\n"), Token);
+            var syncedDirect = await DeliverState(await ReadNotice("LCMP"));
+            Assert.AreEqual(5000, syncedDirect.MatchOptions!.Credits);
+            Assert.AreEqual(0, syncedDirect.MatchOptions.UnitCount);
+
+            await _guest.ToggleReadyAsync();
+            Assert.IsTrue(_guest.ActiveRoom!.IsReady);
+            Assert.AreSame(directMap, _guest.ActiveRoom.VerifiedMap);
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCREADY 1"));
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCREADY 0"));
+
+            // 3. Forged host snapshots sending UnitCount=11 or Credits=5000 on unforced PlainArena must fail guest probe (RuleMismatch)
+            //    and reject ToggleReadyAsync / MatchRuleFiles.Load before Ready!
+            string plainSha1 = Sha1Of(plainMap);
+            string plainHash = MatchRuleFiles.Load(dir.FullName, plainMap, new GameMatchOptions { NavalCombat = true }, network: true).Hash;
+            _host.LocalMap = plainMap;
+            var validPlainOpts = new GameMatchOptions { NavalCombat = true, RuleHash = plainHash };
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom.Slots, plainMap.DisplayName, validPlainOpts, plainSha1);
+            string validPlainWire = await ReadNotice("LCMP");
+            await DeliverState(validPlainWire);
+
+            foreach (var (badCredits, badUnits, rev) in new[] { (10000, 11, 10), (5000, 0, 11) })
+            {
+                var forged = DecodeState(validPlainWire);
+                forged.Revision = rev;
+                forged.Rules!.Credits = badCredits;
+                forged.Rules.UnitCount = badUnits;
+                string forgedB64 = Convert.ToBase64String(MessagePackSerializer.Serialize(
+                    forged, MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray)));
+                string forgedLine = $"NOTICE {chan} :\u0001LCMP {forgedB64}\u0001";
+
+                var afterForged = await DeliverState(forgedLine);
+                var mismatchLine = await ReadGuestNotice(guestOut, "LCREADY");
+                StringAssert.EndsWith(mismatchLine, "\u0001");
+                StringAssert.Contains(mismatchLine, $"LCREADY 0 {rev} 0 3");
+                Assert.AreEqual(RoomReadyBlocker.RuleMismatch,
+                    _guest.ActiveRoom.Slots.Single(s => s.IsLocalPlayer).ReadyBlocker);
+                await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.ToggleReadyAsync());
+                Assert.ThrowsException<InvalidOperationException>(() =>
+                    MatchRuleFiles.Load(dir.FullName, plainMap, afterForged.MatchOptions!, network: true));
+            }
+
+            // Also verify guest rejects a forged wire packet for LegacyDropdown carrying raw Credits=10000/UnitCount=0 + legacyHash before Ready!
+            var forgedLegacy = DecodeState(validPlainWire);
+            forgedLegacy.Revision = 12;
+            forgedLegacy.Map = legacyMap.DisplayName;
+            forgedLegacy.MapSha1 = Convert.FromHexString(Sha1Of(legacyMap));
+            forgedLegacy.Mode = "LegacyMode";
+            forgedLegacy.Rules!.Credits = 10000;
+            forgedLegacy.Rules.UnitCount = 0;
+            forgedLegacy.Rules.RuleHash = Convert.FromHexString(legacyHash);
+            string forgedLegacyB64 = Convert.ToBase64String(MessagePackSerializer.Serialize(
+                forgedLegacy, MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray)));
+            await DeliverState($"NOTICE {chan} :\u0001LCMP {forgedLegacyB64}\u0001");
+            var legacyMismatch = await ReadGuestNotice(guestOut, "LCREADY");
+            StringAssert.Contains(legacyMismatch, "LCREADY 0 12 0 3");
+            Assert.AreEqual(RoomReadyBlocker.RuleMismatch,
+                _guest.ActiveRoom.Slots.Single(s => s.IsLocalPlayer).ReadyBlocker);
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.ToggleReadyAsync());
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await _guest.RefreshReadinessMapsAsync("", Array.Empty<GameMapInfo>());
+        }
+        finally
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (dir.Exists) dir.Delete(true);
+                    break;
+                }
+                catch (IOException) when (attempt < 20)
+                {
+                    await Task.Delay(25);
+                }
+            }
+        }
+    }
 }

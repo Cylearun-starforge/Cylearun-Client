@@ -45,6 +45,27 @@ public sealed class GameOptionsCatalog
     public FactionDefinition Observer { get; init; } = FactionCatalog.Observer;
     public int? SpectatorInternalSideIndex { get; init; }
 
+    public IReadOnlyList<YrColorPalette.ColorOption> GetAllowedColors(GameModeDefinition? mode)
+    {
+        if (mode == null || mode.DisallowedPlayerColors.Count == 0)
+            return Colors;
+
+        var disallowedIndices = new HashSet<int>();
+        foreach (int pos in mode.DisallowedPlayerColors)
+        {
+            if (pos >= 0 && pos < Colors.Count)
+                disallowedIndices.Add(Colors[pos].Index);
+        }
+
+        if (disallowedIndices.Count == 0)
+            return Colors;
+
+        return Colors.Where(c => !disallowedIndices.Contains(c.Index)).ToArray();
+    }
+
+    public int[] GetAllowedColorIndices(GameModeDefinition? mode) =>
+        GetAllowedColors(mode).Select(c => c.Index).Distinct().ToArray();
+
     internal FactionDefinition? FindSideOrSelector(string? id)
     {
         if (string.IsNullOrWhiteSpace(id)) return null;

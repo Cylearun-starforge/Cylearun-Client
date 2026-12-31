@@ -620,7 +620,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     private async Task CreateRoomAsync(string roomName, int maxPlayers, string? customPassword, CnCNetTunnelInfo? tunnel,
         string mapName, string mapSha1, string gameMode, GameMatchOptions? options, CancellationToken ct)
     {
-        if (options != null) RoomRules.Validate(options);
+        if (options != null) RoomRules.Validate(options, LocalMap?.GetMode(gameMode));
         if (options != null && LocalMap is { IsOfficial: false } selected)
             mapName = PublishedMapName(selected, mapName, gameMode);
         if (maxPlayers is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(maxPlayers));
@@ -772,6 +772,16 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
 
     public async Task SetGuestReadyAsync(RoomLaunchReadiness? ready)
     {
+        bool needsProbeBeforeReady;
+        lock (gate)
+        {
+            var pendingCheck = active ?? throw new InvalidOperationException("No room.");
+            needsProbeBeforeReady = ready != null && pendingCheck.UsesFullOptions &&
+                pendingCheck.VerifiedMap == null && readinessCatalog != null;
+        }
+        if (needsProbeBeforeReady)
+            await ProbeGuestAsync().ConfigureAwait(false);
+
         CnCNetRoomSession session;
         Task notice;
         lock (gate)
@@ -782,6 +792,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 throw new InvalidOperationException("正在等待房主同步对局规则。");
             if (ready != null && current.LocalBlocker != RoomReadyBlocker.None)
                 throw new InvalidOperationException(RoomReadinessProbe.Guidance(current.LocalBlocker));
+            if (ready != null && current.UsesFullOptions && current.MatchOptions != null)
+                RoomRules.Validate(current.MatchOptions, (current.VerifiedMap ?? LocalMap)?.GetMode(current.MatchOptions.GameMode));
             if (ready != null && current.HasPendingSeat)
                 throw new InvalidOperationException("请等待房主确认席位后再准备。");
             if (current.IsHost || (ready != null && !ready.Matches(current)))
@@ -889,14 +901,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         return (catalog, map?.GetMode(gameModeOverride ?? session.Room.GameMode));
     }
 
-    private static int[] AllowedColorIndices(GameOptionsCatalog catalog, GameModeDefinition? mode)
-    {
-        if (mode == null || mode.DisallowedPlayerColors.Count == 0)
-            return catalog.Colors.Select(c => c.Index).Distinct().ToArray();
-        var bannedPos = mode.DisallowedPlayerColors.ToHashSet();
-        var filtered = catalog.Colors.Where((_, pos) => !bannedPos.Contains(pos)).Select(c => c.Index).Distinct().ToArray();
-        return filtered.Length > 0 ? filtered : catalog.Colors.Select(c => c.Index).Distinct().ToArray();
-    }
+    private static int[] AllowedColorIndices(GameOptionsCatalog catalog, GameModeDefinition? mode) =>
+        catalog.GetAllowedColorIndices(mode);
 
     private void NormalizeSeatsForMode(CnCNetRoomSession session, IList<PlayerSlot> slots, string? gameModeOverride = null)
     {
@@ -990,7 +996,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         var allowedColors = session.UsesFullOptions
             ? AllowedColorIndices(catalog, mode)
             : Enumerable.Range(0, YrColorPalette.Colors.Count).ToArray();
-        if ((color != -1 && !allowedColors.Contains(color)) ||
+        if (allowedColors.Length == 0 ||
+            (color != -1 && !allowedColors.Contains(color)) ||
             start is < 0 or > SpawnIniBuilder.MaxPlayers ||
             team is < 0 or > (int)PlayerTeam.D ||
             (team != 0 && (mode?.ForceNoTeams == true || mode?.IsCoop == true)) ||
@@ -1098,7 +1105,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     private Task BroadcastRoomStateAsync(IReadOnlyList<PlayerSlot> slots, string mapName, string gameMode,
         GameMatchOptions? options, string? mapSha1)
     {
-        if (options != null) RoomRules.Validate(options);
+        if (options != null) RoomRules.Validate(options, LocalMap?.GetMode(gameMode));
         if (options != null && LocalMap is { } selected)
             mapName = PublishedMapName(selected, mapName, gameMode);
         if (slots.Count > 8) throw new ArgumentOutOfRangeException(nameof(slots));
@@ -1399,7 +1406,13 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                         (!active.UsesFullOptions || s.Blocker > RoomReadyBlocker.TunnelUnavailable || s.R ||
                          s.S != (int)SlotState.Human || IgnoreCase.Equals(nick, s.N)))) return;
                     var options = state.Rules?.ToMatchOptions(state.Mode);
-                    if (options != null) RoomRules.Validate(options);
+                    if (options != null)
+                    {
+                        var preResolvedMode = LocalMap != null && readinessCatalog == null
+                            ? LocalMap.GetMode(state.Mode)
+                            : null;
+                        RoomRules.Validate(options, preResolvedMode, allowPendingDirectLock: readinessCatalog != null);
+                    }
                     var launchId = state.Launch?.Id ?? state.LaunchId;
                     // A later full snapshot supersedes the old launch, even for a
                     // same-name map. A replay cannot make the old launch pending again.

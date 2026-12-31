@@ -219,6 +219,8 @@ GameModes=标准对决-传统,NightOps");
         var resources = Directory.CreateDirectory(Path.Combine(game, "Resources"));
         var options = Path.Combine(resources.FullName, "GameOptions.ini");
         File.WriteAllText(options, "[cmbCredits]\nItems=1000000,10000,20000\n[cmbStartingUnits]\nItems=20,0,1");
+        string fixedStartMap = Path.Combine(custom, "固定开局.map");
+        string forcedSpawnMap = Path.Combine(custom, "强制启动参数.map");
         var named = new MainViewModel(offline: true);
         try
         {
@@ -237,17 +239,60 @@ GameModes=标准对决-传统,NightOps");
                 named.QuickMatchModeOptions.Single(m => m.Key == "NightOps").Value,
                 named.OptGameMode, named.CurrentModeTitle
             });
-            using var numbers = File.CreateText(Path.Combine(output, "ConfiguredNumbers.txt"));
-            foreach (var mode in new[] { "NightOps", GameMatchOptions.TraditionalMode })
+            using (var numbers = File.CreateText(Path.Combine(output, "ConfiguredNumbers.txt")))
             {
-                named.OptGameMode = mode;
+                foreach (var mode in new[] { "NightOps", GameMatchOptions.TraditionalMode })
+                {
+                    named.OptGameMode = mode;
+                    Arrange(panel);
+                    ComboBox Box(string title) => VisibleParts(panel).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == title);
+                    var cash = Box("初始资金");
+                    var units = Box("初始单位数");
+                    numbers.WriteLine($"{cash.SelectedItem} {units.SelectedItem} {cash.Items.Contains(1000000)} {units.Items.Contains(20)}");
+                }
+            }
+
+            File.WriteAllText(fixedStartMap,
+                "[Basic]\nName=固定开局\nMultiplayerOnly=1\nCredits=5000\nUnitCount=0\n" + starts);
+            File.WriteAllText(forcedSpawnMap,
+                "[Basic]\nName=强制启动参数\nMultiplayerOnly=1\n" + starts + "\n[ForcedSpawnIniOptions]\nCredits=6500\nUnitCount=2");
+            named.RefreshMaps();
+            named.SelectedMap = named.AllMaps.Single(m => m.Id == "冰天雪地");
+            named.OptGameMode = GameMatchOptions.TraditionalMode;
+            named.OptCredits = 20000;
+            named.OptUnitCount = 3;
+
+            using var directNumbers = File.CreateText(Path.Combine(output, "DirectForcedNumbers.txt"));
+            void PickCustomAndLog(string search)
+            {
+                named.IsMapSelectOpen = true;
+                named.ShowUnofficialMaps = true;
+                named.MapSearchText = search;
+                named.ConfirmMapSelectionCommand.Execute(null);
+                named.OptCredits = 10000;
+                named.OptUnitCount = 5;
                 Arrange(panel);
-                ComboBox Box(string title) => VisibleParts(panel).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == title);
-                var cash = Box("初始资金");
-                var units = Box("初始单位数");
-                numbers.WriteLine($"{cash.SelectedItem} {units.SelectedItem} {cash.Items.Contains(1000000)} {units.Items.Contains(20)}");
+                var cash = VisibleParts(panel).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == "初始资金");
+                var units = VisibleParts(panel).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == "初始单位数");
+                directNumbers.WriteLine($"{named.SelectedMap?.Id} {cash.SelectedItem} {cash.IsEnabled} {units.SelectedItem} {units.IsEnabled} {named.RuleNotice}");
+            }
+            PickCustomAndLog("固定开局");
+            PickCustomAndLog("强制启动参数");
+
+            named.SelectedMap = named.AllMaps.Single(m => m.Id == "冰天雪地");
+            Arrange(panel);
+            {
+                var cash = VisibleParts(panel).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == "初始资金");
+                var units = VisibleParts(panel).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == "初始单位数");
+                directNumbers.WriteLine($"{named.SelectedMap?.Id} {cash.SelectedItem} {cash.IsEnabled} {units.SelectedItem} {units.IsEnabled} {named.RuleNotice}");
             }
         }
-        finally { named.Shutdown(); File.Delete(options); }
+        finally
+        {
+            named.Shutdown();
+            File.Delete(options);
+            if (File.Exists(fixedStartMap)) File.Delete(fixedStartMap);
+            if (File.Exists(forcedSpawnMap)) File.Delete(forcedSpawnMap);
+        }
     }
 }

@@ -14,12 +14,21 @@ public sealed partial class MainViewModel : IDiagnosticsHost
     private readonly List<RuleOverlayEntry> _customOverlays = new();
     private readonly HashSet<string> _checkedOverlays = new(StringComparer.OrdinalIgnoreCase);
     private volatile string[] _activeDiagnosticOverlays = Array.Empty<string>();
+    private IReadOnlyList<DiagnosticScenarioEntry> _testScenarios = Array.Empty<DiagnosticScenarioEntry>();
+    private readonly Dictionary<string, GameMapInfo> _diagnosticMapsByKey = new(StringComparer.OrdinalIgnoreCase);
 
     partial void AttachDiagnosticsHooks()
     {
         _launcherService.DiagnosticOverlays = () => _activeDiagnosticOverlays;
         _cncnet.DiagnosticOverlays = () => _activeDiagnosticOverlays;
         RefreshRuleOverlaysCore(notifyRoom: false);
+    }
+
+    partial void OnDiagnosticMapsRefreshed() => RebuildTestScenariosCore();
+
+    partial void AllowDiagnosticMapWhenPreviewOnly(GameMapInfo? map, ref bool allowed)
+    {
+        allowed = map != null && _diagnosticMapsByKey.Values.Any(m => ReferenceEquals(m, map));
     }
 
     public string CurrentStatusSummary
@@ -142,6 +151,20 @@ public sealed partial class MainViewModel : IDiagnosticsHost
 
     public string GenerateCurrentSpawnMapPreview(out byte[] rawBytes, out string summary)
     {
+        if (!IsInMultiplayerRoom && IsLoadSaveOpen)
+        {
+            rawBytes = Array.Empty<byte>();
+            summary = "读档模式直接加载 .SAV 存档，不生成 spawnmap.ini";
+            return "; 当前处于载入存档界面：直接加载所选 .SAV 存档，不会生成或覆盖 spawnmap.ini。";
+        }
+
+        if (!IsInMultiplayerRoom && CurrentScreen == AppScreen.Campaign)
+        {
+            rawBytes = Array.Empty<byte>();
+            summary = "战役 / 测试关卡直接通过 Scenario 启动，不生成 spawnmap.ini";
+            return "; 当前处于战役 / 测试关卡界面：启动器直接加载关卡 Scenario 原文件，不会生成或覆盖 spawnmap.ini。";
+        }
+
         if (string.IsNullOrWhiteSpace(Settings.GameDirectory) || !Directory.Exists(Settings.GameDirectory))
             throw new DirectoryNotFoundException("请先设置有效的游戏目录后再预览 spawnmap.ini。");
 
@@ -280,5 +303,229 @@ public sealed partial class MainViewModel : IDiagnosticsHost
         SeedPreviewLobbyForScreenshot();
         RefreshWatchlist();
         CurrentScreen = AppScreen.MultiplayerLobby;
+    }
+
+    public IReadOnlyList<DiagnosticScenarioEntry> AvailableTestScenarios => _testScenarios;
+
+    public IReadOnlyList<DiagnosticScenarioEntry> RefreshTestScenarios()
+    {
+        if (!IsInMultiplayerRoom && !_skirmishRunning)
+        {
+            // RefreshMaps reloads LightConeMaps.ini / CylearunMaps.ini definitions and fresh file digests,
+            // and triggers OnDiagnosticMapsRefreshed -> RebuildTestScenariosCore().
+            RefreshMaps();
+            return _testScenarios;
+        }
+        return RebuildTestScenariosCore();
+    }
+
+    private IReadOnlyList<DiagnosticScenarioEntry> RebuildTestScenariosCore()
+    {
+        _diagnosticMapsByKey.Clear();
+        if (string.IsNullOrWhiteSpace(Settings.GameDirectory) || !Directory.Exists(Settings.GameDirectory))
+        {
+            _testScenarios = Array.Empty<DiagnosticScenarioEntry>();
+            return _testScenarios;
+        }
+
+        string fullRoot = Path.GetFullPath(Settings.GameDirectory);
+        var textTestMissions = CampaignMissions.Read(Settings.GameDirectory)
+            .Where(m => m.Group.Equals("TEXT_TEST", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        var excludedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in textTestMissions)
+        {
+            if (!string.IsNullOrWhiteSpace(m.Scenario))
+            {
+                try { excludedPaths.Add(Path.GetFullPath(Path.Combine(fullRoot, m.Scenario.Replace('/', '\\')))); }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { }
+            }
+        }
+
+        var testEntries = new List<DiagnosticScenarioEntry>();
+        var survivalEntries = new List<DiagnosticScenarioEntry>();
+
+        string RelativeToRoot(string path, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return fallback;
+            try
+            {
+                string rel = Path.GetRelativePath(fullRoot, Path.GetFullPath(path)).Replace('/', '\\');
+                if (!Path.IsPathRooted(rel) && !rel.StartsWith("..", StringComparison.Ordinal))
+                    return rel;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { }
+            return fallback;
+        }
+
+        void AddMapEntry(GameMapInfo map, DiagnosticScenarioKind kind)
+        {
+            string relPath = RelativeToRoot(map.FilePath, map.CatalogKey.Replace('/', '\\'));
+            string key = "map:" + relPath;
+            if (_diagnosticMapsByKey.ContainsKey(key)) return;
+            _diagnosticMapsByKey[key] = map;
+            if (!string.IsNullOrWhiteSpace(map.FilePath))
+                excludedPaths.Add(Path.GetFullPath(map.FilePath));
+
+            string title = !string.IsNullOrWhiteSpace(map.CatalogDescription) ? map.CatalogDescription : map.DisplayName;
+            string modes = string.Join(", ", map.Modes.Select(GameModeCatalog.DisplayName));
+            bool available = !string.IsNullOrWhiteSpace(map.FilePath) && File.Exists(map.FilePath);
+            var entry = new DiagnosticScenarioEntry(
+                key,
+                kind,
+                title,
+                relPath,
+                modes,
+                available,
+                available ? "" : "地图文件不存在");
+            if (kind == DiagnosticScenarioKind.TestMap) testEntries.Add(entry);
+            else survivalEntries.Add(entry);
+        }
+
+        if (!_previewMapsOnly)
+        {
+            foreach (var map in AllMaps)
+            {
+                string probe = (!string.IsNullOrWhiteSpace(map.CatalogKey)
+                    ? map.CatalogKey
+                    : RelativeToRoot(map.FilePath, "")).Replace('/', '\\');
+                if (probe.StartsWith(@"Maps\Test\", StringComparison.OrdinalIgnoreCase))
+                    AddMapEntry(map, DiagnosticScenarioKind.TestMap);
+                else if (probe.StartsWith(@"Maps\Survival\", StringComparison.OrdinalIgnoreCase))
+                    AddMapEntry(map, DiagnosticScenarioKind.SurvivalMap);
+            }
+        }
+
+        foreach (var unindexedTest in _mapService.LoadUnindexedDiagnosticMaps(Settings.GameDirectory, "Test", excludedPaths))
+            AddMapEntry(unindexedTest, DiagnosticScenarioKind.TestMap);
+        foreach (var unindexedSurvival in _mapService.LoadUnindexedDiagnosticMaps(Settings.GameDirectory, "Survival", excludedPaths))
+            AddMapEntry(unindexedSurvival, DiagnosticScenarioKind.SurvivalMap);
+
+        var ordered = new List<DiagnosticScenarioEntry>(
+            testEntries.Count + survivalEntries.Count + textTestMissions.Length);
+        ordered.AddRange(testEntries.OrderBy(e => e.RelativePath, StringComparer.OrdinalIgnoreCase));
+        ordered.AddRange(survivalEntries.OrderBy(e => e.RelativePath, StringComparer.OrdinalIgnoreCase));
+        foreach (var m in textTestMissions)
+        {
+            ordered.Add(new DiagnosticScenarioEntry(
+                "mission:" + m.Code,
+                DiagnosticScenarioKind.TextTestMission,
+                $"{m.Code} · {m.Title}",
+                m.Scenario.Replace('/', '\\'),
+                string.IsNullOrWhiteSpace(m.Chapter) ? "Text_Test" : m.Chapter,
+                m.Available,
+                m.Problem));
+        }
+
+        _testScenarios = ordered;
+        return _testScenarios;
+    }
+
+    public void SelectTestScenario(string key)
+    {
+        if (IsInMultiplayerRoom)
+            throw new InvalidOperationException("请先离开联机房间后再切换单机测试地图或测试关卡。");
+        if (_skirmishRunning)
+            throw new InvalidOperationException("对局正在运行，请先退出当前对局。");
+
+        var entry = _testScenarios.FirstOrDefault(e => e.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+        if (entry == null)
+        {
+            RebuildTestScenariosCore();
+            entry = _testScenarios.FirstOrDefault(e => e.Key.Equals(key, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException("未找到指定的测试地图或测试关卡。");
+        }
+
+        CloseAllOverlays();
+        ActiveRaid = null;
+
+        if (entry.Kind == DiagnosticScenarioKind.TextTestMission)
+        {
+            string code = entry.Key["mission:".Length..];
+            CurrentScreen = AppScreen.Campaign;
+            if (CampaignSubPage != CampaignSubPage.Archives)
+                CampaignSubPage = CampaignSubPage.Archives;
+            else
+                RefreshInstalledCampaigns();
+
+            SelectedArchive = ArchiveMissions.FirstOrDefault(m => m.Code.Equals(code, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"未找到 Text_Test 测试关卡 {code}。");
+            return;
+        }
+
+        if (!_diagnosticMapsByKey.TryGetValue(entry.Key, out var map) ||
+            string.IsNullOrWhiteSpace(map.FilePath) || !File.Exists(map.FilePath))
+            throw new FileNotFoundException("未找到所选测试地图文件，请刷新列表。");
+
+        string primaryMode = GameModeCatalog.DisplayName(map.Modes.FirstOrDefault() ?? GameMatchOptions.TraditionalMode);
+        CommitMapChoice(map, primaryMode);
+        AdjustSkirmishSlotsForDiagnosticMap(map, primaryMode);
+        CurrentScreen = AppScreen.Skirmish;
+    }
+
+    private void AdjustSkirmishSlotsForDiagnosticMap(GameMapInfo map, string mode)
+    {
+        var modeDef = map.GetMode(mode);
+        int CountCombatants() => SkirmishSlots.Count(s => s.IsOccupied && !s.IsObserver);
+
+        if (CountCombatants() > map.MaxPlayers)
+        {
+            for (int i = SkirmishSlots.Count - 1; i >= 0 && CountCombatants() > map.MaxPlayers; i--)
+            {
+                if (!SkirmishSlots[i].IsBot) continue;
+                if (i >= 2) SkirmishSlots.RemoveAt(i);
+                else SkirmishSlots[i].State = SlotState.Empty;
+            }
+        }
+        else if (CountCombatants() < map.MinPlayers && modeDef?.HumanPlayersOnly != true && modeDef?.IsCoop != true)
+        {
+            var human = SkirmishSlots.FirstOrDefault(s => s.IsHuman);
+            if (human != null && AllowTeams && human.Model.Team == PlayerTeam.None)
+                human.Team = PlayerTeam.A;
+
+            foreach (var empty in SkirmishSlots.Where(s => s.IsEmpty).ToArray())
+            {
+                if (CountCombatants() >= map.MinPlayers) break;
+                empty.State = SlotState.Bot;
+                if (AllowTeams)
+                    empty.Team = human?.Model.Team == PlayerTeam.B ? PlayerTeam.A : PlayerTeam.B;
+            }
+            while (CountCombatants() < map.MinPlayers && CanAddSkirmishSlot)
+            {
+                AddSkirmishSlot();
+                var added = SkirmishSlots[^1];
+                if (AllowTeams)
+                    added.Team = human?.Model.Team == PlayerTeam.B ? PlayerTeam.A : PlayerTeam.B;
+            }
+        }
+        RefreshRules();
+    }
+
+    public async Task LaunchTestScenarioAsync(string key)
+    {
+        SelectTestScenario(key);
+        if (!CanPlayCurrentVersion())
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(StatusMessage) ? "当前版本状态不允许启动游戏。" : StatusMessage);
+        if (IsLocalGameRunning())
+            throw new InvalidOperationException("游戏正在运行，请先退出当前对局。");
+
+        if (key.StartsWith("mission:", StringComparison.OrdinalIgnoreCase))
+        {
+            if (SelectedArchive is not { } mission)
+                throw new InvalidOperationException("未找到指定的 Text_Test 测试关卡。");
+            if (!mission.Available)
+                throw new InvalidOperationException($"测试关卡不可用：{mission.Problem}");
+            if (!LaunchGame(() => _launcherService.LaunchMission(mission, SelectedCampaignDifficulty, Settings),
+                    mission.Title, "战役", "—", out var missionError))
+            {
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(missionError) ? StatusMessage : missionError);
+            }
+            return;
+        }
+
+        var (launched, error) = await PlaySkirmishCoreAsync(raid: false);
+        if (!launched)
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? StatusMessage : error);
     }
 }

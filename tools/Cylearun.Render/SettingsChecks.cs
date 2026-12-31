@@ -32,7 +32,7 @@ internal static partial class Program
 
         // Intentionally use a path WITH SPACES to exercise real .bat map editor handoff under spaced directories
         string installRoot = Directory.CreateDirectory(
-            Path.Combine(output, "Settings Fixture With Spaces", Guid.NewGuid().ToString("N"))).FullName;
+            Path.Combine(output, "Settings Fixture With Spaces", Guid.NewGuid().ToString("N")[..8])).FullName;
         string gameRoot = Directory.CreateDirectory(Path.Combine(installRoot, "Game")).FullName;
         SeedLightConeSettingsFixture(gameRoot);
 
