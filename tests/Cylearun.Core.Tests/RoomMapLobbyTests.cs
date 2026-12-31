@@ -1538,4 +1538,693 @@ public sealed partial class RoomMapLobbyTests
         StringAssert.Contains(advertisement, ";围困之都;标准对决;");
         StringAssert.Contains(advertisement, ";" + NewMap + ";");
     }
+
+#if DEBUG || DEVELOPER
+    [TestMethod]
+    public async Task GuestDiagnosticOverlaysSyncReadinessAndRejectIncludeDirectivesOverLoopback()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root.FullName, "INI", "Game Options"));
+            string conYardPath = Path.Combine(root.FullName, "INI", "Game Options", "ConYard Start.ini");
+            File.WriteAllText(conYardPath, "[Americans]\r\nStartInMultiplayer.WithConst=yes\r\n");
+            File.WriteAllText(Path.Combine(root.FullName, "INI", "Game Options", "DebugMode.ini"),
+                "[#include]\r\n9999=INI\\Debug\\DebugINI.ini\r\n");
+            var map = new GameMapInfo { DisplayName = "冰天雪地", FilePath = Path.Combine(root.FullName, "ice.map") };
+            File.WriteAllText(map.FilePath, "abc");
+
+            var hostOverlays = new[] { @"INI\Game Options\ConYard Start.ini" };
+            var options = new GameMatchOptions
+            {
+                RuleHash = MatchRuleFiles.Load(root.FullName, map, new GameMatchOptions(), network: true, hostOverlays).Hash
+            };
+            using var input = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            var session = await PrepareRulesRoom(options);
+
+            async Task ExpectStatus(string fields, RoomReadyBlocker expected)
+            {
+                var line = await ReadGuestNotice(input, "LCREADY");
+                Assert.AreEqual($"NOTICE {session.Room.ChannelName} :\u0001LCREADY {fields}\u0001", line);
+                await RelayGuestNotice(line);
+                var bob = _host.ActiveRoom!.Slots.Single(s => s.Username == "Bob");
+                Assert.AreEqual(expected, bob.ReadyBlocker);
+                Assert.IsFalse(bob.IsReady);
+                var echoed = await DeliverState(await ReadNotice("LCMP"));
+                Assert.AreEqual(expected, echoed.Slots.Single(s => s.IsLocalPlayer).ReadyBlocker);
+                Assert.IsFalse(echoed.IsReady);
+            }
+
+            await ExpectStatus("0 2 0 3", RoomReadyBlocker.RuleMismatch);
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.ToggleReadyAsync());
+
+            _guest.DiagnosticOverlays = () => hostOverlays;
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            await ExpectStatus("0 2 0 0", RoomReadyBlocker.None);
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY 1"));
+            Assert.IsTrue(_host.ActiveRoom!.Slots.Single(s => s.Username == "Bob").IsReady);
+
+            // Editing the checked overlay on disk and refreshing readiness revokes ready status with RuleMismatch.
+            File.WriteAllText(conYardPath, "[Americans]\r\nStartInMultiplayer.WithConst=no\r\n");
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            await ExpectStatus("0 2 0 3", RoomReadyBlocker.RuleMismatch);
+
+            // Restore matching content, re-ready, then switch to an [#include] overlay -> revokes readiness with RuleMismatch.
+            File.WriteAllText(conYardPath, "[Americans]\r\nStartInMultiplayer.WithConst=yes\r\n");
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            await ExpectStatus("0 2 0 0", RoomReadyBlocker.None);
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(input, "LCREADY 1"));
+            Assert.IsTrue(_host.ActiveRoom!.Slots.Single(s => s.Username == "Bob").IsReady);
+            _guest.DiagnosticOverlays = () => new[] { @"INI\Game Options\DebugMode.ini" };
+            await _guest.RefreshReadinessMapsAsync(root.FullName, new[] { map });
+            await ExpectStatus("0 2 0 3", RoomReadyBlocker.RuleMismatch);
+        }
+        finally { root.Delete(true); }
+    }
+#endif
+
+    [TestMethod]
+    public async Task CoopRoomValidatesGameOptionsRuleHashTransportsCustomSelectorsAndColorsAndLaunchesAfterGuestSeatChanges()
+    {
+        var hostDir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "coop-host-" + Guid.NewGuid().ToString("N")));
+        var guestDir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "coop-guest-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            const string matchingGameOptions = @"[General]
+Sides=盟军,回声,苏联,异端
+InternalSideIndices=10,20,30,40
+SpectatorInternalSideIndex=0
+[RandomSelectors]
+随机北方=1,2
+[MPColors]
+金黄=255,223,94,3
+赤红=222,0,0,7
+晶蓝=39,60,179,25";
+            const string mismatchedGuestOptions = @"[General]
+Sides=盟军,回声,苏联,异端
+InternalSideIndices=20,10,30,40
+SpectatorInternalSideIndex=0
+[RandomSelectors]
+随机北方=1,2
+[MPColors]
+金黄=255,223,94,3
+赤红=222,0,0,7
+晶蓝=39,60,179,25";
+
+            foreach (var (dir, gameOpts) in new[] { (hostDir.FullName, matchingGameOptions), (guestDir.FullName, mismatchedGuestOptions) })
+            {
+                Directory.CreateDirectory(Path.Combine(dir, "Resources"));
+                Directory.CreateDirectory(Path.Combine(dir, "INI", "Game Options"));
+                Directory.CreateDirectory(Path.Combine(dir, "Maps", "Survival"));
+                File.WriteAllText(Path.Combine(dir, "ruleslc.ini"), "[General]");
+                File.WriteAllText(Path.Combine(dir, "Resources", "GameOptions.ini"), gameOpts);
+                File.WriteAllText(Path.Combine(dir, "INI", "Game Options", "NavalCombat.ini"), "[GAYARD]\r\nTechLevel=11\r\n");
+                File.WriteAllText(Path.Combine(dir, "INI", "Game Options", "NoSpawnPreview.ini"), "[General]\r\nSpy=1\r\n");
+                File.WriteAllText(Path.Combine(dir, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Survival\SURVIVAL
+[Survival]
+UIName=绝境逢生
+CoopDifficultyLevel=0
+[Maps\Survival\SURVIVAL]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=4
+IsCoopMission=true
+EnemyHouse0=0,11,4");
+                File.WriteAllText(Path.Combine(dir, "Maps", "Survival", "SURVIVAL.map"),
+                    "[Header]\r\nNumberStartingPoints=4\r\nWaypoint1=20,30\r\nWaypoint2=60,90\r\nWaypoint3=80,50\r\nWaypoint4=40,70\r\n[Basic]\r\nName=坚守-军事封锁\r\n");
+            }
+
+            var hostMap = new MapCatalogService().LoadSkirmishMaps(hostDir.FullName).Single();
+            var guestMismatchMap = new MapCatalogService().LoadSkirmishMaps(guestDir.FullName).Single();
+            string mapSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(hostMap.FilePath))).ToLowerInvariant();
+
+            var baseOpts = new GameMatchOptions { GameMode = "Survival", NavalCombat = true };
+            baseOpts.RuleHash = MatchRuleFiles.Load(hostDir.FullName, hostMap, baseOpts, network: true).Hash;
+
+            using var guestOut = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            await _guest.RefreshReadinessMapsAsync(guestDir.FullName, new[] { guestMismatchMap });
+            _host.LocalMap = hostMap;
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await ReadNotice("GAME");
+            _guest.IsLightCone = _host.IsLightCone = true;
+            var refresh = _guest.RefreshTunnelsAsync(ct: Token);
+            var packet = await _relay.ReceiveAsync(Token);
+            await _relay.SendAsync(packet.Buffer.AsMemory(0, 12), packet.RemoteEndPoint, Token);
+            await refresh;
+            await _host.CreateRoomAsync("CoopTest", 8, null, _guest.Tunnels.Single(),
+                hostMap.DisplayName, mapSha1, baseOpts, Token);
+            await ReadNotice("GAME");
+            var channel = _host.ActiveRoom!.Room.ChannelName;
+            await _guest.JoinRoomAsync(_host.ActiveRoom.Room, ct: Token);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {channel} :@Alice Bob\r\n:server 366 Alice {channel} :End\r\n"), Token);
+            await DeliverState(await ReadNotice("LCMP"));
+
+            // 1. Swapped InternalSideIndices on guest reports RuleMismatch and blocks Ready.
+            var mismatchReady = await ReadGuestNotice(guestOut, "LCREADY");
+            Assert.AreEqual($"NOTICE {channel} :\u0001LCREADY 0 2 0 3\u0001", mismatchReady);
+            await RelayGuestNotice(mismatchReady);
+            await DeliverState(await ReadNotice("LCMP"));
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.ToggleReadyAsync());
+
+            // 2. Align guest's GameOptions.ini -> blocker clears to None.
+            File.WriteAllText(Path.Combine(guestDir.FullName, "Resources", "GameOptions.ini"), matchingGameOptions);
+            var guestMap = new MapCatalogService().LoadSkirmishMaps(guestDir.FullName).Single();
+            _guest.LocalMap = guestMap;
+            await _guest.RefreshReadinessMapsAsync(guestDir.FullName, new[] { guestMap });
+            var clearReady = await ReadGuestNotice(guestOut, "LCREADY");
+            Assert.AreEqual($"NOTICE {channel} :\u0001LCREADY 0 2 0 0\u0001", clearReady);
+            await RelayGuestNotice(clearReady);
+            await DeliverState(await ReadNotice("LCMP"));
+
+            // 3. Guest rejects observer, non-None team in co-op, unknown faction, and non-MPColors index,
+            //    then submits custom [RandomSelectors] "selector:随机北方" and custom color index 25.
+            foreach (var bad in new[]
+            {
+                new PlayerSlot { State = SlotState.Human, Username = "Bob", FactionId = "observer", ColorIndex = 7 },
+                new PlayerSlot { State = SlotState.Human, Username = "Bob", FactionId = "allied", ColorIndex = 7, Team = PlayerTeam.B },
+                new PlayerSlot { State = SlotState.Human, Username = "Bob", FactionId = "unknown_side", ColorIndex = 7 },
+                new PlayerSlot { State = SlotState.Human, Username = "Bob", FactionId = "allied", ColorIndex = 12 }
+            })
+            {
+                await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.RequestPlayerOptionsAsync(bad));
+            }
+
+            await _guest.RequestPlayerOptionsAsync(new PlayerSlot
+            {
+                State = SlotState.Human, Username = "Bob", FactionId = "selector:随机北方",
+                ColorIndex = 25, SpawnLocation = 2, Team = PlayerTeam.None
+            });
+            var optNotice = await ReadGuestNotice(guestOut, "LCOPT");
+            await RelayGuestNotice(optNotice);
+            var afterGuestEdit = await DeliverState(await ReadNotice("LCMP"));
+            var bobAfterEdit = afterGuestEdit.Slots.Single(s => s.Username == "Bob");
+            Assert.AreEqual("selector:随机北方", bobAfterEdit.FactionId);
+            Assert.AreEqual(25, bobAfterEdit.ColorIndex);
+            Assert.AreEqual(PlayerTeam.None, bobAfterEdit.Team);
+
+            // 4. PackedRoster round-trips custom side "异端", custom selector "selector:随机北方", and color index 25 when b64 > 400!
+            var packedCandidates = new List<PlayerSlot>
+            {
+                new() { State = SlotState.Human, Username = "Alice", IsHost = true, FactionId = "异端", ColorIndex = 3, SpawnLocation = 1, Clan = new string('舰', 24), Title = new string('帅', 24) },
+                new() { State = SlotState.Human, Username = "Bob", FactionId = "selector:随机北方", ColorIndex = 25, SpawnLocation = 2, Clan = new string('星', 24), Title = new string('将', 24) },
+                new() { State = SlotState.Bot, FactionId = "异端", ColorIndex = 7, SpawnLocation = 3, BotStyle = new string('攻', 24) }
+            };
+            await _host.BroadcastRoomStateAsync(packedCandidates, hostMap.DisplayName, baseOpts, mapSha1);
+            var packedWire = await ReadNotice("LCMP");
+            Assert.IsNotNull(DecodeState(packedWire).Packed);
+            var unpackedSession = await DeliverState(packedWire);
+            Assert.AreEqual("异端", unpackedSession.Slots[0].FactionId);
+            Assert.AreEqual("selector:随机北方", unpackedSession.Slots[1].FactionId);
+            Assert.AreEqual(25, unpackedSession.Slots[1].ColorIndex);
+
+            // 5. Remove extra bot so 2 humans remain with Team=None, guest readies, and host launches match cleanly (#190)!
+            var finalSeats = new[]
+            {
+                new PlayerSlot { State = SlotState.Human, Username = "Alice", IsHost = true, FactionId = "异端", ColorIndex = 3, SpawnLocation = 1, Team = PlayerTeam.None },
+                new PlayerSlot { State = SlotState.Human, Username = "Bob", FactionId = "selector:随机北方", ColorIndex = 25, SpawnLocation = 2, Team = PlayerTeam.None }
+            };
+            await _host.BroadcastRoomStateAsync(finalSeats, hostMap.DisplayName, baseOpts, mapSha1);
+            await DeliverState(await ReadNotice("LCMP"));
+
+            // Simulate guest editing spawn location right before readying (keeps Team=None via OnRoomSeatChanged).
+            await _guest.RequestPlayerOptionsAsync(new PlayerSlot
+            {
+                State = SlotState.Human, Username = "Bob", FactionId = "selector:随机北方",
+                ColorIndex = 25, SpawnLocation = 3, Team = PlayerTeam.None
+            });
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCOPT"));
+            await DeliverState(await ReadNotice("LCMP"));
+
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCREADY 1"));
+
+            var hostLaunched = new TaskCompletionSource<Cylearun.Core.Ini.IniDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var guestLaunched = new TaskCompletionSource<Cylearun.Core.Ini.IniDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _host.MatchLaunchReady += (ini, _, _) => hostLaunched.TrySetResult(ini);
+            _guest.MatchLaunchReady += (ini, _, _) => guestLaunched.TrySetResult(ini);
+
+            var hostLaunchTask = _host.LaunchHostedMatchAsync(_host.ActiveRoom!.Slots, baseOpts, hostMap, randomSeed: 77, ct: Token);
+            var launchState = await ReadNotice("LCMP");
+            var startLine = await ReadNotice("STARTV3");
+            await hostLaunchTask;
+
+            await _output.WriteLineAsync(":Alice!user@host " + launchState);
+            await _output.WriteLineAsync(":Alice!user@host " + startLine);
+
+            var hostIni = await hostLaunched.Task.WaitAsync(Token);
+            var guestIni = await guestLaunched.Task.WaitAsync(Token);
+
+            Assert.AreEqual("2", hostIni.GetValue("Settings", "PlayerCount"));
+            Assert.AreEqual("1", hostIni.GetValue("Settings", "AIPlayers"));
+            Assert.AreEqual("False", hostIni.GetValue("Settings", "AutoSurrender"));
+            Assert.AreEqual("40", hostIni.GetValue("Settings", "Side"));
+            Assert.AreEqual("3", hostIni.GetValue("Settings", "Color"));
+            CollectionAssert.Contains(new[] { "20", "30" }, hostIni.GetValue("Other1", "Side"));
+            Assert.AreEqual("25", hostIni.GetValue("Other1", "Color"));
+            Assert.AreEqual(hostIni.GetValue("Other1", "Side"), guestIni.GetValue("Settings", "Side"));
+            Assert.AreEqual("1", hostIni.GetValue("Multi1_Alliances", "HouseAllyOne"));
+            Assert.AreEqual("0", hostIni.GetValue("Multi2_Alliances", "HouseAllyOne"));
+        }
+        finally
+        {
+            hostDir.Delete(true);
+            guestDir.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public async Task EightSeatLongCustomFactionsFitSingleIrcPacketAndSingleAllowedSideCoopNormalizesJoinersBeforeReady()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "coop-8p-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            string[] eightLongSides =
+            {
+                "甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉",
+                "乾坤屯蒙需讼师比小畜履泰否同人大有谦豫随",
+                "蛊临观噬嗑贲剥复无妄大畜颐大过坎离咸恒遁",
+                "大壮晋明夷家人睽蹇解损益夬姤萃升困井革鼎",
+                "震艮渐归妹丰旅巽兑涣节中孚小过既济未济天",
+                "地玄黄宇宙洪荒日月盈昃辰宿列张寒来暑往秋",
+                "收冬藏闰余成岁律吕调阳云腾致雨露结为霜金",
+                "生丽水玉出昆冈剑号巨阙珠称夜光果珍李柰菜"
+            };
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Resources"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "INI", "Game Options"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Maps", "Survival"));
+            File.WriteAllText(Path.Combine(dir.FullName, "ruleslc.ini"), "[General]");
+            File.WriteAllText(Path.Combine(dir.FullName, "Resources", "GameOptions.ini"),
+                "[General]\r\nSides=" + string.Join(",", eightLongSides) +
+                "\r\nInternalSideIndices=10,11,12,13,14,15,16,17\r\n[RandomSelectors]\r\n" +
+                "远征联军第一机动集群随机战术序列=0,1\r\n" +
+                "[MPColors]\r\n" +
+                string.Join("\r\n", Enumerable.Range(0, 8).Select(i => $"色{i}={10 * i},{20 * i},{30 * i},{20 + i}")));
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "Game Options", "NavalCombat.ini"), "[GAYARD]\r\nTechLevel=11\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "Game Options", "NoSpawnPreview.ini"), "[General]\r\nSpy=1\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Survival\SoleSide
+2=Maps\Survival\EightWide
+[Survival]
+UIName=绝境逢生
+[Maps\Survival\SoleSide]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=4
+IsCoopMission=true
+DisallowedPlayerSides=0,1,2,3,4,5,6
+EnemyHouse0=0,20,4
+[Maps\Survival\EightWide]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=8
+IsCoopMission=true");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Survival", "SoleSide.map"),
+                "[Header]\r\nNumberStartingPoints=4\r\nWaypoint1=20,30\r\nWaypoint2=60,90\r\nWaypoint3=80,50\r\nWaypoint4=40,70\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Survival", "EightWide.map"),
+                "[Header]\r\nNumberStartingPoints=8\r\n" +
+                string.Join("\r\n", Enumerable.Range(1, 8).Select(i => $"Waypoint{i}={10 * i},{15 * i}")));
+
+            var maps = new MapCatalogService().LoadSkirmishMaps(dir.FullName);
+            var soleSideMap = maps.Single(m => m.Id == "SoleSide");
+            var eightWideMap = maps.Single(m => m.Id == "EightWide");
+            string soleSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(soleSideMap.FilePath))).ToLowerInvariant();
+            string eightSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(eightWideMap.FilePath))).ToLowerInvariant();
+
+            using var guestOut = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            await _guest.RefreshReadinessMapsAsync(dir.FullName, maps);
+            _host.LocalMap = _guest.LocalMap = eightWideMap;
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await ReadNotice("GAME");
+            _guest.IsLightCone = _host.IsLightCone = true;
+            var refresh = _guest.RefreshTunnelsAsync(ct: Token);
+            var packet = await _relay.ReceiveAsync(Token);
+            await _relay.SendAsync(packet.Buffer.AsMemory(0, 12), packet.RemoteEndPoint, Token);
+            await refresh;
+
+            var eightOpts = new GameMatchOptions { GameMode = "Survival", NavalCombat = true };
+            eightOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, eightWideMap, eightOpts, network: true).Hash;
+            await _host.CreateRoomAsync("EightCustom", 8, null, _guest.Tunnels.Single(),
+                eightWideMap.DisplayName, eightSha1, eightOpts, Token);
+            await ReadNotice("GAME");
+            var channel = _host.ActiveRoom!.Room.ChannelName;
+            await _guest.JoinRoomAsync(_host.ActiveRoom.Room, ct: Token);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {channel} :@Alice Bob\r\n:server 366 Alice {channel} :End\r\n"), Token);
+            await DeliverState(await ReadNotice("LCMP"));
+
+            // #224: 8 seats with 8 distinct 20-char nonrepeating CJK custom sides/selectors & colors 20..27 fit <= 510 IRC bytes!
+            var eightRoster = Enumerable.Range(0, 8).Select(i => new PlayerSlot
+            {
+                State = i < 2 ? SlotState.Human : SlotState.Bot,
+                Username = i == 0 ? "Alice" : (i == 1 ? "Bob" : ""),
+                IsHost = i == 0,
+                FactionId = i == 1 ? "selector:远征联军第一机动集群随机战术序列" : eightLongSides[i],
+                ColorIndex = 20 + i,
+                SpawnLocation = i + 1,
+                Clan = new string('团', 20),
+                Title = new string('勋', 20)
+            }).ToArray();
+            await _host.BroadcastRoomStateAsync(eightRoster, eightWideMap.DisplayName, eightOpts, eightSha1);
+            var eightWire = await ReadNotice("LCMP");
+            Assert.IsTrue(Encoding.UTF8.GetByteCount(eightWire) <= 510, $"Wire bytes: {Encoding.UTF8.GetByteCount(eightWire)}");
+            Assert.IsNotNull(DecodeState(eightWire).Packed);
+            var unpackedEight = await DeliverState(eightWire);
+            Assert.AreEqual(eightLongSides[0], unpackedEight.Slots[0].FactionId);
+            Assert.AreEqual("selector:远征联军第一机动集群随机战术序列", unpackedEight.Slots[1].FactionId);
+            Assert.AreEqual(eightLongSides[7], unpackedEight.Slots[7].FactionId);
+            Assert.AreEqual(27, unpackedEight.Slots[7].ColorIndex);
+
+            // #223: Switch to SoleSide (only side 7 allowed) and simulate fresh join -> normalized to sole side before Ready!
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await ReadNotice("GAME");
+            _host.LocalMap = _guest.LocalMap = soleSideMap;
+            var soleOpts = new GameMatchOptions { GameMode = "Survival", NavalCombat = true };
+            soleOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, soleSideMap, soleOpts, network: true).Hash;
+            await _host.CreateRoomAsync("SoleCoop", 4, null, _guest.Tunnels.Single(),
+                soleSideMap.DisplayName, soleSha1, soleOpts, Token);
+            await ReadNotice("GAME");
+            var soleChan = _host.ActiveRoom!.Room.ChannelName;
+            await _guest.JoinRoomAsync(_host.ActiveRoom.Room, ct: Token);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {soleChan} :@Alice Bob\r\n:server 366 Alice {soleChan} :End\r\n"), Token);
+            var soleJoinSnap = await DeliverState(await ReadNotice("LCMP"));
+
+            // Both Alice and Bob are normalized to sole allowed side 7 immediately on join!
+            Assert.AreEqual(eightLongSides[7], soleJoinSnap.Slots.Single(s => s.Username == "Alice").FactionId);
+            Assert.AreEqual(eightLongSides[7], soleJoinSnap.Slots.Single(s => s.Username == "Bob").FactionId);
+
+            // Guest color-only edit succeeds using normalized sole side, and Ready -> Host launch succeeds!
+            await _guest.RequestPlayerOptionsAsync(new PlayerSlot
+            {
+                State = SlotState.Human, Username = "Bob", FactionId = eightLongSides[7],
+                ColorIndex = 25, SpawnLocation = 2, Team = PlayerTeam.None
+            });
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCOPT"));
+            await DeliverState(await ReadNotice("LCMP"));
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCREADY 1"));
+
+            var soleLaunchTask = _host.LaunchHostedMatchAsync(_host.ActiveRoom!.Slots, soleOpts, soleSideMap, randomSeed: 99, ct: Token);
+            await ReadNotice("LCMP");
+            await ReadNotice("STARTV3");
+            await soleLaunchTask;
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public async Task DisallowedPlayerColorsExcludesSharedEngineIdsAndRejectsSelectionWhenAllColorsAreBanned()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "color-ban-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Resources"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "INI", "Game Options"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Maps", "Survival"));
+            File.WriteAllText(Path.Combine(dir.FullName, "ruleslc.ini"), "[General]");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "Game Options", "NavalCombat.ini"), "[GAYARD]\r\nTechLevel=11\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Resources", "GameOptions.ini"), @"[General]
+Sides=盟军,苏联
+InternalSideIndices=0,2
+[MPColors]
+金黄=255,223,94,3
+浅金=255,240,120,3
+赤红=222,0,0,7");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Survival\DupColor
+2=Maps\Survival\AllBanned
+[Survival]
+UIName=绝境逢生
+[Maps\Survival\DupColor]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=2
+IsCoopMission=true
+DisallowedPlayerColors=0
+[Maps\Survival\AllBanned]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=2
+IsCoopMission=true
+DisallowedPlayerColors=0,1,2");
+            const string starts = "[Header]\r\nNumberStartingPoints=2\r\nWaypoint1=20,30\r\nWaypoint2=60,90\r\n";
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Survival", "DupColor.map"), starts + "[Basic]\r\nName=DupColor\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Survival", "AllBanned.map"), starts + "[Basic]\r\nName=AllBanned\r\n");
+
+            var maps = new MapCatalogService().LoadSkirmishMaps(dir.FullName);
+            var dupMap = maps.Single(m => m.Id == "DupColor");
+            var allBannedMap = maps.Single(m => m.Id == "AllBanned");
+            string dupSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(dupMap.FilePath))).ToLowerInvariant();
+            string allBannedSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(allBannedMap.FilePath))).ToLowerInvariant();
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await ReadNotice("GAME");
+            _guest.IsLightCone = _host.IsLightCone = true;
+            var refresh = _guest.RefreshTunnelsAsync(ct: Token);
+            var packet = await _relay.ReceiveAsync(Token);
+            await _relay.SendAsync(packet.Buffer.AsMemory(0, 12), packet.RemoteEndPoint, Token);
+            await refresh;
+
+            await _guest.RefreshReadinessMapsAsync(dir.FullName, maps);
+            _host.LocalMap = _guest.LocalMap = dupMap;
+            var dupOpts = new GameMatchOptions { GameMode = "Survival", NavalCombat = true };
+            dupOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, dupMap, dupOpts, network: true).Hash;
+            await _host.CreateRoomAsync("DupColorRoom", 2, null, _guest.Tunnels.Single(), dupMap.DisplayName, dupSha1, dupOpts, Token);
+            await ReadNotice("GAME");
+            var chan = _host.ActiveRoom!.Room.ChannelName;
+            await _guest.JoinRoomAsync(_host.ActiveRoom.Room, ct: Token);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {chan} :@Alice Bob\r\n:server 366 Alice {chan} :End\r\n"), Token);
+            await DeliverState(await ReadNotice("LCMP"));
+
+            // Position 0 (engine ID 3) is disallowed, so position 1 sharing engine ID 3 must ALSO be rejected.
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.RequestPlayerOptionsAsync(new PlayerSlot
+            {
+                State = SlotState.Human, Username = "Bob", FactionId = "allied", ColorIndex = 3, SpawnLocation = 2, Team = PlayerTeam.None
+            }));
+
+            // Switch to AllBanned where all palette positions 0,1,2 are disallowed: room must NOT restore banned colors.
+            _host.LocalMap = _guest.LocalMap = allBannedMap;
+            var allBannedOpts = new GameMatchOptions { GameMode = "Survival", NavalCombat = true };
+            allBannedOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, allBannedMap, allBannedOpts, network: true).Hash;
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom.Slots, allBannedMap.DisplayName, allBannedOpts, allBannedSha1);
+            await DeliverState(await ReadNotice("LCMP"));
+
+            foreach (int rejectedColor in new[] { 3, 7, -1 })
+            {
+                await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.RequestPlayerOptionsAsync(new PlayerSlot
+                {
+                    State = SlotState.Human, Username = "Bob", FactionId = "allied", ColorIndex = rejectedColor, SpawnLocation = 2, Team = PlayerTeam.None
+                }));
+            }
+
+            Assert.ThrowsException<InvalidOperationException>(() =>
+                RoomLaunchReadiness.CheckCapacity(_host.ActiveRoom.Room, allBannedMap, _host.ActiveRoom.Slots));
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await _guest.RefreshReadinessMapsAsync("", Array.Empty<GameMapInfo>());
+        }
+        finally
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (dir.Exists) dir.Delete(true);
+                    break;
+                }
+                catch (IOException) when (attempt < 20)
+                {
+                    await Task.Delay(25);
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task R2AcceptsExactDirectCreditsAndUnitLocksButRejectsLegacyDropdownsAndUnforcedOutOfRangeSnapshotsBeforeReady()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "r2-direct-locks-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Resources"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "INI", "Game Options"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Maps", "Battle"));
+            File.WriteAllText(Path.Combine(dir.FullName, "ruleslc.ini"), "[General]");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "Game Options", "NavalCombat.ini"), "[GAYARD]\r\nTechLevel=11\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Resources", "GameOptions.ini"),
+                "[cmbCredits]\r\nItems=1000000,10000,20000\r\n[cmbStartingUnits]\r\nItems=20,0,1\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Battle\LegacyDropdown
+2=Maps\Battle\DirectLock
+3=Maps\Battle\PlainArena
+[LegacyMode]
+ForcedOptions=LegacyForced
+[LegacyForced]
+cmbCredits=0
+cmbStartingUnits=0
+[Maps\Battle\LegacyDropdown]
+GameModes=LegacyMode
+[Maps\Battle\DirectLock]
+GameModes=标准对决-传统
+Credits=5000
+UnitCount=0
+[Maps\Battle\PlainArena]
+GameModes=标准对决-传统");
+            const string starts = "[Header]\r\nWaypoint1=20,30\r\nWaypoint2=60,90\r\n";
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Battle", "LegacyDropdown.map"), starts + "[Basic]\r\nName=LegacyDropdown\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Battle", "DirectLock.map"), starts + "[Basic]\r\nName=DirectLock\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Battle", "PlainArena.map"), starts + "[Basic]\r\nName=PlainArena\r\n");
+
+            var maps = new MapCatalogService().LoadSkirmishMaps(dir.FullName);
+            var legacyMap = maps.Single(m => m.Id == "LegacyDropdown");
+            var directMap = maps.Single(m => m.Id == "DirectLock");
+            var plainMap = maps.Single(m => m.Id == "PlainArena");
+            string Sha1Of(GameMapInfo m) => Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(m.FilePath))).ToLowerInvariant();
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await ReadNotice("GAME");
+            _guest.IsLightCone = _host.IsLightCone = true;
+            var refresh = _guest.RefreshTunnelsAsync(ct: Token);
+            var packet = await _relay.ReceiveAsync(Token);
+            await _relay.SendAsync(packet.Buffer.AsMemory(0, 12), packet.RemoteEndPoint, Token);
+            await refresh;
+            var tunnel = _guest.Tunnels.Single();
+
+            // 1. Legacy CY dropdown values 1000000 credits / 20 units (docs/0.4.0-xna.md:61) must be rejected by R2 rooms,
+            //    BOTH when passed as effective 1000000/20 AND when disguised as raw 10000/0 with LegacyMode's RuleHash!
+            _host.LocalMap = legacyMap;
+            var legacyOpts = legacyMap.ApplyForcedOptions(new GameMatchOptions { GameMode = "LegacyMode", NavalCombat = true }, network: true);
+            Assert.AreEqual(1000000, legacyOpts.Credits);
+            Assert.AreEqual(20, legacyOpts.UnitCount);
+            string legacyHash = MatchRuleFiles.Load(dir.FullName, legacyMap, legacyOpts with { RuleHash = "" }, network: true).Hash;
+            legacyOpts.RuleHash = legacyHash;
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                _host.CreateRoomAsync("LegacyRejected", 2, null, tunnel, legacyMap.DisplayName, Sha1Of(legacyMap), legacyOpts, Token));
+
+            var disguisedLegacyOpts = new GameMatchOptions
+            {
+                GameMode = "LegacyMode",
+                Credits = 10000,
+                UnitCount = 0,
+                NavalCombat = true,
+                RuleHash = legacyHash
+            };
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                _host.CreateRoomAsync("DisguisedLegacyRejected", 2, null, tunnel, legacyMap.DisplayName, Sha1Of(legacyMap), disguisedLegacyOpts, Token));
+            Assert.ThrowsException<InvalidOperationException>(() =>
+                MatchRuleFiles.Load(dir.FullName, legacyMap, disguisedLegacyOpts, network: true));
+
+            // 2. Direct lock Credits=5000 / UnitCount=0 is accepted on host, preserved across guest initial sync (before VerifiedMap exists),
+            //    and passes RoomReadinessProbe + ToggleReadyAsync once verified against DirectLock.
+            using var guestOut = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            await _guest.RefreshReadinessMapsAsync(dir.FullName, maps);
+            _host.LocalMap = directMap;
+            var directOpts = directMap.ApplyForcedOptions(new GameMatchOptions { NavalCombat = true }, network: true);
+            Assert.AreEqual(5000, directOpts.Credits);
+            Assert.AreEqual(0, directOpts.UnitCount);
+            directOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, directMap, directOpts, network: true).Hash;
+
+            await _host.CreateRoomAsync("Direct5000", 2, null, tunnel, directMap.DisplayName, Sha1Of(directMap), directOpts, Token);
+            await ReadNotice("GAME");
+            var chan = _host.ActiveRoom!.Room.ChannelName;
+            await _guest.JoinRoomAsync(_host.ActiveRoom.Room, ct: Token);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {chan} :@Alice Bob\r\n:server 366 Alice {chan} :End\r\n"), Token);
+            var syncedDirect = await DeliverState(await ReadNotice("LCMP"));
+            Assert.AreEqual(5000, syncedDirect.MatchOptions!.Credits);
+            Assert.AreEqual(0, syncedDirect.MatchOptions.UnitCount);
+
+            await _guest.ToggleReadyAsync();
+            Assert.IsTrue(_guest.ActiveRoom!.IsReady);
+            Assert.AreSame(directMap, _guest.ActiveRoom.VerifiedMap);
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCREADY 1"));
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCREADY 0"));
+
+            // 3. Forged host snapshots sending UnitCount=11 or Credits=5000 on unforced PlainArena must fail guest probe (RuleMismatch)
+            //    and reject ToggleReadyAsync / MatchRuleFiles.Load before Ready!
+            string plainSha1 = Sha1Of(plainMap);
+            string plainHash = MatchRuleFiles.Load(dir.FullName, plainMap, new GameMatchOptions { NavalCombat = true }, network: true).Hash;
+            _host.LocalMap = plainMap;
+            var validPlainOpts = new GameMatchOptions { NavalCombat = true, RuleHash = plainHash };
+            await _host.BroadcastRoomStateAsync(_host.ActiveRoom.Slots, plainMap.DisplayName, validPlainOpts, plainSha1);
+            string validPlainWire = await ReadNotice("LCMP");
+            await DeliverState(validPlainWire);
+
+            foreach (var (badCredits, badUnits, rev) in new[] { (10000, 11, 10), (5000, 0, 11) })
+            {
+                var forged = DecodeState(validPlainWire);
+                forged.Revision = rev;
+                forged.Rules!.Credits = badCredits;
+                forged.Rules.UnitCount = badUnits;
+                string forgedB64 = Convert.ToBase64String(MessagePackSerializer.Serialize(
+                    forged, MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray)));
+                string forgedLine = $"NOTICE {chan} :\u0001LCMP {forgedB64}\u0001";
+
+                var afterForged = await DeliverState(forgedLine);
+                var mismatchLine = await ReadGuestNotice(guestOut, "LCREADY");
+                StringAssert.EndsWith(mismatchLine, "\u0001");
+                StringAssert.Contains(mismatchLine, $"LCREADY 0 {rev} 0 3");
+                Assert.AreEqual(RoomReadyBlocker.RuleMismatch,
+                    _guest.ActiveRoom.Slots.Single(s => s.IsLocalPlayer).ReadyBlocker);
+                await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.ToggleReadyAsync());
+                Assert.ThrowsException<InvalidOperationException>(() =>
+                    MatchRuleFiles.Load(dir.FullName, plainMap, afterForged.MatchOptions!, network: true));
+            }
+
+            // Also verify guest rejects a forged wire packet for LegacyDropdown carrying raw Credits=10000/UnitCount=0 + legacyHash before Ready!
+            var forgedLegacy = DecodeState(validPlainWire);
+            forgedLegacy.Revision = 12;
+            forgedLegacy.Map = legacyMap.DisplayName;
+            forgedLegacy.MapSha1 = Convert.FromHexString(Sha1Of(legacyMap));
+            forgedLegacy.Mode = "LegacyMode";
+            forgedLegacy.Rules!.Credits = 10000;
+            forgedLegacy.Rules.UnitCount = 0;
+            forgedLegacy.Rules.RuleHash = Convert.FromHexString(legacyHash);
+            string forgedLegacyB64 = Convert.ToBase64String(MessagePackSerializer.Serialize(
+                forgedLegacy, MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray)));
+            await DeliverState($"NOTICE {chan} :\u0001LCMP {forgedLegacyB64}\u0001");
+            var legacyMismatch = await ReadGuestNotice(guestOut, "LCREADY");
+            StringAssert.Contains(legacyMismatch, "LCREADY 0 12 0 3");
+            Assert.AreEqual(RoomReadyBlocker.RuleMismatch,
+                _guest.ActiveRoom.Slots.Single(s => s.IsLocalPlayer).ReadyBlocker);
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => _guest.ToggleReadyAsync());
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await _guest.RefreshReadinessMapsAsync("", Array.Empty<GameMapInfo>());
+        }
+        finally
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (dir.Exists) dir.Delete(true);
+                    break;
+                }
+                catch (IOException) when (attempt < 20)
+                {
+                    await Task.Delay(25);
+                }
+            }
+        }
+    }
 }

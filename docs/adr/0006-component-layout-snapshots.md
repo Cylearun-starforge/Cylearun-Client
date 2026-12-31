@@ -20,4 +20,4 @@ Run the geometry and required resource checks with the ordinary test suite. Keep
 PNG comparisons as an explicit visual review for artwork, typography and lighting.
 Changes to a reviewed baseline require a deliberate file update. Keep the renderer,
 test dependencies and baselines outside the player distribution, consistent with
-[ADR 0002](0002-compile-time-diagnostics-isolation.md).
+[ADR 0007](0007-shared-diagnostics-workbench-and-fixed-player-controls.md).

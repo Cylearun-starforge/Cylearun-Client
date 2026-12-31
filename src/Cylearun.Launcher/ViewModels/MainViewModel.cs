@@ -51,6 +51,9 @@ public sealed class WatchlistItem
 [System.Reflection.Obfuscation(Exclude = true, ApplyToMembers = true)]
 public sealed partial class MainViewModel : ObservableObject
 {
+    partial void AttachDiagnosticsHooks();
+    partial void OnDiagnosticMapsRefreshed();
+
     private readonly SettingsService _settingsService;
     private readonly MapCatalogService _mapService = new();
     private readonly SaveGameService _saveService = new();
@@ -108,7 +111,11 @@ public sealed partial class MainViewModel : ObservableObject
         get => _isSettingsOpen;
         set
         {
-            SetProperty(ref _isSettingsOpen, value);
+            if (SetProperty(ref _isSettingsOpen, value))
+            {
+                if (value) RefreshGameSettingsContext();
+                else CancelHotkeyRecording();
+            }
         }
     }
 
@@ -281,8 +288,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    public bool CanAddSkirmishSlot => SkirmishSlots.Count < Math.Min(8,
-        (SelectedMap?.MaxPlayers ?? 8) + SkirmishSlots.Count(s => s.IsObserver));
+    public bool CanAddSkirmishSlot => ActiveModeDefinition?.HumanPlayersOnly != true &&
+        SkirmishSlots.Count < Math.Min(8, (SelectedMap?.MaxPlayers ?? 8) + SkirmishSlots.Count(s => s.IsObserver));
 
     // Rule bindings and room snapshots are shared by both lobby views.
     public string OptGameMode
@@ -326,6 +333,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (SetProperty(ref _editingSlot, value))
             {
                 OnPropertyChanged(nameof(IsEditingBot));
+                NotifyRandomSelectorBindings();
                 CommandManager.InvalidateRequerySuggested();
             }
         }
@@ -333,12 +341,41 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsEditingBot => EditingSlot?.IsBot == true;
 
     public bool IsLightCone { get; private set; }
-    public IReadOnlyList<FactionDefinition> BygoneFactions => IsLightCone ? LightConeOptions.Factions : FactionCatalog.BygoneFactions;
-    public IReadOnlyList<FactionDefinition> FutureFactions => IsLightCone ? Array.Empty<FactionDefinition>() : FactionCatalog.FutureFactions;
-    private string DefaultFactionId => IsLightCone ? "allied" : "fue";
+    public GameOptionsCatalog GameOptions { get; private set; } = FactionCatalog.Load(null, false);
+    public IReadOnlyList<FactionDefinition> BygoneFactions => GameOptions.BygoneFactions;
+    public IReadOnlyList<FactionDefinition> FutureFactions => GameOptions.FutureFactions;
+    public IReadOnlyList<FactionDefinition> SelectableRandomSelectors =>
+        GameOptions.RandomSelectors.Where(s => EditingSlot == null || EditingSlot.CanSelectFaction(s.Id)).ToArray();
+    public bool HasRandomSelectors => SelectableRandomSelectors.Count > 0;
+    public FactionDefinition? SelectedRandomSelector
+    {
+        get => SelectableRandomSelectors.FirstOrDefault(s => s.Id.Equals(PreviewFaction.Id, StringComparison.OrdinalIgnoreCase));
+        set
+        {
+            if (value != null) PreviewFaction = value;
+        }
+    }
+    private string DefaultFactionId => GameOptions.Sides.FirstOrDefault(s =>
+        s.Id.Equals(IsLightCone ? "allied" : "fue", StringComparison.OrdinalIgnoreCase))?.Id
+        ?? GameOptions.Sides.FirstOrDefault()?.Id ?? "random";
 
     private FactionDefinition _previewFaction = FactionCatalog.Random;
-    public FactionDefinition PreviewFaction { get => _previewFaction; set => SetProperty(ref _previewFaction, value); }
+    public FactionDefinition PreviewFaction
+    {
+        get => _previewFaction;
+        set
+        {
+            if (SetProperty(ref _previewFaction, value))
+                OnPropertyChanged(nameof(SelectedRandomSelector));
+        }
+    }
+
+    private void NotifyRandomSelectorBindings()
+    {
+        OnPropertyChanged(nameof(SelectableRandomSelectors));
+        OnPropertyChanged(nameof(HasRandomSelectors));
+        OnPropertyChanged(nameof(SelectedRandomSelector));
+    }
 
     private bool _isMapSelectOpen;
     public bool IsMapSelectOpen
@@ -585,7 +622,8 @@ public sealed partial class MainViewModel : ObservableObject
     public string RoomLockText => IsRoomLocked ? "解除锁定" : "锁定房间";
     public int OccupiedRoomSeats => RoomSlots.Count(s => s.IsOccupied);
     public int RoomCapacity => Math.Min(ActiveRoomSession?.Room.MaxPlayers ?? 8, SelectedMap?.MaxPlayers ?? 8);
-    public bool CanAddRoomAi => IsRoomHost && RoomIdle && OccupiedRoomSeats < (ActiveRoomSession?.Room.MaxPlayers ?? 8)
+    public bool CanAddRoomAi => ActiveModeDefinition?.HumanPlayersOnly != true &&
+        IsRoomHost && RoomIdle && OccupiedRoomSeats < (ActiveRoomSession?.Room.MaxPlayers ?? 8)
         && RoomCombatants < RoomCapacity;
     public string? RoomCover => AllMaps.FirstOrDefault(m => m.DisplayName == SelectedRoom?.MapName)?.CoverImagePath;
 
@@ -674,8 +712,8 @@ public sealed partial class MainViewModel : ObservableObject
         _cncnet = lobby ?? CreateLobby();
         Settings = _settingsService.Load();
         if (LocalSupport != null) LocalSupport.GameDirectory = Settings.GameDirectory;
-#if DEVELOPER
-        // A copied Debug profile can contain a custom executable for legacy save launches.
+#if !DEBUG && !DEVELOPER
+        // Player builds ignore launch protocol overrides even if settings.toml came from a diagnostic profile.
         var defaults = new LauncherSettings();
         Settings.LaunchMethod = defaults.LaunchMethod;
         Settings.CustomExecutable = defaults.CustomExecutable;
@@ -706,8 +744,10 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (p is FactionDefinition f) PreviewFaction = f;
         });
-        CommitSideCommand = new RelayCommand(() => CommitSide(PreviewFaction.Id));
-        CommitRandomSideCommand = new RelayCommand(() => CommitSide("random"));
+        CommitSideCommand = new RelayCommand(() => CommitSide(PreviewFaction.Id),
+            () => EditingSlot?.CanSelectFaction(PreviewFaction.Id) != false);
+        CommitRandomSideCommand = new RelayCommand(() => CommitSide("random"),
+            () => EditingSlot?.CanSelectFaction("random") != false);
         CommitObserverSideCommand = new RelayCommand(() => CommitSide("observer"), CanObserve);
         ConfirmMapSelectionCommand = new RelayCommand(() =>
         {
@@ -833,8 +873,10 @@ public sealed partial class MainViewModel : ObservableObject
         RefreshRecords();
         InitializeUpdates(updates, offline);
         if (!offline) _ = RefreshFeedsAsync();
+        AttachDiagnosticsHooks();
         RefreshMaps();
         RefreshSaveGames();
+        InitializeGameSettingsPreferences();
     }
 
     private void NavigateTo(string? key)
@@ -902,7 +944,16 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void InitializeSkirmishSlots()
     {
-        PreviewFaction = FactionCatalog.GetById(DefaultFactionId);
+        PreviewFaction = GameOptions.GetById(DefaultFactionId);
+        int PickColor(int preferred, params int[] avoid) =>
+            GameOptions.Colors.Any(c => c.Index == preferred) && !avoid.Contains(preferred)
+                ? preferred
+                : (GameOptions.Colors.FirstOrDefault(c => !avoid.Contains(c.Index))?.Index ?? 0);
+        int hostColor = PickColor(5);
+        int botColor = PickColor(1, hostColor);
+        int thirdColor = PickColor(2, hostColor, botColor);
+        string botFaction = GameOptions.Sides.FirstOrDefault(s => s.Id.Equals("allied", StringComparison.OrdinalIgnoreCase))?.Id
+            ?? DefaultFactionId;
         SkirmishSlots.Clear();
         SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
         {
@@ -911,31 +962,31 @@ public sealed partial class MainViewModel : ObservableObject
             Clan = Settings.Clan,
             Title = Settings.Title,
             FactionId = DefaultFactionId,
-            ColorIndex = 5,
+            ColorIndex = hostColor,
             SpawnLocation = 1,
             Team = PlayerTeam.A,
             IsHost = true
         }, 0, OpenSideSelectForSlot, onMutated: RefreshSeatLimits)
-        { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = SkirmishSlots });
+        { IsSkirmish = true, LightCone = IsLightCone, GameOptions = GameOptions, LocalSlots = SkirmishSlots });
 
         SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
         {
             State = SlotState.Bot,
             Difficulty = BotDifficulty.Hard,
-            FactionId = "allied",
-            ColorIndex = 1,
+            FactionId = botFaction,
+            ColorIndex = botColor,
             SpawnLocation = 2,
             Team = PlayerTeam.B
-        }, 1, OpenSideSelectForSlot, RemoveSkirmishSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = SkirmishSlots });
+        }, 1, OpenSideSelectForSlot, RemoveSkirmishSlot) { IsSkirmish = true, LightCone = IsLightCone, GameOptions = GameOptions, LocalSlots = SkirmishSlots });
 
         SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
         {
             State = SlotState.Empty,
             FactionId = "random",
-            ColorIndex = 2,
+            ColorIndex = thirdColor,
             SpawnLocation = 0,
             Team = PlayerTeam.None
-        }, 2, OpenSideSelectForSlot, RemoveSkirmishSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = SkirmishSlots });
+        }, 2, OpenSideSelectForSlot, RemoveSkirmishSlot) { IsSkirmish = true, LightCone = IsLightCone, GameOptions = GameOptions, LocalSlots = SkirmishSlots });
     }
 
     private void RefreshRaid()
@@ -971,7 +1022,7 @@ public sealed partial class MainViewModel : ObservableObject
             SpawnLocation = 1,
             Team = PlayerTeam.A,
             IsHost = true
-        }, 0, OpenSideSelectForSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = RaidSlots, MaxSpawnLocations = map.MaxPlayers });
+        }, 0, OpenSideSelectForSlot) { IsSkirmish = true, LightCone = IsLightCone, GameOptions = GameOptions, LocalSlots = RaidSlots, MaxSpawnLocations = map.MaxPlayers });
 
         for (int i = 1; i < capacity; i++)
         {
@@ -981,7 +1032,7 @@ public sealed partial class MainViewModel : ObservableObject
                 FactionId = "random",
                 ColorIndex = i == 5 ? 0 : i,
                 Team = PlayerTeam.B
-            }, i, OpenSideSelectForSlot) { IsSkirmish = true, LightCone = IsLightCone, LocalSlots = RaidSlots, MaxSpawnLocations = map.MaxPlayers });
+            }, i, OpenSideSelectForSlot) { IsSkirmish = true, LightCone = IsLightCone, GameOptions = GameOptions, LocalSlots = RaidSlots, MaxSpawnLocations = map.MaxPlayers });
         }
 
         RaidChatLines.Add($"本地战术笔记  ·  {map.DisplayName}  ·  {minimum} 至 {capacity} 人");
@@ -993,7 +1044,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (!CanAddSkirmishSlot) return;
         int idx = SkirmishSlots.Count;
-        SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
+        var slot = new PlayerSlotViewModel(new PlayerSlot
         {
             State = SlotState.Bot,
             Difficulty = BotDifficulty.Hard,
@@ -1005,10 +1056,14 @@ public sealed partial class MainViewModel : ObservableObject
         {
             IsSkirmish = true,
             LightCone = IsLightCone,
+            GameOptions = GameOptions,
             TeamsAllowed = AllowTeams,
+            ForcedCoopTeam = ActiveModeDefinition?.IsCoop == true,
             LocalSlots = SkirmishSlots,
             MaxSpawnLocations = SelectedMap?.MaxPlayers ?? 8
-        });
+        };
+        SkirmishSlots.Add(slot);
+        slot.ApplyModeRestrictions(GameOptions, ActiveModeDefinition);
         OnPropertyChanged(nameof(CanAddSkirmishSlot));
     }
 
@@ -1031,7 +1086,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsSideSelectOpen = true;
     }
 
-    private bool CanObserve() => EditingSlot is { IsHuman: true, CanEdit: true } slot &&
+    private bool CanObserve() => ActiveModeDefinition?.IsCoop != true &&
+        EditingSlot is { IsHuman: true, CanEdit: true } slot &&
         (slot.IsRoomSlot ? RoomSlots.Contains(slot) : SkirmishSlots.Contains(slot));
 
     private void CommitSide(string factionId)
@@ -1066,6 +1122,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (LocalSupport != null) LocalSupport.GameDirectory = Settings.GameDirectory;
         bool lightCone = SettingsService.IsLightCone(Settings.GameDirectory);
+        GameOptions = FactionCatalog.Load(Settings.GameDirectory);
         if (IsLightCone != lightCone || SkirmishSlots.Count == 0)
         {
             IsLightCone = lightCone;
@@ -1075,9 +1132,10 @@ public sealed partial class MainViewModel : ObservableObject
             EditingSlot = null;
             InitializeSkirmishSlots();
             OnPropertyChanged(nameof(IsLightCone));
-            OnPropertyChanged(nameof(BygoneFactions));
-            OnPropertyChanged(nameof(FutureFactions));
         }
+        OnPropertyChanged(nameof(BygoneFactions));
+        OnPropertyChanged(nameof(FutureFactions));
+        NotifyRandomSelectorBindings();
         _mapRefreshGeneration++;
         var previousFile = SelectedMap?.FilePath;
         var catalog = LoadMapCatalog(Settings.GameDirectory);
@@ -1104,6 +1162,8 @@ public sealed partial class MainViewModel : ObservableObject
         if (IsRaidRoomOpen) RefreshRaid();
         if (CampaignSubPage == CampaignSubPage.FanMissions) RefreshFanMissionAvailability();
         else if (CampaignSubPage != CampaignSubPage.Hub) RefreshInstalledCampaigns();
+        SyncGameSettingsDirectoryIfChanged();
+        OnDiagnosticMapsRefreshed();
     }
 
     private int _mapRefreshGeneration;
@@ -1397,6 +1457,7 @@ public sealed partial class MainViewModel : ObservableObject
                         IsRoomSlot = true,
                         CanEdit = CanEditRoomSeats && (session.IsHost || seat.IsLocalPlayer),
                         LightCone = IsLightCone,
+                        GameOptions = GameOptions,
                         LocalSlots = RoomSlots,
                         MaxSpawnLocations = SelectedMap?.MaxPlayers ?? 8
                     };
@@ -1472,7 +1533,17 @@ public sealed partial class MainViewModel : ObservableObject
         var slots = OccupiedSlots();
         if (!CanAddRoomAi)
             throw new InvalidOperationException("没有可用的玩家位置");
-        slots.Add(new PlayerSlot { State = SlotState.Bot, ColorIndex = PlayerSlotViewModel.AvailableColor(RoomSlots, slots.Count), IsReady = true });
+        var bannedBotSides = ActiveModeDefinition?.DisallowedComputerPlayerSides
+            .Where(i => i >= 0 && i < GameOptions.Sides.Count).ToHashSet() ?? new HashSet<int>();
+        var allowedBotSides = GameOptions.Sides.Where(s => !bannedBotSides.Contains(s.CatalogIndex)).ToArray();
+        string botFaction = allowedBotSides.Length == 1 ? allowedBotSides[0].Id : "random";
+        slots.Add(new PlayerSlot
+        {
+            State = SlotState.Bot,
+            FactionId = botFaction,
+            ColorIndex = PlayerSlotViewModel.AvailableColor(RoomSlots, slots.Count),
+            IsReady = true
+        });
         return BroadcastRoomOptionsAsync(slots, mapChanged: false);
     }
 
@@ -1526,15 +1597,23 @@ public sealed partial class MainViewModel : ObservableObject
     private void LaunchGame(IniDocument ini, string map, string mode, string faction) =>
         LaunchGame(() => _launcherService.Launch(ini, Settings), map, mode, faction);
 
-    private void LaunchGame(Func<LaunchResult> launch, string map, string mode, string faction)
+    private void LaunchGame(Func<LaunchResult> launch, string map, string mode, string faction) =>
+        LaunchGame(launch, map, mode, faction, out _);
+
+    private bool LaunchGame(Func<LaunchResult> launch, string map, string mode, string faction, out string failureMessage)
     {
-        if (!CanPlayCurrentVersion()) return;
+        failureMessage = "";
+        if (!CanPlayCurrentVersion())
+        {
+            failureMessage = StatusMessage;
+            return false;
+        }
         bool save = mode == "载入存档";
         var session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, save ? MatchKind.Save : MatchKind.Campaign,
             save ? "-" : map, "-", mode, new[] { Username }));
         LaunchResult result;
         try { result = launch(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException
                                    or System.ComponentModel.Win32Exception or ArgumentException)
         {
             session?.LaunchFailed(ex);
@@ -1545,12 +1624,17 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusMessage = "启动失败，战役目录或关卡已变更。列表已刷新，请重新选择。";
             }
             else StatusMessage = "启动失败，请检查游戏文件是否完整、可写且未被占用。";
-            return;
+            failureMessage = string.IsNullOrWhiteSpace(ex.Message) ? StatusMessage : ex.Message;
+            return false;
         }
         if (result.Launched) session?.Started();
         else session?.LaunchFailed();
         StatusMessage = result.IsDryRun ? "当前客户端尚未内置游戏本体资源，请安装完整整合包后启动。" : result.Message;
-        if (!result.Launched) return;
+        if (!result.Launched)
+        {
+            failureMessage = StatusMessage;
+            return false;
+        }
         try
         {
             _history.Add(new MatchRecordEntry
@@ -1566,6 +1650,7 @@ public sealed partial class MainViewModel : ObservableObject
             StatusMessage = "游戏已启动，作战记录保存失败";
         }
         if (Settings.CloseAfterLaunch) Application.Current.Shutdown();
+        return true;
     }
 
     public void SaveSettings() => _settingsService.Save(Settings);

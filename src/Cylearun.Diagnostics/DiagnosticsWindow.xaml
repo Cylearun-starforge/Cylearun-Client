@@ -1,15 +1,16 @@
 <Window x:Class="Cylearun.Diagnostics.DiagnosticsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Cylearun Diagnostics" Width="920" Height="660" MinWidth="760" MinHeight="540"
-        WindowStartupLocation="CenterOwner" Background="#08131F" Foreground="#D4E8F2" FontSize="16">
+        Title="Cylearun · F12 调试工作台" Width="980" Height="700" MinWidth="780" MinHeight="560"
+        WindowStartupLocation="CenterOwner" Background="#08131F" Foreground="#D4E8F2"
+        FontFamily="Microsoft YaHei UI" FontSize="15">
     <Window.Resources>
         <Style TargetType="TabItem">
             <Setter Property="Foreground" Value="#DBEAF3"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TabItem">
-                        <Border x:Name="Tab" Padding="18,12" Background="#112639" BorderThickness="0,0,0,2">
+                        <Border x:Name="Tab" Padding="15,10" Background="#112639" BorderThickness="0,0,0,2">
                             <ContentPresenter ContentSource="Header"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -26,21 +27,23 @@
             </Setter>
         </Style>
         <Style TargetType="Button" BasedOn="{StaticResource HudPillButtonStyle}">
-            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontSize" Value="15"/>
             <Setter Property="Margin" Value="4"/>
+            <Setter Property="Padding" Value="14,5"/>
             <Setter Property="BorderBrush" Value="#B89351"/>
             <Setter Property="Foreground" Value="#FFCE75"/>
         </Style>
     </Window.Resources>
-    <DockPanel Margin="24">
-        <TextBlock DockPanel.Dock="Top" Text="CYLEARUN  /  DIAGNOSTICS" Foreground="#FFC65D" FontFamily="Consolas" FontSize="24" Margin="0,0,0,18"/>
-        <TextBlock DockPanel.Dock="Bottom" x:Name="Status" Margin="0,12,0,0" Foreground="#FFCE75" TextWrapping="Wrap"/>
-        <TabControl Background="#0E2030" BorderBrush="#364758" Padding="20" Foreground="#D4E8F2">
-            <TabItem Header="路径与协议">
+    <DockPanel Margin="20">
+        <TextBlock DockPanel.Dock="Top" x:Name="Banner" Text="CYLEARUN  /  DIAGNOSTICS WORKBENCH"
+                   Foreground="#FFC65D" FontFamily="Consolas" FontSize="22" Margin="0,0,0,14"/>
+        <TextBlock DockPanel.Dock="Bottom" x:Name="Status" Margin="0,10,0,0" Foreground="#FFCE75" TextWrapping="Wrap"/>
+        <TabControl x:Name="MainTabs" Background="#0E2030" BorderBrush="#364758" Padding="18" Foreground="#D4E8F2">
+            <TabItem Header="路径与协议" x:Name="PathTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <TextBlock Text="游戏目录"/>
-                        <DockPanel Margin="0,6,0,18">
+                        <DockPanel Margin="0,6,0,16">
                             <Button DockPanel.Dock="Right" Content="浏览" Click="Browse"/>
                             <Button DockPanel.Dock="Right" Content="自动检测" Click="Detect"/>
                             <TextBox x:Name="GamePath"/>
@@ -51,34 +54,109 @@
                         <TextBox x:Name="Exe" Margin="0,6,0,14"/>
                         <TextBlock Text="启动参数"/>
                         <TextBox x:Name="Args" Margin="0,6,0,14"/>
-                        <CheckBox x:Name="Sync" Content="同步游戏设置到 ra2md.ini"/>
+                        <CheckBox x:Name="Sync" Content="同步游戏设置到本体配置" Foreground="#D4E8F2"/>
                         <Button Content="保存配置" Click="Apply" HorizontalAlignment="Right"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem Header="Spawn / 存档" x:Name="SpawnTab">
+
+            <TabItem Header="规则叠加" x:Name="OverlaysTab">
                 <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="清空勾选" Click="ClearOverlays"/>
+                        <Button DockPanel.Dock="Right" Content="添加根目录内 INI…" Click="AddCustomOverlay"/>
+                        <Button DockPanel.Dock="Right" Content="刷新扫描" Click="RefreshOverlays"/>
+                        <TextBlock DockPanel.Dock="Left" Text="筛选：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBox x:Name="OverlayFilter" TextChanged="FilterOverlays" VerticalContentAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock DockPanel.Dock="Top" x:Name="OverlaySummary" Foreground="#8EE6FF" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                    <Border Background="#07131E" BorderBrush="#294B65" BorderThickness="1" Padding="12">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="OverlayList"/>
+                        </ScrollViewer>
+                    </Border>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem Header="规则来源查询" x:Name="RuleSourceTab">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" x:Name="QueryButton" Content="查询来源" Click="RunRuleQuery"/>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Section：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="QuerySection" Width="220" Text="Lighting" Margin="0,0,16,0" VerticalContentAlignment="Center"/>
+                            <TextBlock Text="Key：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="QueryKey" Width="240" Text="Ambient" VerticalContentAlignment="Center"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Border DockPanel.Dock="Top" Background="#122B40" Padding="12,8" Margin="0,0,0,10">
+                        <TextBlock x:Name="QuerySummary" Foreground="#8EE6FF" FontFamily="Consolas" TextWrapping="Wrap"/>
+                    </Border>
+                    <Border Background="#07131E" BorderBrush="#294B65" BorderThickness="1" Padding="12">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="QueryLayersPanel"/>
+                        </ScrollViewer>
+                    </Border>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem Header="测试图与测试关" x:Name="TestScenariosTab">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="刷新列表" Click="RefreshScenarios"/>
+                        <TextBlock DockPanel.Dock="Left" Text="筛选：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBox x:Name="ScenarioFilter" TextChanged="FilterScenarios" VerticalContentAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock DockPanel.Dock="Top" x:Name="ScenarioSummary" Foreground="#8EE6FF" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                    <Border Background="#07131E" BorderBrush="#294B65" BorderThickness="1" Padding="12">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="ScenarioList"/>
+                        </ScrollViewer>
+                    </Border>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem Header="Spawn / 地图与存档" x:Name="SpawnTab">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                            <RadioButton x:Name="PreviewSpawnIniRadio" Content="spawn.ini 预览" Foreground="#FFCE75"
+                                         IsChecked="True" Margin="0,0,18,0" VerticalAlignment="Center" Checked="PreviewModeChanged"/>
+                            <RadioButton x:Name="PreviewSpawnMapRadio" Content="spawnmap.ini 预览" Foreground="#FFCE75"
+                                         VerticalAlignment="Center" Checked="PreviewModeChanged"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Border DockPanel.Dock="Top" Background="#122B40" Padding="12,8" Margin="0,0,0,10">
+                        <TextBlock x:Name="CommandLine" TextWrapping="Wrap" FontFamily="Consolas" Foreground="#8EE6FF"/>
+                    </Border>
                     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
-                        <Button Content="复制" Click="Copy"/>
-                        <Button Content="导出 spawn.ini" Click="Export"/>
+                        <Button x:Name="CopyButton" Content="复制预览" Click="Copy"/>
+                        <Button x:Name="ExportButton" Content="导出当前预览" Click="Export"/>
                         <Button Content="导入并启动外部 .SAV" Click="LoadSave"/>
                     </StackPanel>
-                    <TextBlock DockPanel.Dock="Top" x:Name="CommandLine" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                    <TextBox x:Name="Preview" IsReadOnly="True" VerticalContentAlignment="Top" FontFamily="Consolas" FontSize="15"
+                    <TextBox x:Name="Preview" IsReadOnly="True" IsUndoEnabled="False"
+                             VerticalContentAlignment="Top" FontFamily="Consolas" FontSize="15"
+                             Background="#040F19" Foreground="#DCF2FF" BorderBrush="#294B65"
                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="联机与 IRC 监控">
+
+            <TabItem Header="联机与 IRC 监控" x:Name="IrcTab">
                 <DockPanel>
-                    <CheckBox DockPanel.Dock="Top" x:Name="Official" Content="加入 #cncnet-yr 与 #cncnet-yr-games" Click="ToggleOfficial"/>
-                    <Button DockPanel.Dock="Top" HorizontalAlignment="Left" Content="注入离线演示房间" Click="Demo"/>
-                    <TextBox x:Name="Log" IsReadOnly="True" FontFamily="Consolas" FontSize="15" VerticalContentAlignment="Top"
-                             TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
+                    <CheckBox DockPanel.Dock="Top" x:Name="Official" Foreground="#D4E8F2"
+                              Content="加入 #cncnet-yr 与 #cncnet-yr-games" Click="ToggleOfficial"/>
+                    <Button DockPanel.Dock="Top" HorizontalAlignment="Left" Content="注入离线演示房间" Click="Demo" Margin="0,8,0,8"/>
+                    <TextBox x:Name="Log" IsReadOnly="True" IsUndoEnabled="False" FontFamily="Consolas" FontSize="15"
+                             Background="#040F19" Foreground="#DCF2FF" BorderBrush="#294B65"
+                             VerticalContentAlignment="Top" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="多边形热区">
+
+            <TabItem Header="多边形热区" x:Name="WireframeTab">
                 <StackPanel>
-                    <CheckBox x:Name="Wireframe" Click="ToggleWireframe" Content="显示所有多边形按钮的命中轮廓"/>
+                    <CheckBox x:Name="Wireframe" Foreground="#D4E8F2"
+                              Checked="ToggleWireframe" Unchecked="ToggleWireframe"
+                              Content="显示所有多边形按钮的命中轮廓"/>
                 </StackPanel>
             </TabItem>
         </TabControl>

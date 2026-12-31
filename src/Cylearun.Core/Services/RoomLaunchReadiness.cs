@@ -74,19 +74,29 @@ public sealed class RoomLaunchReadiness
     public static void CheckCapacity(MultiplayerRoomInfo room, GameMapInfo map, IniDocument ini)
     {
         // The room may already have received another snapshot by the time WPF handles the event.
+        var modeDef = map.GetMode(room.GameMode);
+        bool isCoop = modeDef?.IsCoop == true;
+        int coopHouses = isCoop ? modeDef!.AllyHouses.Count + modeDef.EnemyHouses.Count : 0;
         var humans = ini.GetInt("Settings", "PlayerCount");
         var bots = ini.GetInt("Settings", "AIPlayers", -1);
-        if (humans < 1 || bots < 0)
+        if (humans < 1 || bots < coopHouses)
             throw new InvalidOperationException("开局人数无效，请等待房主重新开始。");
-        long count = (long)humans + bots;
-        CheckRoomSize(room, count);
+        long totalHouses = (long)humans + bots;
+        if (totalHouses > SpawnIniBuilder.MaxPlayers)
+            throw new InvalidOperationException($"参战者与合作电脑合计不能超过 {SpawnIniBuilder.MaxPlayers} 个席位。");
+        long playerSeatCount = totalHouses - coopHouses;
+        if (modeDef?.HumanPlayersOnly == true && bots > coopHouses)
+            throw new InvalidOperationException("当前模式或地图仅允许人类玩家参战，请房主移除电脑席位。");
+        CheckRoomSize(room, playerSeatCount);
         int observers = 0;
         var positions = new List<int>();
-        for (int i = 1; i <= count; i++)
+        for (int i = 1; i <= playerSeatCount; i++)
         {
             var value = ini.GetValue("SpawnLocations", $"Multi{i}");
             if (ini.GetBool("IsSpectator", $"Multi{i}"))
             {
+                if (isCoop)
+                    throw new InvalidOperationException("合作任务不支持观察者模式。");
                 // XNA puts all human houses first, followed by AI houses.
                 if (i > humans || value != "90")
                     throw new InvalidOperationException("观察者席位无效，请房主重新设置。");
@@ -98,19 +108,34 @@ public sealed class RoomLaunchReadiness
                 throw new InvalidOperationException("出生点无效，请房主重新选择。");
             positions.Add(start + 1);
         }
-        CheckMapSize(map, count - observers);
+        CheckMapSize(map, playerSeatCount - observers, isCoop);
         CheckStarts(map, positions);
     }
 
     public static void CheckCapacity(MultiplayerRoomInfo room, GameMapInfo map, IReadOnlyList<PlayerSlot> slots)
     {
+        var modeDef = map.GetMode(room.GameMode);
+        bool isCoop = modeDef?.IsCoop == true;
+        int coopHouses = isCoop ? modeDef!.AllyHouses.Count + modeDef.EnemyHouses.Count : 0;
         var active = slots.Where(s => s.State is SlotState.Human or SlotState.Bot).ToList();
+        if (active.Count + coopHouses > SpawnIniBuilder.MaxPlayers)
+            throw new InvalidOperationException($"参战者与合作电脑合计不能超过 {SpawnIniBuilder.MaxPlayers} 个席位。");
+        var gameOptions = map.GameOptions ?? FactionCatalog.Load((IniDocument?)null, map.IsLightCone);
+        int uniqueAllowedColors = gameOptions.GetAllowedColorIndices(modeDef).Length;
+        if (uniqueAllowedColors == 0)
+            throw new InvalidOperationException("当前模式或地图没有可用颜色。");
+        if (uniqueAllowedColors < active.Count)
+            throw new InvalidOperationException("当前模式或地图的可用颜色数量不足，无法为所有席位分配不重复的颜色。");
         CheckRoomSize(room, active.Count);
+        if (modeDef?.HumanPlayersOnly == true && active.Any(s => s.State == SlotState.Bot))
+            throw new InvalidOperationException("当前模式或地图仅允许人类玩家参战，请移除电脑席位。");
         if (active.Any(s => s.State == SlotState.Bot && IsObserver(s)))
             throw new InvalidOperationException("电脑不能设为观察者。");
+        if (isCoop && active.Any(IsObserver))
+            throw new InvalidOperationException("合作任务不支持观察者模式。");
         var playing = active.Where(s => !IsObserver(s)).ToArray();
-        CheckMapSize(map, playing.Length);
-        if (map.GetMode(room.GameMode)?.ForceNoTeams != true && playing[0].Team != PlayerTeam.None &&
+        CheckMapSize(map, playing.Length, isCoop);
+        if (!isCoop && modeDef?.ForceNoTeams != true && playing[0].Team != PlayerTeam.None &&
             playing.All(s => s.Team == playing[0].Team))
             throw new InvalidOperationException("请设置至少两名互相敌对的参战者（含电脑）。");
         CheckStarts(map, playing.Select(s => s.SpawnLocation).Where(i => i != 0));
@@ -133,9 +158,9 @@ public sealed class RoomLaunchReadiness
             throw new InvalidOperationException($"当前房间最多允许 {limit} 个席位（含电脑和观察者）。");
     }
 
-    private static void CheckMapSize(GameMapInfo map, long count)
+    private static void CheckMapSize(GameMapInfo map, long count, bool isCoop = false)
     {
-        int minimum = Math.Max(2, map.MinPlayers);
+        int minimum = Math.Max(isCoop ? 1 : 2, map.MinPlayers);
         if (count < minimum)
             throw new InvalidOperationException($"当前地图至少需要 {minimum} 人参战（含电脑，不含观察者）。");
         var limit = map.MaxPlayers;

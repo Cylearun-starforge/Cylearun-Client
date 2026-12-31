@@ -22,7 +22,7 @@
 勾选项仅表示对应实现已通过本地验证。[更新与恢复](docs/updates.md)和[开发者发版](docs/developer-release.md)分别说明本地演练与发版流程。实际发布、整合包交付和实机验收单独记录。
 
 - [x] **版本与渠道隔离。** [版本比较器](src/Cylearun.Core/Services/LauncherUpdateService.cs)按整数比较 `dev.9` 和 `dev.10` 的序号。[签名清单](src/Cylearun.Core/Services/UpdateCatalog.cs)复用单一 RSA 密钥，校验 `Channel`、架构对应的包和受信任的 GitHub Releases 地址。玩家版使用 `releases/latest/download/Player-win-<arch>.signed`，Developer 使用 `releases/download/v0.0.0-developer-channel/Developer-win-x64.signed`。
-- [x] **游戏目录。** 按 [ADR 0002](docs/adr/0002-compile-time-diagnostics-isolation.md)，Debug 与 Developer 可以挂载外部 LC 或 CY 本体，玩家版只使用随包本体。
+- [x] **游戏目录。** 按 [ADR 0007](docs/adr/0007-shared-diagnostics-workbench-and-fixed-player-controls.md)，Debug 与 Developer 可以挂载外部 LC 或 CY 本体，玩家版只使用随包本体。
 - [x] **影子自更新。** 启动器、更新器和故障日志工具平铺在 `Client\`，共用一份 `.NET 6 + WPF` 运行时。安装或双击恢复时从 `.updates\runner\` 运行影子副本，在同一事务中更新客户端、更新器自身、故障日志工具和运行时，支持备份与回滚。
 - [x] **发行产物与跨进程演练。** 核验玩家双架构和 Developer x64 包的更新源、符号、编译路径及依赖，验证影子进程等待、全套替换、版本回读、中断恢复和受保护数据保留。
 - [x] **按标签分流的发布工作流。** [发布工作流](.github/workflows/release.yml)收到 `vX.Y.Z-dev.N` 时校验同一基线的正整数 `N` 严格递增，仅签发 Developer x64 预发布并刷新固定清单，保留玩家 `Latest`。无后缀 `vX.Y.Z` 限 `main`，需同步签发玩家双架构包和同版本 Developer 包，把玩家正式版设为 `Latest`。
@@ -36,7 +36,7 @@
 | 0.4.0 | 已发布开发者版 | MOD 开发者 | 按模式叠加 INI，旧 Developer 已完成首次隔离升级 |
 | 0.5.0-dev.n | 本轮内测 | 制作组与 RD | 跑通全 C# 影子自更新，用同一测试版复验联机、定位异常、验证修复 |
 | 0.5.0 | 下一次 Release | 联测人员 | 用玩家整合包在 LC 与 CY 上公网开局、正常结算、返回原房间、换图再开一局 |
-| 0.6.0 | 候选 Release | 玩家与 MOD 开发者 | 客户端识别新增模式与规则，作者可独立制作、验证和分发配置 |
+| 0.6.0 | 候选目标（MOD 开发优先） | MOD 开发者与 RD | 在 F12 **Diagnostics Module** 中提供完整交互调试、配置驱动规则/测试图试玩与来源查询；补齐 LC 渲染器、热键与高级地图规则；玩家版保持固定控件（不支持外部配置驱动 UI） |
 | 0.7.0 | 规划 | 联机玩家 | 收到邀请后能补齐缺图、选中继、进入对局并查看记录 |
 | 0.8.0 | 规划 | 内容作者与玩家 | 发布并完成一项有真实脚本、目标和奖励的挑战 |
 | 0.9.0 | 条件具备后启动 | 在线玩家 | 从登录、组队到赛季结算可追溯，异常对局可复核 |
@@ -83,22 +83,23 @@
 
 | 方向 | 第一份可交付成果 | 后续依赖 |
 | --- | --- | --- |
-| 配置驱动 | 用「极夜行动」整理一份预期输入、输出和覆盖顺序样例 | 与 `0.6.0` 编辑器共用配置定义，扩展联机值域前评估 R2 |
-| 开发者工具 | 在 F12 预览中查找某个键的来源，显示覆盖前后的值 | 先读取现有规则，等配置定义确定后在独立工具开放编辑 |
+| F12 调试模块统一与配置驱动试玩 | 移除 `Developer` 版 F12 的只读限制，统一 `Debug` 与 `Developer` 调试能力；用「极夜行动」及 LC `INI\Game Options\*` 验证在 F12 中动态挂载规则与测试图 | 仅编译进 **Diagnostics Module**，玩家版主界面保持固定控件（方案 A：仅读取随包官方地图目录与已固化模式） |
+| 规则来源查询 | 在 F12 调试模块中查找某个 INI 键的来源，展示原图、模式、全局与调试叠加层的覆盖前后值 | 直接服务 MOD 开发排障，后续可与独立模式编辑器共用解析逻辑 |
 | 工具渠道与差分调研 | 记录全量包体积与单文件更新量，规划 `Tools\`（`Pack` / `MapEditor`）独立更新清单 | 在 `0.6.0` 工作台阶段接入，不混入 `0.5.0` 客户端包 |
 
-## Release 0.6.0 候选目标 · 制作与分发自定义模式
+## Release 0.6.0 候选目标 · 补齐 LC 启动器能力与 F12 配置驱动调试台
 
-### 配置驱动与模式编辑器
+### F12 调试模块（配置驱动与开发测试，玩家版物理剥离）
 
-1. **先查清规则来源。** 展示原图、模式、全局、联机专用和选项层的覆盖顺序。区分模式 ID、界面名称与引擎编号。说明某个选项由哪一层锁定，缺文件时显示引用位置。
-2. **用配置生成控件。** 首批支持复选框和下拉框，描述默认值、可用模式、依赖关系、强制值及对应 INI。沿用已有 XNA 目录，验证新增配置格式的必要性，避免让作者重复维护同一条规则。
-3. **补齐常用 XNA 行为。** 优先验证 `ExtraIniName`、`[GameModeIncludes]` 和旧 CY 三档超级武器。随机模式文件与 `ReplaceMap*` 先准备对照样例，再按实际地图需求接入。非官方地图逐步支持多模式。
-4. **交付模式编辑器。** 支持从已有模式复制、关联多张地图、检查无效路径和重复定义、预览结果、备份后保存及快速测试。编辑操作放在独立工具中，Developer 的 F12 保持只读。
+玩家版（**Release Distribution**）不支持动态配置驱动控件——主界面与 R2 正式房间仅暴露代码中固化的正式控件，同时继续从随包目录索引（`LightConeMaps.ini` / `CylearunMaps.ini`）读取官方地图与已固化模式。所有动态配置驱动能力统一做进 `Debug` 与 `Developer` 共用的 **Diagnostics Module（F12）**：
 
-**联机依赖**：R2 目前仅支持 10000 至 50000 且步长为 5000 的资金和 0 至 10 个初始单位。新控件、超范围参数和随机结果需要双方明确同步并参与校验。若现有协议无法表达，先定义版本协商和旧端提示，再开放联机选项。
-
-**验收场景**：一名不写 C# 的开发者给「冷战」增加「极夜行动」，关联独立 INI，并用界面确认 `Ambient=0.650000` 的来源。切换回普通模式后覆盖消失，源地图不变。相同输入下双方得到一致规则，缺少规则文件时可定位原因。
+1. **统一 `Developer` 与 `Debug` 的 F12 交互调试能力。** 废除 `Developer` 版只读 `DeveloperWindow` 的历史限制（并移除 WinForms 依赖），让 **MOD Developer Build** 完整具备目录切换、外部 `.SAV` 读档、启动参数/协议调试、IRC 报文监控与 `spawn.ini` / `spawnmap.ini` 实时预览导出。
+2. **F12 配置驱动规则挂载与测试图/测试关直达。** 动态扫描并允许勾选叠加 `INI\Game Options\*.ini`（如 LC 现成的 `DebugMode.ini`、四档超武 `SW*.ini`、双路随机箱 `RB\RandomBox*.ini`、`ConYard Start.ini`、`Limited MCV.ini`、`Immune Derricks.ini` 等）及自定义 INI；直接列出并一键启动 `Maps\Test\*`、`Maps\Survival\*` 与 `BattleLC.ini` 中的 `Text_Test` 测试关卡组。
+3. **先查清规则来源。** 在 F12 中展示原图、模式、全局、联机专用和选项/调试层的覆盖顺序。区分模式 ID、界面名称与引擎编号，说明某个选项由哪一层锁定，缺文件时显示引用位置。
+4. **补齐常用 XNA 引擎边界行为与核心设置。**
+   - 地图与模式规则：接入 `ExtraININame`、`[GameModeIncludes]`、`ReplaceMap*` 对象替换、合作生存指令（`IsCoopMission`、`EnemyHouse*`、`CoopDifficultyLevel`、`HumanPlayersOnly`）及 `GameOptions.ini` 阵营/颜色/`[RandomSelectors]`；
+   - 渲染器、热键与游戏设置：按 `Renderers.ini` 驱动真实渲染器（`CnC-DDRAW` / `Reshade` / `DDrawCompat` / `DxWnd` 等）DLL 与窗口配置切换，新增 `KeyboardMD.ini` 可视化快捷键绑定页、Phobos/音频细节设置与地编 `FinalAlert.ini` 一键路径联动；
+   - 独立模式编辑器与作者工具：支持从已有模式复制、关联多张地图、检查无效路径和重复定义、备份保存及调用客户端快速测试；待某项新模式或规则设计定型后，再由 RD 固化进主界面与 R2 协议。
 
 ### 配套工具与分发优化
 

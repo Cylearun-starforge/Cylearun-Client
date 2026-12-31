@@ -86,7 +86,7 @@ internal static partial class Program
         File.WriteAllLines(Path.Combine(args[0], "ResourceFailures.txt"), failures);
         InspectPlayerSlots(args[0]);
         InspectNetworkProfiles(args[0]);
-#if DEVELOPER
+#if DEBUG || DEVELOPER
         InspectDeveloperDiagnostics(args[0]);
 #endif
         InspectLightConeFactions(args[0]);
@@ -97,6 +97,7 @@ internal static partial class Program
         InspectProfile(args[0]);
         InspectSupportReport(args[0]);
         InspectResourcePack(args[0]);
+        InspectGameSettings(args[0]);
     }
 
     private static void InspectMapPreview(string output)

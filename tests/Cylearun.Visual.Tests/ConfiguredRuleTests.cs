@@ -29,4 +29,15 @@ public class ConfiguredRuleTests
             "标准对战[传统] False True 10000 True"
         }, File.ReadAllLines(Path.Combine(Output, "ConfiguredRuleSwitch.txt")));
     }
+
+    [TestMethod]
+    public void DirectMapAndSpawnIniCreditsAndUnitCountLocksDisableControlsAndRestorePlayerChoices()
+    {
+        CollectionAssert.AreEqual(new[]
+        {
+            "固定开局 5000 False 0 False 当前模式或地图已锁定部分规则",
+            "强制启动参数 6500 False 2 False 当前模式或地图已锁定部分规则",
+            "冰天雪地 20000 True 3 True 游戏规则"
+        }, File.ReadAllLines(Path.Combine(Output, "DirectForcedNumbers.txt")));
+    }
 }

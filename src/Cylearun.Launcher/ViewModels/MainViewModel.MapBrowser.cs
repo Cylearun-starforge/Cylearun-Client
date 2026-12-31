@@ -169,7 +169,19 @@ public sealed partial class MainViewModel
         && FilteredMaps.Contains(MapBrowserSelected)
         && (!IsInMultiplayerRoom || (IsRoomHost && (AllMaps.Contains(MapBrowserSelected) ||
             (CanBrowseCustomMaps && _customMaps.Contains(MapBrowserSelected)))));
-    private static string FavoriteKey(GameMapInfo map) => (map.IsOfficial ? "Battle/" : "Custom/") + map.Id;
+    private static string FavoriteKey(GameMapInfo map)
+    {
+        if (!map.IsOfficial) return "Custom/" + map.Id;
+        if (!string.IsNullOrWhiteSpace(map.CatalogKey))
+        {
+            string normalized = map.CatalogKey.Replace('\\', '/');
+            return normalized.StartsWith("Maps/", StringComparison.OrdinalIgnoreCase) &&
+                   normalized.IndexOf('/', 5) > 5
+                ? normalized[5..]
+                : normalized;
+        }
+        return "Battle/" + map.Id;
+    }
 
     public string FavoriteAction => MapBrowserSelected != null && IsFavorite(MapBrowserSelected) ? "取消收藏" : "收藏地图";
     private bool IsFavorite(GameMapInfo map) => Settings.FavoriteMaps.Contains(FavoriteKey(map), StringComparer.OrdinalIgnoreCase);
@@ -240,7 +252,8 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(BrowserModeTitle));
         IsModeSelectOpen = false;
         ResetMapFilter();
-        IsMapSelectOpen = true;
+        if (IsMapSelectOpen) ApplyMapFilter();
+        else IsMapSelectOpen = true;
         var term = ModeSearch.Trim();
         if (term.Length == 0) return;
         var match = AllMaps.Concat(_customMaps)

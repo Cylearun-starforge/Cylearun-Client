@@ -9,10 +9,14 @@ namespace Cylearun.Core.Services;
 
 public sealed partial class YrGameLauncherService
 {
+#if DEBUG || DEVELOPER
+    public Func<IReadOnlyList<string>>? DiagnosticOverlays { get; set; }
+#endif
+
     public LaunchCommandInfo ResolveSkirmishCommand(LauncherSettings settings)
     {
         string root = settings.GameDirectory;
-#if DEBUG
+#if DEBUG || DEVELOPER
         if (settings.LaunchMethod is GameLaunchMethod.Custom or GameLaunchMethod.DirectGamemd or GameLaunchMethod.SpawnerExe)
             return ResolveLaunchCommand(root, settings);
 #endif
@@ -53,14 +57,19 @@ public sealed partial class YrGameLauncherService
         ValidateSkirmishFiles(command, selectedMap);
         if (spawnIni.IsNetworkMatch) SpawnIniBuilder.WriteMapIdentity(spawnIni, selectedMap);
         var rules = spawnIni.MatchRules ?? new GameMatchOptions { AllyInGame = spawnIni.GetBool("Settings", "AlliesAllowed") };
+#if DEBUG || DEVELOPER
+        var overlays = MatchRuleFiles.Load(command.WorkingDirectory, selectedMap, rules, spawnIni.IsNetworkMatch,
+            DiagnosticOverlays?.Invoke());
+#else
         var overlays = MatchRuleFiles.Load(command.WorkingDirectory, selectedMap, rules, spawnIni.IsNetworkMatch);
+#endif
         var source = ReadVerifiedMap(selectedMap);
         var mapSha1 = Convert.ToHexString(SHA1.HashData(source)).ToLowerInvariant();
         var mapBytes = overlays.Apply(source);
-        File.WriteAllBytes(Path.Combine(command.WorkingDirectory, "spawnmap.ini"), mapBytes);
-        spawnIni.SaveFile(spawnPath);
         if (settings.SyncVideoSettingsToRa2MdIni)
             UpdateGameSettings(command.WorkingDirectory, settings, isCylearun: true);
+        File.WriteAllBytes(Path.Combine(command.WorkingDirectory, "spawnmap.ini"), mapBytes);
+        spawnIni.SaveFile(spawnPath);
 
         var logs = new SkirmishLogs(command.WorkingDirectory, spawnIni);
         var timer = Stopwatch.StartNew();
@@ -103,7 +112,7 @@ public sealed partial class YrGameLauncherService
         }
     }
 
-    private static byte[] ReadVerifiedMap(GameMapInfo source)
+    public static byte[] ReadVerifiedMap(GameMapInfo source)
     {
         var changed = source.IsOfficial ? "所选地图已变更，请重启客户端后重新选图。"
             : "所选地图已变更，请在非官方地图页刷新地图后重新选择。";
