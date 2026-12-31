@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using Cylearun.Core.Services;
 using Cylearun.Launcher.ViewModels;
@@ -20,47 +21,22 @@ public partial class GameSettingsView : UserControl
     public GameSettingsView()
     {
         InitializeComponent();
-        Loaded += OnLoaded;
-        Unloaded += OnUnloaded;
     }
-
-    private void OnLoaded(object sender, RoutedEventArgs e)
-    {
-        InputManager.Current.PreProcessInput -= OnPreProcessInput;
-        InputManager.Current.PreProcessInput += OnPreProcessInput;
-    }
-
-    private void OnUnloaded(object sender, RoutedEventArgs e) =>
-        InputManager.Current.PreProcessInput -= OnPreProcessInput;
 
     private void OnExportSupportLog(object sender, RoutedEventArgs e) => SupportNotice.ShowReport(this);
 
     private void OnRecordButtonClick(object sender, RoutedEventArgs e) => RecorderSurface.Focus();
 
-    // Intercept keys (including F12 for Taunt_8=123) before Window.PreviewKeyDown in Debug/Developer builds.
-    private void OnPreProcessInput(object sender, PreProcessInputEventArgs e)
+    // Scoped strictly to GameSettingsView's visual tree; App.Diagnostics binds F12 on bubbling KeyDown,
+    // so handling PreviewKeyDown here captures F12 (Taunt_8=123) without intercepting modeless windows or TextBoxes.
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.StagingItem.Input is not KeyEventArgs keyArgs ||
-            keyArgs.RoutedEvent != Keyboard.PreviewKeyDownEvent ||
+        if (e.OriginalSource is TextBoxBase ||
             DataContext is not MainViewModel { IsSettingsOpen: true, IsRecordingHotkey: true } vm)
         {
             return;
         }
 
-        if (TryCaptureHotkey(vm, keyArgs))
-            e.Cancel();
-    }
-
-    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        if (DataContext is not MainViewModel { IsRecordingHotkey: true } vm)
-            return;
-
-        TryCaptureHotkey(vm, e);
-    }
-
-    private static bool TryCaptureHotkey(MainViewModel vm, KeyEventArgs e)
-    {
         Key actualKey = e.Key switch
         {
             Key.System => e.SystemKey,
@@ -70,15 +46,14 @@ public partial class GameSettingsView : UserControl
 
         e.Handled = true;
         if (actualKey == Key.None || ModifierOnlyKeys.Contains(actualKey))
-            return true;
+            return;
 
         int vk = KeyInterop.VirtualKeyFromKey(actualKey);
         if (vk <= 0)
-            return true;
+            return;
 
         var mods = ToHotkeyModifiers(Keyboard.Modifiers);
         vm.RecordHotkeyChord(new HotkeyChord(vk, mods));
-        return true;
     }
 
     public static HotkeyModifiers ToHotkeyModifiers(ModifierKeys wpfModifiers)

@@ -1543,7 +1543,7 @@ public sealed partial class MainViewModel : ObservableObject
             save ? "-" : map, "-", mode, new[] { Username }));
         LaunchResult result;
         try { result = launch(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException
                                    or System.ComponentModel.Win32Exception or ArgumentException)
         {
             session?.LaunchFailed(ex);

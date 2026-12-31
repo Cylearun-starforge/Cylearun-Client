@@ -143,7 +143,13 @@ public sealed partial class YrGameLauncherService
             };
         }
 
-        // 1. Copy map to spawnmap.ini to avoid Unicode/space path issues inside YR engine
+        // 1. Validate & synchronize the profile read by the selected game BEFORE writing spawn files (ADR 0004).
+        if (settings.SyncVideoSettingsToRa2MdIni)
+        {
+            UpdateGameSettings(targetDir, settings, isCylearun);
+        }
+
+        // 2. Copy map to spawnmap.ini to avoid Unicode/space path issues inside YR engine
         if (!string.IsNullOrWhiteSpace(sourceMapPath) && File.Exists(sourceMapPath))
         {
             var destMap = Path.Combine(targetDir, "spawnmap.ini");
@@ -151,15 +157,9 @@ public sealed partial class YrGameLauncherService
             SpawnMapPreprocessor.WriteSpawnMap(sourceMapPath, destMap, isMultiplayer);
         }
 
-        // 2. Write spawn.ini
+        // 3. Write spawn.ini
         var spawnIniPath = Path.Combine(targetDir, "spawn.ini");
         spawnIni.SaveFile(spawnIniPath);
-
-        // 3. Synchronize the profile read by the selected game.
-        if (settings.SyncVideoSettingsToRa2MdIni)
-        {
-            UpdateGameSettings(targetDir, settings, isCylearun);
-        }
 
         // 4. Start game process
         var psi = new ProcessStartInfo
@@ -240,10 +240,20 @@ public sealed partial class YrGameLauncherService
             IsScoreShuffle: doc.GetBool("Audio", "IsScoreShuffle", ModProfileDefaults.Default.IsScoreShuffle));
     }
 
-    public static string ModSettingsPath(string root) =>
-        Directory.Exists(root)
-            ? RendererService.ResolveModSettingsPath(root)
-            : Path.Combine(root, SettingsService.IsLightCone(root) ? "RA2LC.ini" : "RA2CY.ini");
+    public static string ModSettingsPath(string root)
+    {
+        if (!Directory.Exists(root))
+            return Path.Combine(root, SettingsService.IsLightCone(root) ? "RA2LC.ini" : "RA2CY.ini");
+
+        try
+        {
+            return RendererService.ResolveModSettingsPath(root);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new InvalidOperationException(ex.Message, ex);
+        }
+    }
 
     public static RendererOption? SaveGameSettings(string gameDirectory, LauncherSettings settings,
         RendererOsVersion? osOverride = null)
@@ -268,28 +278,48 @@ public sealed partial class YrGameLauncherService
 
     public static void UpdateGameSettings(string gameDirectory, LauncherSettings settings, bool isCylearun = true)
     {
-        string settingsPath;
-        try
-        {
-            settingsPath = isCylearun ? ModSettingsPath(gameDirectory) : Path.Combine(gameDirectory, "ra2md.ini");
-        }
-        catch (InvalidDataException ex)
-        {
-            throw new InvalidOperationException(ex.Message, ex);
-        }
+        string settingsPath = isCylearun ? ModSettingsPath(gameDirectory) : Path.Combine(gameDirectory, "ra2md.ini");
+        RendererService.EnsureWritableTargetIfPresent(settingsPath);
 
         var doc = File.Exists(settingsPath) ? IniDocument.LoadFile(settingsPath) : new IniDocument();
-        doc.SetValue("Video", "ScreenWidth", settings.ScreenWidth);
-        doc.SetValue("Video", "ScreenHeight", settings.ScreenHeight);
-        doc.SetValue("Video", "StretchMovies", settings.StretchMovies, "yes", "no");
-        doc.SetValue("Video", "VideoBackBuffer", settings.BackBufferInVram, "yes", "no");
-
         RendererOption? activeRenderer = isCylearun
             ? new RendererService().TryResolveActiveRendererForSync(
                 gameDirectory,
                 doc.GetValue("Compatibility", "Renderer"),
                 settings.Renderer)
             : null;
+
+        // Preflight wrapper INI destination BEFORE writing settingsPath so an invalid/reparse/read-only wrapper never leaves partial writes.
+        string? wrapperPath = null;
+        try
+        {
+            if (activeRenderer != null)
+            {
+                if (activeRenderer.UsesCustomWindowedOption && !string.IsNullOrEmpty(activeRenderer.ConfigFileName))
+                {
+                    wrapperPath = GamePathGuard.ResolveSafeChildPath(
+                        gameDirectory, Path.GetFileName(activeRenderer.ConfigFileName), singleFileNameOnly: true);
+                }
+            }
+            else
+            {
+                wrapperPath = isCylearun && Directory.Exists(gameDirectory)
+                    ? GamePathGuard.ResolveSafeChildPath(gameDirectory, "ddraw.ini", singleFileNameOnly: true)
+                    : Path.Combine(gameDirectory, "ddraw.ini");
+            }
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new InvalidOperationException(ex.Message, ex);
+        }
+
+        if (wrapperPath != null)
+            RendererService.EnsureWritableTargetIfPresent(wrapperPath);
+
+        doc.SetValue("Video", "ScreenWidth", settings.ScreenWidth);
+        doc.SetValue("Video", "ScreenHeight", settings.ScreenHeight);
+        doc.SetValue("Video", "StretchMovies", settings.StretchMovies, "yes", "no");
+        doc.SetValue("Video", "VideoBackBuffer", settings.BackBufferInVram, "yes", "no");
 
         if (activeRenderer != null)
         {
@@ -368,22 +398,11 @@ public sealed partial class YrGameLauncherService
 
         doc.SaveFile(settingsPath);
 
+        if (wrapperPath == null || !File.Exists(wrapperPath))
+            return;
+
         if (activeRenderer != null)
         {
-            if (!activeRenderer.UsesCustomWindowedOption || string.IsNullOrEmpty(activeRenderer.ConfigFileName))
-                return;
-            string wrapperPath;
-            try
-            {
-                wrapperPath = GamePathGuard.ResolveSafeChildPath(
-                    gameDirectory, Path.GetFileName(activeRenderer.ConfigFileName), singleFileNameOnly: true);
-            }
-            catch (InvalidDataException ex)
-            {
-                throw new InvalidOperationException(ex.Message, ex);
-            }
-
-            if (!File.Exists(wrapperPath)) return;
             var wrapperDoc = IniDocument.LoadFile(wrapperPath);
             RendererService.WriteWrapperWindowSettings(
                 wrapperDoc, activeRenderer, settings.WindowedMode, settings.BorderlessWindowed,
@@ -392,25 +411,12 @@ public sealed partial class YrGameLauncherService
             return;
         }
 
-        string legacyWrapperPath;
-        try
-        {
-            legacyWrapperPath = isCylearun && Directory.Exists(gameDirectory)
-                ? GamePathGuard.ResolveSafeChildPath(gameDirectory, "ddraw.ini", singleFileNameOnly: true)
-                : Path.Combine(gameDirectory, "ddraw.ini");
-        }
-        catch (InvalidDataException ex)
-        {
-            throw new InvalidOperationException(ex.Message, ex);
-        }
-
-        if (!File.Exists(legacyWrapperPath)) return;
-        var wrapper = IniDocument.LoadFile(legacyWrapperPath);
+        var wrapper = IniDocument.LoadFile(wrapperPath);
         wrapper.SetValue("ddraw", "width", settings.ScreenWidth);
         wrapper.SetValue("ddraw", "height", settings.ScreenHeight);
         wrapper.SetValue("ddraw", "windowed", settings.WindowedMode, "true", "false");
         wrapper.SetValue("ddraw", "border", !settings.BorderlessWindowed, "true", "false");
-        wrapper.SaveFile(legacyWrapperPath);
+        wrapper.SaveFile(wrapperPath);
     }
 
     private static LaunchCommandInfo MakeInfo(string exePath, string args, string workDir, GameLaunchMethod method) =>

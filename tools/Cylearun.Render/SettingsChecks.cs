@@ -61,14 +61,23 @@ internal static partial class Program
             string initialRenderer = (rendererCombo.SelectedItem as RendererOption)?.InternalName ?? "";
             string[] allowedRenderers = rendererCombo.Items.Cast<RendererOption>().Select(r => r.InternalName).ToArray();
 
-            // Verify failed renderer save leaves Settings.Renderer on the last working renderer!
+            // Verify failed renderer save (target DxWnd DLL locked FileShare.None) leaves existing Reshade files AND Settings.Renderer untouched!
             string dxwndDllSource = Path.Combine(gameRoot, "Resources", "Compatibility", "DLL", "ddraw_dxwnd.dll");
-            File.Delete(dxwndDllSource);
-            rendererCombo.SelectedItem = rendererCombo.Items.Cast<RendererOption>().Single(r => r.InternalName == "DxWnd");
-            InvokeSettingsButton(view, "SaveAndCloseSettingsButton");
-            bool stayedOpenOnFailedSave = vm.IsSettingsOpen;
-            string rendererAfterFailedSave = vm.Settings.Renderer;
-            File.WriteAllText(dxwndDllSource, "DLL:dxwnd");
+            bool stayedOpenOnFailedSave;
+            string rendererAfterFailedSave;
+            bool oldFilesPreservedOnFailedSave;
+            using (var lockedDll = new FileStream(dxwndDllSource, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                rendererCombo.SelectedItem = rendererCombo.Items.Cast<RendererOption>().Single(r => r.InternalName == "DxWnd");
+                InvokeSettingsButton(view, "SaveAndCloseSettingsButton");
+                stayedOpenOnFailedSave = vm.IsSettingsOpen;
+                rendererAfterFailedSave = vm.Settings.Renderer;
+                oldFilesPreservedOnFailedSave =
+                    File.ReadAllText(Path.Combine(gameRoot, "ddraw.dll")) == "DLL:reshade" &&
+                    File.Exists(Path.Combine(gameRoot, "d3d9.dll")) &&
+                    File.Exists(Path.Combine(gameRoot, "DefaultPreset.ini")) &&
+                    File.Exists(Path.Combine(gameRoot, "ddraw.ini"));
+            }
 
             // 1. Exercise General settings controls directly through arranged WPF controls
             rendererCombo.SelectedItem = rendererCombo.Items.Cast<RendererOption>().Single(r => r.InternalName == "DxWnd");
@@ -153,26 +162,35 @@ internal static partial class Program
             bool deployRenderedAsS = deployRow.CurrentDisplay == "S" && renderedListAfterConflict.Contains("|S|");
             bool stopRenderedUnbound = stopRow.CurrentDisplay == "未绑定" && renderedListAfterConflict.Contains("未绑定");
 
-            // Reset all to defaults, then record F12 (123 = Taunt_8) via InputManager pipeline
-            // (verifying PreProcessInput captures F12 before Window.PreviewKeyDown and resolves Taunt_8 conflict!)
+            // Reset all to defaults, then record F12 (123 = Taunt_8) via scoped GameSettingsView PreviewKeyDown
+            // (verifying F12 is captured on the view without global PreProcessInput, and TextBox keys are ignored!)
             InvokeSettingsButton(view, "ResetAllHotkeysButton");
             string deployAfterReset = deployRow.CurrentDisplay;
             string stopAfterReset = stopRow.CurrentDisplay;
 
             itemsList.SelectedItem = deployRow;
-            keySource.RootVisual = view;
             Arrange(view, new Size(1920, 1080));
             InvokeSettingsButton(view, "RecordHotkeyButton");
+
+            // Key events originating inside HotkeySearchBox must NOT be hijacked by hotkey recording
+            var searchBox = FindById<TextBox>(view, "HotkeySearchBox");
+            var searchKeyArgs = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.K)
+            {
+                RoutedEvent = UIElement.PreviewKeyDownEvent,
+                Source = searchBox
+            };
+            searchBox.RaiseEvent(searchKeyArgs);
+            bool searchBoxIgnored = !searchKeyArgs.Handled && vm.IsRecordingHotkey;
+
             var f12KeyArgs = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.F12)
             {
-                RoutedEvent = Keyboard.PreviewKeyDownEvent
+                RoutedEvent = UIElement.PreviewKeyDownEvent
             };
-            InputManager.Current.ProcessInput(f12KeyArgs);
+            view.RaiseEvent(f12KeyArgs);
             Arrange(view, new Size(1920, 1080));
             // F12 conflicts with Taunt_8 (123) after ResetAll -> confirm replacement!
             InvokeSettingsButton(view, "ConfirmConflictHotkeyButton");
-            keySource.RootVisual = null;
-            bool f12Assigned = f12KeyArgs.Handled && deployRow.Model.CurrentHotkey.EncodedValue == 123;
+            bool f12Assigned = searchBoxIgnored && f12KeyArgs.Handled && deployRow.Model.CurrentHotkey.EncodedValue == 123;
 
             // 4. Save and close via UI button -> writes RA2LC.ini, swaps Reshade -> DxWnd files, writes KeyboardMD.ini
             InvokeSettingsButton(view, "SaveAndCloseSettingsButton");
@@ -184,7 +202,7 @@ internal static partial class Program
             var report = new[]
             {
                 $"RejectedProfile={badStatus}",
-                $"FailedSaveRollback={stayedOpenOnFailedSave},{rendererAfterFailedSave != "DxWnd"}",
+                $"FailedSaveRollback={stayedOpenOnFailedSave},{rendererAfterFailedSave != "DxWnd"},{oldFilesPreservedOnFailedSave}",
                 $"InitialRenderer={initialRenderer}",
                 $"AllowedRenderers={string.Join(",", allowedRenderers)}",
                 $"SavedRenderer={ra2Lc.GetValue("Compatibility", "Renderer")}",
@@ -227,10 +245,13 @@ internal static partial class Program
         string badGame = Directory.CreateDirectory(Path.Combine(badInstall, "Game")).FullName;
         string badRes = Directory.CreateDirectory(Path.Combine(badGame, "Resources")).FullName;
         File.WriteAllText(Path.Combine(badGame, "ruleslc.ini"), "[General]");
-        // Missing [Renderers] section + escaping MapEditorExePath, KeyboardINI, and SettingsFile!
+        // Missing [Renderers] section, read-only RA2LC.ini, and escaping MapEditorExePath & KeyboardINI!
         File.WriteAllText(Path.Combine(badRes, "Renderers.ini"), "[BrokenSection]\r\nFoo=Bar\r\n");
         File.WriteAllText(Path.Combine(badRes, "ClientDefinitions.ini"),
-            "[Settings]\r\nSettingsFile=..\\escape_ra2.ini\r\nKeyboardINI=..\\escape_kb.ini\r\nMapEditorExePath=..\\escape.bat\r\n");
+            "[Settings]\r\nKeyboardINI=..\\escape_kb.ini\r\nMapEditorExePath=..\\escape.bat\r\n");
+        string badRa2Lc = Path.Combine(badGame, "RA2LC.ini");
+        File.WriteAllText(badRa2Lc, "[Options]\r\nDetailLevel=2\r\n");
+        File.SetAttributes(badRa2Lc, FileAttributes.ReadOnly);
 
         var svc = new SettingsService(Path.Combine(badInstall, "settings.toml"), badInstall);
         var badVm = new MainViewModel(offline: true, settingsService: svc);
@@ -245,6 +266,7 @@ internal static partial class Program
         }
         finally
         {
+            File.SetAttributes(badRa2Lc, FileAttributes.Normal);
             badVm.Shutdown();
         }
     }

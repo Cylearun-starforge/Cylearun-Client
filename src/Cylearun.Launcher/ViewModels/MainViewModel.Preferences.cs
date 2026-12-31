@@ -628,10 +628,9 @@ public sealed partial class MainViewModel
     private void ToggleRecordHotkey()
     {
         if (SelectedHotkeyItem == null) return;
-        _pendingConflictChord = HotkeyChord.None;
-        _canReplaceHotkeyConflict = false;
-        HotkeyConflictWarning = string.Empty;
-        IsRecordingHotkey = !IsRecordingHotkey;
+        bool startRecording = !IsRecordingHotkey;
+        CancelHotkeyRecording();
+        IsRecordingHotkey = startRecording;
     }
 
     public void CancelHotkeyRecording()
@@ -783,33 +782,12 @@ public sealed partial class MainViewModel
         {
             try
             {
-                string committedRenderer = previousRenderer;
-                if (Settings.SyncVideoSettingsToRa2MdIni)
-                {
-                    if (RendererService.HasRenderersIni(Settings.GameDirectory))
-                    {
-                        var applied = _rendererService.ApplyRenderer(
-                            Settings.GameDirectory,
-                            requestedRenderer,
-                            Settings.WindowedMode,
-                            Settings.BorderlessWindowed,
-                            Settings.ScreenWidth,
-                            Settings.ScreenHeight,
-                            RendererOsOverride);
-                        committedRenderer = applied.InternalName;
-                    }
-                    else
-                    {
-                        committedRenderer = requestedRenderer;
-                    }
+                if (_hotkeysDirty && _hotkeySession is { HasBackingFile: true })
+                    _hotkeySession.ValidateSaveTarget();
 
-                    Settings.Renderer = committedRenderer;
-                    YrGameLauncherService.UpdateGameSettings(Settings.GameDirectory, Settings, isCylearun: true);
-                }
-                else
-                {
-                    committedRenderer = requestedRenderer;
-                }
+                Settings.Renderer = requestedRenderer;
+                if (Settings.SyncVideoSettingsToRa2MdIni)
+                    YrGameLauncherService.SaveGameSettings(Settings.GameDirectory, Settings, RendererOsOverride);
 
                 if (_hotkeysDirty && _hotkeySession is { HasBackingFile: true })
                 {
@@ -817,13 +795,11 @@ public sealed partial class MainViewModel
                     _hotkeysDirty = false;
                 }
 
-                Settings.Renderer = committedRenderer;
                 OnPropertyChanged(nameof(Renderer));
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException
                                            or UnauthorizedAccessException or ArgumentException)
             {
-                // Keep Settings.Renderer and settings.toml pointing to the last working renderer!
                 Settings.Renderer = previousRenderer;
                 StatusMessage = $"保存游戏配置失败：{ex.Message}";
                 return;

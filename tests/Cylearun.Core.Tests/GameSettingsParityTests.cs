@@ -124,12 +124,25 @@ public sealed class GameSettingsParityTests
         var sharedDdrawAfterCnc = IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini"));
         Assert.AreEqual("crt.glsl", sharedDdrawAfterCnc.GetValue("ddraw", "shader"));
 
-        // 3. Switch TS_DDRAW -> TS_DDRAW-GDI (both use ddraw.ini) also preserves user's ddraw.ini!
+        // 3. Switch TS_DDRAW <-> TS_DDRAW-GDI (both use ddraw.ini + identical DLL):
+        // preserves user's shader=crt.glsl while transferring [ddraw] Renderer=opengl <-> gdi in both directions!
         settings.Renderer = "TS_DDRAW";
         YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
+        var afterTsOpenGl = IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini"));
+        Assert.AreEqual("crt.glsl", afterTsOpenGl.GetValue("ddraw", "shader"));
+        Assert.AreEqual("opengl", afterTsOpenGl.GetValue("ddraw", "Renderer"));
+
         settings.Renderer = "TS_DDRAW-GDI";
         YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
-        Assert.AreEqual("crt.glsl", IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini")).GetValue("ddraw", "shader"));
+        var afterTsGdi = IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini"));
+        Assert.AreEqual("crt.glsl", afterTsGdi.GetValue("ddraw", "shader"));
+        Assert.AreEqual("gdi", afterTsGdi.GetValue("ddraw", "Renderer"));
+
+        settings.Renderer = "TS_DDRAW";
+        YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
+        var backToOpenGl = IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini"));
+        Assert.AreEqual("crt.glsl", backToOpenGl.GetValue("ddraw", "shader"));
+        Assert.AreEqual("opengl", backToOpenGl.GetValue("ddraw", "Renderer"));
 
         // 4. Switch TS_DDRAW-GDI -> DxWnd (ConfigFileName changes ddraw.ini -> dxwnd.ini):
         // now ddraw.ini IS stale and removed, while keep_me.txt and aqrit.cfg survive!
@@ -495,6 +508,84 @@ public sealed class GameSettingsParityTests
         var fallbackDefaults = YrGameLauncherService.ReadModProfileDefaults(_tempRoot);
         Assert.AreEqual(2, fallbackDefaults.DetailLevel);
         Assert.IsTrue(fallbackDefaults.ShowDesignatorRange);
+    }
+
+    [TestMethod]
+    public void RendererSave_StagesSourcesAndRollsBackExistingFiles_OnLockedDllReadOnlyProfileOrMissingConfigTemplate()
+    {
+        SeedRenderersFixture(_tempRoot);
+        File.WriteAllText(Path.Combine(_tempRoot, "ruleslc.ini"), "[General]");
+
+        var svc = new RendererService();
+        svc.ApplyRenderer(_tempRoot, "Reshade", true, false, 1280, 720, RendererOsVersion.WIN810);
+        File.WriteAllText(Path.Combine(_tempRoot, "DefaultPreset.ini"), "PLAYER-PRESET");
+
+        // 1. Target DxWnd source DLL locked FileShare.None -> fails BEFORE deleting Reshade files!
+        string dxwndSrcDll = Path.Combine(_tempRoot, "Resources", "Compatibility", "DLL", "ddraw_dxwnd.dll");
+        using (var lockedSource = new FileStream(dxwndSrcDll, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.ThrowsException<IOException>(() =>
+                svc.ApplyRenderer(_tempRoot, "DxWnd", true, false, 1280, 720, RendererOsVersion.WIN810));
+        }
+        Assert.AreEqual("DLL:reshade-ddraw", File.ReadAllText(Path.Combine(_tempRoot, "ddraw.dll")));
+        Assert.AreEqual("PLAYER-PRESET", File.ReadAllText(Path.Combine(_tempRoot, "DefaultPreset.ini")));
+        Assert.IsTrue(File.Exists(Path.Combine(_tempRoot, "d3d9.dll")));
+        Assert.IsTrue(File.Exists(Path.Combine(_tempRoot, "ddraw.ini")));
+        Assert.AreEqual("Reshade", IniDocument.LoadFile(Path.Combine(_tempRoot, "RA2LC.ini")).GetValue("Compatibility", "Renderer"));
+
+        // 2. Read-only RA2LC.ini -> fails and leaves Reshade files & profile untouched with no partial DxWnd install!
+        string ra2LcPath = Path.Combine(_tempRoot, "RA2LC.ini");
+        File.SetAttributes(ra2LcPath, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.ThrowsException<UnauthorizedAccessException>(() =>
+                svc.ApplyRenderer(_tempRoot, "DxWnd", true, false, 1280, 720, RendererOsVersion.WIN810));
+        }
+        finally
+        {
+            File.SetAttributes(ra2LcPath, FileAttributes.Normal);
+        }
+        Assert.AreEqual("DLL:reshade-ddraw", File.ReadAllText(Path.Combine(_tempRoot, "ddraw.dll")));
+        Assert.AreEqual("PLAYER-PRESET", File.ReadAllText(Path.Combine(_tempRoot, "DefaultPreset.ini")));
+        Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "dxwnd.dll")));
+        Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "dxwnd.ini")));
+        Assert.AreEqual("Reshade", IniDocument.LoadFile(ra2LcPath).GetValue("Compatibility", "Renderer"));
+
+        // 3. Missing ConfigFileName template when destination ddraw.ini is absent -> fails instead of silently skipping config!
+        svc.ApplyRenderer(_tempRoot, "Default", false, false, 1280, 720, RendererOsVersion.WIN810);
+        Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "ddraw.ini")));
+        File.Delete(Path.Combine(_tempRoot, "Resources", "Compatibility", "Configs", "ddraw-gdi.ini"));
+        Assert.ThrowsException<FileNotFoundException>(() =>
+            svc.ApplyRenderer(_tempRoot, "TS_DDRAW-GDI", false, false, 1280, 720, RendererOsVersion.WIN810));
+        Assert.IsFalse(File.Exists(Path.Combine(_tempRoot, "ddraw.dll")));
+    }
+
+    [TestMethod]
+    public void ModProfileFilenameIsAuthoritative_AndLaunchPreflightProtectsExistingSpawnAndProfileFiles()
+    {
+        // Stale ClientDefinitions.ini SettingsFile=ra2md.ini in CY must NOT divert writes away from RA2CY.ini!
+        Directory.CreateDirectory(Path.Combine(_tempRoot, "Resources"));
+        File.WriteAllText(Path.Combine(_tempRoot, "rulescy.ini"), "[General]");
+        File.WriteAllText(Path.Combine(_tempRoot, "Resources", "ClientDefinitions.ini"), "[Settings]\r\nSettingsFile=ra2md.ini\r\n");
+        File.WriteAllText(Path.Combine(_tempRoot, "ra2md.ini"), "VANILLA-UNTOUCHED");
+
+        var settings = new LauncherSettings { GameDirectory = _tempRoot, ScreenWidth = 1366, ScreenHeight = 768 };
+        YrGameLauncherService.UpdateGameSettings(_tempRoot, settings, isCylearun: true);
+        Assert.AreEqual("VANILLA-UNTOUCHED", File.ReadAllText(Path.Combine(_tempRoot, "ra2md.ini")));
+        Assert.AreEqual("1366", IniDocument.LoadFile(Path.Combine(_tempRoot, "RA2CY.ini")).GetValue("Video", "ScreenWidth"));
+
+        // Invalid wrapper target (ddraw.ini colliding with a directory) throws InvalidOperationException BEFORE modifying RA2CY.ini or spawn files!
+        string ra2CyBefore = File.ReadAllText(Path.Combine(_tempRoot, "RA2CY.ini"));
+        File.WriteAllText(Path.Combine(_tempRoot, "spawn.ini"), "ORIGINAL-SPAWN");
+        File.WriteAllText(Path.Combine(_tempRoot, "spawnmap.ini"), "ORIGINAL-MAP");
+        Directory.CreateDirectory(Path.Combine(_tempRoot, "ddraw.ini"));
+        settings.ScreenWidth = 1920;
+
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            YrGameLauncherService.UpdateGameSettings(_tempRoot, settings, isCylearun: true));
+        Assert.AreEqual(ra2CyBefore, File.ReadAllText(Path.Combine(_tempRoot, "RA2CY.ini")));
+        Assert.AreEqual("ORIGINAL-SPAWN", File.ReadAllText(Path.Combine(_tempRoot, "spawn.ini")));
+        Assert.AreEqual("ORIGINAL-MAP", File.ReadAllText(Path.Combine(_tempRoot, "spawnmap.ini")));
     }
 
     private static void SeedRenderersFixture(string gameRoot)

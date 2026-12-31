@@ -234,13 +234,20 @@ public sealed class KeyboardBindingsSession
         }
     }
 
+    public string ValidateSaveTarget()
+    {
+        string target = GamePathGuard.ResolveSafeChildPath(_gameRoot, _relativeKeyboardIniPath);
+        RendererService.EnsureWritableTargetIfPresent(target);
+        return target;
+    }
+
     public void Save()
     {
         if (!HasBackingFile)
             return;
 
         // Re-validate root ancestry and relative target path on every save to block post-load symlink/junction swaps.
-        string verifiedPath = GamePathGuard.ResolveSafeChildPath(_gameRoot, _relativeKeyboardIniPath);
+        string verifiedPath = ValidateSaveTarget();
         var doc = File.Exists(verifiedPath) ? IniDocument.LoadFile(verifiedPath) : new IniDocument();
         var section = doc.GetOrAddSection(_hotkeySectionName);
 

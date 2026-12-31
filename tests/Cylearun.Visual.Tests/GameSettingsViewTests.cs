@@ -71,7 +71,7 @@ public class GameSettingsViewTests
             .ToDictionary(parts => parts[0], parts => parts[1], StringComparer.Ordinal);
 
         Assert.AreEqual("True,True,True", map["RejectedProfile"]);
-        Assert.AreEqual("True,True", map["FailedSaveRollback"]);
+        Assert.AreEqual("True,True,True", map["FailedSaveRollback"]);
         Assert.AreEqual("Reshade", map["InitialRenderer"]);
         Assert.AreEqual("Default,CNC-DDRAW,TS_DDRAW,TS_DDRAW-GDI,DDrawCompat,DxWnd,Reshade", map["AllowedRenderers"]);
         Assert.AreEqual("DxWnd", map["SavedRenderer"]);
