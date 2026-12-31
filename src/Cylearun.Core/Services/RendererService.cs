@@ -31,9 +31,13 @@ public sealed record RendererOption(
 {
     public bool IsDummy => string.IsNullOrEmpty(DllName);
     public bool UsesCustomWindowedOption =>
-        !string.IsNullOrEmpty(WindowedModeSection) && !string.IsNullOrEmpty(WindowedModeKey);
+        !string.IsNullOrEmpty(ConfigFileName) &&
+        !string.IsNullOrEmpty(WindowedModeSection) &&
+        !string.IsNullOrEmpty(WindowedModeKey);
     public bool UsesCustomBorderlessOption =>
-        !string.IsNullOrEmpty(WindowedModeSection) && !string.IsNullOrEmpty(BorderlessWindowedModeKey);
+        !string.IsNullOrEmpty(ConfigFileName) &&
+        !string.IsNullOrEmpty(WindowedModeSection) &&
+        !string.IsNullOrEmpty(BorderlessWindowedModeKey);
     internal bool UsesCustomWrapperWindowSettings =>
         UsesCustomWindowedOption || UsesCustomBorderlessOption;
 

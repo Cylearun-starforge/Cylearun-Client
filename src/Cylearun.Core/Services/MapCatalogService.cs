@@ -187,14 +187,38 @@ public sealed class MapCatalogService
             var catalog = File.Exists(index) ? IniDocument.LoadFile(index) : new IniDocument();
             var controls = LoadControls(gameDirectory);
             var gameOptions = FactionCatalog.Load(gameDirectory, lightCone);
+            var order = GameModeCatalog.Order(catalog, catalog.GetSection("MultiMaps") ?? new IniSection("MultiMaps"));
+            string fallbackModeId = subFolder.Equals("Test", StringComparison.OrdinalIgnoreCase) && catalog.ContainsSection("测试")
+                ? "测试"
+                : GameModeCatalog.TraditionalId;
 
             var skipReparse = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, RecurseSubdirectories = true };
             var results = new List<GameMapInfo>();
             foreach (var file in targetRoot.EnumerateFiles("*.map", skipReparse))
             {
                 if (excludedFullPaths.Contains(file.FullName)) continue;
-                var parsed = TryParseMapFile(file.FullName, false, null, custom: true, lightCone: lightCone,
-                    customCatalog: catalog, customControls: controls, gameOptions: gameOptions);
+                string relFromMaps = Path.GetRelativePath(mapsDir.FullName, file.FullName).Replace('/', '\\');
+                string key = @"Maps\" + Path.ChangeExtension(relFromMaps, null);
+                var section = catalog.GetSection(key) ?? catalog.GetSection(key.Replace('\\', '/'));
+                GameMapInfo? parsed = null;
+                if (section != null)
+                {
+                    var modes = section.Get("GameModes").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                    var playable = modes.Where(GameModeCatalog.IsValidId)
+                        .Distinct()
+                        .Select(mode => GameModeCatalog.Read(catalog, mode, controls, section, order.GetValueOrDefault(mode, int.MaxValue)))
+                        .ToArray();
+                    if (playable.Length > 0)
+                    {
+                        bool disableNaval = !catalog.GetBool(section.Get("ForcedOptions"), "chkNavalCombat", defaultValue: true);
+                        bool isCoop = catalog.GetBool(section.Name, "IsCoopMission") || playable.Any(m => catalog.GetBool(m.Id, "IsCoopMission"));
+                        parsed = TryParseMapFile(file.FullName, false, new BattleMap(key, section, modes, playable, disableNaval, isCoop),
+                            lightCone: lightCone, gameOptions: gameOptions);
+                    }
+                }
+                parsed ??= TryParseMapFile(file.FullName, false, null, custom: true, lightCone: lightCone,
+                    customCatalog: catalog, customControls: controls, gameOptions: gameOptions,
+                    diagnosticSoloAllowed: true, diagnosticModeId: fallbackModeId);
                 if (parsed != null) results.Add(parsed);
             }
             return OrderForDisplay(results);
@@ -258,7 +282,7 @@ public sealed class MapCatalogService
 
     private static GameMapInfo? TryParseMapFile(string mapFilePath, bool isBundledDefault, BattleMap? skirmish,
         bool custom = false, bool lightCone = false, IniDocument? customCatalog = null, IniDocument? customControls = null,
-        GameOptionsCatalog? gameOptions = null)
+        GameOptionsCatalog? gameOptions = null, bool diagnosticSoloAllowed = false, string? diagnosticModeId = null)
     {
         try
         {
@@ -283,10 +307,11 @@ public sealed class MapCatalogService
             bool official = !custom && (isBundledDefault || skirmish != null || ini.GetBool("Basic", "Official", true));
             // Legacy multiplayer maps such as 围困之都 omit the standard mode key.
             string rawModes = ini.GetValue("Basic", "GameMode", "standard");
-            var modes = skirmish?.Definitions.Select(m => m.Id).ToArray() ?? (custom ? new[] { GameModeCatalog.TraditionalId } : ParseModes(rawModes));
+            string customModeId = diagnosticModeId ?? GameModeCatalog.TraditionalId;
+            var modes = skirmish?.Definitions.Select(m => m.Id).ToArray() ?? (custom ? new[] { customModeId } : ParseModes(rawModes));
 
             var customMode = custom
-                ? GameModeCatalog.Read(customCatalog ?? new IniDocument(), GameModeCatalog.TraditionalId,
+                ? GameModeCatalog.Read(customCatalog ?? new IniDocument(), customModeId,
                     customControls ?? new IniDocument(), ini.GetSection("Basic"), isCustomMap: true, customMapDoc: ini)
                 : null;
             bool customCoop = customMode?.IsCoop == true;
@@ -306,13 +331,14 @@ public sealed class MapCatalogService
             bool hasCatalogLimit = int.TryParse(skirmish?.Section.Get("MaxPlayers"), out int limit) && limit > 0;
             if (hasCatalogLimit)
                 maxPlayers = Math.Min(maxPlayers, limit);
-            bool allowsSolo = customCoop || (skirmish != null && (skirmish.IsCoop ||
+            bool allowsSolo = diagnosticSoloAllowed || customCoop || (skirmish != null && (skirmish.IsCoop ||
                 (hasCatalogLimit && limit == 1) ||
                 skirmish.Definitions.Any(m => m.Id.Equals("测试", StringComparison.OrdinalIgnoreCase))));
             if (allowsSolo && skirmish != null && int.TryParse(skirmish.Section.Get("MinPlayers"), out int catalogMin) && catalogMin >= 1)
                 minPlayers = Math.Min(catalogMin, maxPlayers);
             var markers = ParseWaypoints(ini, numStarts > 0 ? numStarts : maxPlayers,
-                allowMapCells: lightCone && skirmish != null, allowNonMpCells: skirmish?.IsCoop == true);
+                allowMapCells: lightCone && (skirmish != null || diagnosticSoloAllowed),
+                allowNonMpCells: skirmish?.IsCoop == true || customCoop);
             // Slot numbers are passed to the engine. A missing start leaves a gap.
             var starts = markers.Take(maxPlayers);
             if (skirmish == null) starts = starts.DistinctBy(point => (point.CellX, point.CellY));
@@ -320,7 +346,7 @@ public sealed class MapCatalogService
             // Custom-map preflight must honor the author's minimum even when the header contradicts it.
             int requiredStarts = Math.Max(allowsSolo ? 1 : 2, skirmish == null ? declaredMinPlayers : minPlayers);
             string customWarning = skirmish == null
-                ? CustomSkirmishWarning(ini, rawModes, usable.Length, requiredStarts)
+                ? CustomSkirmishWarning(ini, rawModes, usable.Length, requiredStarts, requireStandardTag: !diagnosticSoloAllowed)
                 : string.Empty;
             if (skirmish != null || custom)
             {
@@ -395,7 +421,7 @@ public sealed class MapCatalogService
                 ModeDefinitions = skirmish?.Definitions ?? (customMode == null ? Array.Empty<GameModeDefinition>() : new[] { customMode }),
                 DisableNavalCombat = skirmish?.DisableNavalCombat == true,
                 ExtraIniName = skirmish != null ? skirmish.Section.Get("ExtraIniName") : (custom ? ini.GetValue("Basic", "ExtraIniName") : string.Empty),
-                CatalogModes = skirmish?.DeclaredModes ?? new[] { GameModeCatalog.TraditionalId },
+                CatalogModes = skirmish?.DeclaredModes ?? new[] { customModeId },
                 Tags = tags,
                 Description = desc,
                 SpawnPoints = markers
@@ -407,11 +433,11 @@ public sealed class MapCatalogService
         }
     }
 
-    private static string CustomSkirmishWarning(IniDocument ini, string modes, int usable, int required)
+    private static string CustomSkirmishWarning(IniDocument ini, string modes, int usable, int required, bool requireStandardTag = true)
     {
         if (!ini.GetBool("Basic", "MultiplayerOnly"))
             return "地图未设为多人对战地图。";
-        if (!modes.Split(',', StringSplitOptions.TrimEntries).Contains("standard", StringComparer.OrdinalIgnoreCase))
+        if (requireStandardTag && !modes.Split(',', StringSplitOptions.TrimEntries).Contains("standard", StringComparer.OrdinalIgnoreCase))
             return "地图未启用标准对战模式。";
         if (usable < required)
             return $"需要至少 {required} 个不同的出生点，从 1 号开始连续编号。";

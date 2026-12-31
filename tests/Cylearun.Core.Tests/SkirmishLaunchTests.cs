@@ -115,76 +115,18 @@ public sealed class SkirmishLaunchTests
         settings.CustomArguments = "-fixture";
         var command = _launcher.ResolveSkirmishCommand(settings);
         var direct = _launcher.ResolveLaunchCommand(_root, settings);
-        var calledMethods = ReadCalledMethodNames(typeof(YrGameLauncherService)
-            .GetMethod(nameof(YrGameLauncherService.ResolveLaunchCommand))!);
 #if DEBUG || DEVELOPER
         Assert.AreEqual(InGame("Example.exe"), command.ExecutablePath);
         Assert.AreEqual("-fixture", command.Arguments);
         Assert.AreEqual(GameLaunchMethod.Custom, direct.ResolvedMethod);
-        CollectionAssert.Contains(calledMethods, "get_CustomExecutable");
-        CollectionAssert.Contains(calledMethods, "get_CustomArguments");
+        Assert.AreEqual(InGame("Example.exe"), direct.ExecutablePath);
+        Assert.AreEqual("-fixture", direct.Arguments);
 #else
         Assert.AreEqual(InGame("Syringe.exe"), command.ExecutablePath);
         StringAssert.Contains(command.Arguments, "-SPEEDCONTROL -LOG");
         Assert.AreNotEqual(GameLaunchMethod.Custom, direct.ResolvedMethod);
-        CollectionAssert.DoesNotContain(calledMethods, "get_CustomExecutable");
-        CollectionAssert.DoesNotContain(calledMethods, "get_CustomArguments");
+        Assert.AreEqual(InGame("Syringe.exe"), direct.ExecutablePath);
 #endif
-    }
-
-    private static List<string> ReadCalledMethodNames(System.Reflection.MethodInfo method)
-    {
-        var oneByte = new System.Reflection.Emit.OpCode[256];
-        var twoByte = new System.Reflection.Emit.OpCode[256];
-        foreach (var field in typeof(System.Reflection.Emit.OpCodes).GetFields(
-                     System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
-        {
-            if (field.GetValue(null) is not System.Reflection.Emit.OpCode op) continue;
-            ushort v = unchecked((ushort)op.Value);
-            if (v < 0x100) oneByte[v] = op;
-            else if ((v & 0xFF00) == 0xFE00) twoByte[v & 0xFF] = op;
-        }
-
-        byte[] il = method.GetMethodBody()!.GetILAsByteArray()!;
-        var module = method.Module;
-        var names = new List<string>();
-        int pos = 0;
-        while (pos < il.Length)
-        {
-            var op = il[pos] == 0xFE ? twoByte[il[++pos]] : oneByte[il[pos]];
-            pos++;
-            switch (op.OperandType)
-            {
-                case System.Reflection.Emit.OperandType.InlineNone:
-                    break;
-                case System.Reflection.Emit.OperandType.ShortInlineBrTarget:
-                case System.Reflection.Emit.OperandType.ShortInlineI:
-                case System.Reflection.Emit.OperandType.ShortInlineVar:
-                    pos += 1;
-                    break;
-                case System.Reflection.Emit.OperandType.InlineVar:
-                    pos += 2;
-                    break;
-                case System.Reflection.Emit.OperandType.InlineI8:
-                case System.Reflection.Emit.OperandType.InlineR:
-                    pos += 8;
-                    break;
-                case System.Reflection.Emit.OperandType.InlineSwitch:
-                    int count = BitConverter.ToInt32(il, pos);
-                    pos += 4 + 4 * count;
-                    break;
-                case System.Reflection.Emit.OperandType.InlineMethod:
-                    int token = BitConverter.ToInt32(il, pos);
-                    pos += 4;
-                    if (module.ResolveMethod(token) is { } target)
-                        names.Add(target.Name);
-                    break;
-                default:
-                    pos += 4;
-                    break;
-            }
-        }
-        return names;
     }
 
     private void InstallBundle(bool lightCone = false)

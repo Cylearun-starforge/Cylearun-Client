@@ -689,6 +689,30 @@ public sealed class GameSettingsParityTests
         wrapper = IniDocument.LoadFile(Path.Combine(_tempRoot, "ddraw.ini"));
         Assert.AreEqual("true", wrapper.GetValue("ddraw", "border"));
         Assert.AreEqual((false, false), svc.TryReadWrapperWindowedState(_tempRoot, applied));
+
+        // When a renderer declares WindowedModeSection + BorderlessWindowedModeKey without ConfigFileName,
+        // no wrapper config file exists, so mod profile Video.Windowed and NoWindowFrame must be preserved.
+        File.AppendAllText(Path.Combine(_tempRoot, "Resources", "Renderers.ini"),
+            "\r\n[NoConfigBorderless]\r\n" +
+            "UIName=NoConfigBorderless\r\n" +
+            "DLLName=Compatibility\\DLL\\ddraw_ddcompat.dll\r\n" +
+            "WindowedModeSection=ddraw\r\n" +
+            "BorderlessWindowedModeKey=border\r\n");
+        settings.Renderer = "NoConfigBorderless";
+        settings.WindowedMode = true;
+        settings.BorderlessWindowed = true;
+        var noCfgApplied = YrGameLauncherService.SaveGameSettings(_tempRoot, settings, RendererOsVersion.WIN810);
+        Assert.IsNotNull(noCfgApplied);
+        Assert.IsFalse(noCfgApplied.UsesCustomWindowedOption);
+        Assert.IsFalse(noCfgApplied.UsesCustomBorderlessOption);
+        ra2Lc = IniDocument.LoadFile(Path.Combine(_tempRoot, "RA2LC.ini"));
+        Assert.AreEqual("yes", ra2Lc.GetValue("Video", "Video.Windowed"));
+        Assert.AreEqual("yes", ra2Lc.GetValue("Video", "NoWindowFrame"));
+
+        YrGameLauncherService.UpdateGameSettings(_tempRoot, settings, isCylearun: true);
+        ra2Lc = IniDocument.LoadFile(Path.Combine(_tempRoot, "RA2LC.ini"));
+        Assert.AreEqual("yes", ra2Lc.GetValue("Video", "Video.Windowed"));
+        Assert.AreEqual("yes", ra2Lc.GetValue("Video", "NoWindowFrame"));
     }
 
     private static void SeedMinimalPlayableCyRoot(string root)

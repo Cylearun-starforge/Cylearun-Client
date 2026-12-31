@@ -95,22 +95,6 @@ public sealed class GameModeDefinition
         return false;
     }
 
-    internal bool IsLockedCreditsValue(int value)
-    {
-        if (!LocksCredits) return false;
-        var probe = new GameMatchOptions { Credits = -1 };
-        Apply(probe, network: true, lightCone: false);
-        return probe.Credits >= 0 && probe.Credits == value;
-    }
-
-    internal bool IsLockedUnitCountValue(int value)
-    {
-        if (!LocksUnitCount) return false;
-        var probe = new GameMatchOptions { UnitCount = -1 };
-        Apply(probe, network: true, lightCone: false);
-        return probe.UnitCount >= 0 && probe.UnitCount == value;
-    }
-
     private static readonly int[] LocalSpeeds = { 120, 60, 30, 20, 15, 12, 10 };
     private static readonly int[] LightConeRoomSpeeds = { 60, 45, 30, 20, 15, 12, 10 };
 

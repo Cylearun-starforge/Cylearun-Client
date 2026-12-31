@@ -339,6 +339,7 @@ public sealed partial class YrGameLauncherService
 
         if (activeRenderer != null)
         {
+            bool hasWrapperFile = wrapperPath != null && File.Exists(wrapperPath);
             string existingComp = doc.GetValue("Compatibility", "Renderer").Trim();
             string rendererNameToWrite = !string.IsNullOrEmpty(existingComp) ? existingComp : activeRenderer.InternalName;
             RendererService.WriteModRendererAndWindowFlags(
@@ -346,8 +347,8 @@ public sealed partial class YrGameLauncherService
                 rendererNameToWrite,
                 settings.WindowedMode,
                 settings.BorderlessWindowed,
-                activeRenderer.UsesCustomWindowedOption,
-                activeRenderer.UsesCustomBorderlessOption);
+                hasWrapperFile && activeRenderer.UsesCustomWindowedOption,
+                hasWrapperFile && activeRenderer.UsesCustomBorderlessOption);
         }
         else
         {

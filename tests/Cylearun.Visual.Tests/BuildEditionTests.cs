@@ -89,6 +89,7 @@ public class BuildEditionTests
             int loadOverloads = matchRuleType.GetMethods().Select(coreMeta.GetMethodDefinition)
                 .Count(m => coreMeta.GetString(m.Name) == "Load");
             Assert.AreEqual(hasDiagnostics ? 2 : 1, loadOverloads);
+            Assert.AreEqual(hasDiagnostics, CoreAssemblyCallsCustomLaunchGetters(corePe, coreMeta));
         }
 
         if (configuration != "Developer") return;
@@ -113,5 +114,67 @@ public class BuildEditionTests
         foreach (DictionaryEntry entry in reader)
             keys.Add(entry.Key.ToString()!);
         return keys;
+    }
+
+    private static bool CoreAssemblyCallsCustomLaunchGetters(PEReader pe, MetadataReader meta)
+    {
+        var oneByte = new System.Reflection.Emit.OpCode[256];
+        var twoByte = new System.Reflection.Emit.OpCode[256];
+        foreach (var field in typeof(System.Reflection.Emit.OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
+        {
+            if (field.GetValue(null) is not System.Reflection.Emit.OpCode op) continue;
+            ushort v = unchecked((ushort)op.Value);
+            if (v < 0x100) oneByte[v] = op;
+            else if ((v & 0xFF00) == 0xFE00) twoByte[v & 0xFF] = op;
+        }
+
+        var customGetterTokens = new HashSet<int>();
+        var settingsType = meta.TypeDefinitions.Select(meta.GetTypeDefinition)
+            .Single(t => meta.GetString(t.Name) == "LauncherSettings");
+        foreach (var mh in settingsType.GetMethods())
+        {
+            string mName = meta.GetString(meta.GetMethodDefinition(mh).Name);
+            if (mName is "get_CustomExecutable" or "get_CustomArguments")
+                customGetterTokens.Add(System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(mh));
+        }
+
+        foreach (var th in meta.TypeDefinitions)
+        {
+            var td = meta.GetTypeDefinition(th);
+            if (meta.GetString(td.Name) == "LauncherSettings") continue;
+            foreach (var mh in td.GetMethods())
+            {
+                var md = meta.GetMethodDefinition(mh);
+                if (md.RelativeVirtualAddress == 0) continue;
+                var il = pe.GetMethodBody(md.RelativeVirtualAddress).GetILBytes();
+                if (il == null) continue;
+                int pos = 0;
+                while (pos < il.Length)
+                {
+                    var op = il[pos] == 0xFE ? twoByte[il[++pos]] : oneByte[il[pos]];
+                    pos++;
+                    switch (op.OperandType)
+                    {
+                        case System.Reflection.Emit.OperandType.InlineNone: break;
+                        case System.Reflection.Emit.OperandType.ShortInlineBrTarget:
+                        case System.Reflection.Emit.OperandType.ShortInlineI:
+                        case System.Reflection.Emit.OperandType.ShortInlineVar: pos += 1; break;
+                        case System.Reflection.Emit.OperandType.InlineVar: pos += 2; break;
+                        case System.Reflection.Emit.OperandType.InlineI8:
+                        case System.Reflection.Emit.OperandType.InlineR: pos += 8; break;
+                        case System.Reflection.Emit.OperandType.InlineSwitch:
+                            pos += 4 + 4 * BitConverter.ToInt32(il, pos);
+                            break;
+                        case System.Reflection.Emit.OperandType.InlineMethod:
+                            int token = BitConverter.ToInt32(il, pos);
+                            pos += 4;
+                            if (customGetterTokens.Contains(token)) return true;
+                            break;
+                        default: pos += 4; break;
+                    }
+                }
+            }
+        }
+        return false;
     }
 }

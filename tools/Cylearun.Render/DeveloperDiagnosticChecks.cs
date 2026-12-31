@@ -268,7 +268,41 @@ internal static partial class Program
                                  missionSpawn.GetValue("Settings", "Scenario") == @"Maps\Test\任务关.map" &&
                                  File.ReadAllText(spawnMapFile) == "SENTINEL-SPAWNMAP";
 
-                scenariosLaunched = crateOk && survivalOk && missionOk;
+                var statusBar = (TextBlock)window.FindName("Status")!;
+                string crateMapPath = Path.Combine(game, "Maps", "Test", "开箱子.map");
+
+                // 1. Edit indexed test map on disk -> click 刷新列表 -> click 一键启动: must reload fresh digest & write updated spawnmap.ini.
+                File.AppendAllText(crateMapPath, "[Lighting]\r\nRed=0.770000\r\n");
+                var refreshScenariosBtn = VisibleParts(view).OfType<Button>().Single(b => b.Content is "刷新列表");
+                refreshScenariosBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Arrange(view, new Size(window.Width, window.Height));
+                ClickLaunchFor("开箱子");
+                bool editedRefreshLaunchOk = statusBar.Text.Contains("已启动", StringComparison.Ordinal) &&
+                                             IniDocument.LoadFile(spawnMapFile).GetValue("Lighting", "Red") == "0.770000";
+
+                // 2. Missing required Ares.dll on both skirmish test map and Text_Test mission must surface failure in F12 Status (never 已启动).
+                string aresDll = Path.Combine(game, "Ares.dll");
+                File.Delete(aresDll);
+                ClickLaunchFor("开箱子");
+                bool missingDllMapFailed = !statusBar.Text.Contains("已启动", StringComparison.Ordinal) &&
+                                           statusBar.Text.Contains("Ares.dll", StringComparison.Ordinal);
+                ClickLaunchFor("TEST01");
+                bool missingDllMissionFailed = !statusBar.Text.Contains("已启动", StringComparison.Ordinal) &&
+                                               statusBar.Text.Contains("Ares.dll", StringComparison.Ordinal);
+                File.WriteAllText(aresDll, "stub");
+
+                // 3. Exclusively locked .map during 一键启动 must not crash Dispatcher in ExecuteRuleQuery, must restore button, and report failure.
+                bool lockedLaunchSafe;
+                using (new FileStream(crateMapPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    ClickLaunchFor("开箱子");
+                    var crateBtn = VisibleParts(view).OfType<Button>()
+                        .First(b => b.Content is "一键启动" && b.Tag is string tag && tag.Contains("开箱子", StringComparison.OrdinalIgnoreCase));
+                    lockedLaunchSafe = crateBtn.IsEnabled && !statusBar.Text.Contains("已启动", StringComparison.Ordinal);
+                }
+
+                scenariosLaunched = crateOk && survivalOk && missionOk &&
+                                    editedRefreshLaunchOk && missingDllMapFailed && missingDllMissionFailed && lockedLaunchSafe;
             }
 
             // Verify F12 LoadExternalSaveFile on a CY root writes RA2CY.ini and leaves sentinel ra2md.ini untouched,

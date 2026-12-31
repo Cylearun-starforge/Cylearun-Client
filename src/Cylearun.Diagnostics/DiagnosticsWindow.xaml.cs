@@ -300,31 +300,37 @@ public partial class DiagnosticsWindow : Window
         Exception? failure = null;
         try
         {
-            await _host.LaunchTestScenarioAsync(key);
-        }
-        catch (Exception ex)
-        {
-            failure = ex;
-        }
-
-        void FinishUi()
-        {
-            if (failure != null)
+            try
             {
-                Status.Text = failure.Message;
+                await _host.LaunchTestScenarioAsync(key);
             }
-            else
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+
+            void FinishUi()
             {
                 RefreshPreview();
-                ExecuteRuleQuery();
-                Status.Text = $"已启动测试场景：{key}";
+                Run(ExecuteRuleQuery);
+                Status.Text = failure != null ? failure.Message : $"已启动测试场景：{key}";
             }
-            var current = _host.AvailableTestScenarios.FirstOrDefault(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
-            btn.IsEnabled = current?.Available ?? true;
-        }
 
-        if (Dispatcher.CheckAccess()) FinishUi();
-        else await Dispatcher.InvokeAsync(FinishUi);
+            if (Dispatcher.CheckAccess()) FinishUi();
+            else await Dispatcher.InvokeAsync(FinishUi);
+        }
+        finally
+        {
+            void RestoreButton()
+            {
+                var current = _host.AvailableTestScenarios.FirstOrDefault(
+                    s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+                btn.IsEnabled = current?.Available ?? true;
+            }
+
+            if (Dispatcher.CheckAccess()) RestoreButton();
+            else await Dispatcher.InvokeAsync(RestoreButton);
+        }
     }
 
     private void RunRuleQuery(object sender, RoutedEventArgs e) => Run(ExecuteRuleQuery);

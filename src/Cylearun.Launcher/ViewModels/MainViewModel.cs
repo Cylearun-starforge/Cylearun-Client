@@ -1597,9 +1597,17 @@ public sealed partial class MainViewModel : ObservableObject
     private void LaunchGame(IniDocument ini, string map, string mode, string faction) =>
         LaunchGame(() => _launcherService.Launch(ini, Settings), map, mode, faction);
 
-    private void LaunchGame(Func<LaunchResult> launch, string map, string mode, string faction)
+    private void LaunchGame(Func<LaunchResult> launch, string map, string mode, string faction) =>
+        LaunchGame(launch, map, mode, faction, out _);
+
+    private bool LaunchGame(Func<LaunchResult> launch, string map, string mode, string faction, out string failureMessage)
     {
-        if (!CanPlayCurrentVersion()) return;
+        failureMessage = "";
+        if (!CanPlayCurrentVersion())
+        {
+            failureMessage = StatusMessage;
+            return false;
+        }
         bool save = mode == "载入存档";
         var session = LocalSupport?.BeginMatch(new MatchDiagnostics(IsLightCone, save ? MatchKind.Save : MatchKind.Campaign,
             save ? "-" : map, "-", mode, new[] { Username }));
@@ -1616,12 +1624,17 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusMessage = "启动失败，战役目录或关卡已变更。列表已刷新，请重新选择。";
             }
             else StatusMessage = "启动失败，请检查游戏文件是否完整、可写且未被占用。";
-            return;
+            failureMessage = string.IsNullOrWhiteSpace(ex.Message) ? StatusMessage : ex.Message;
+            return false;
         }
         if (result.Launched) session?.Started();
         else session?.LaunchFailed();
         StatusMessage = result.IsDryRun ? "当前客户端尚未内置游戏本体资源，请安装完整整合包后启动。" : result.Message;
-        if (!result.Launched) return;
+        if (!result.Launched)
+        {
+            failureMessage = StatusMessage;
+            return false;
+        }
         try
         {
             _history.Add(new MatchRecordEntry
@@ -1637,6 +1650,7 @@ public sealed partial class MainViewModel : ObservableObject
             StatusMessage = "游戏已启动，作战记录保存失败";
         }
         if (Settings.CloseAfterLaunch) Application.Current.Shutdown();
+        return true;
     }
 
     public void SaveSettings() => _settingsService.Save(Settings);

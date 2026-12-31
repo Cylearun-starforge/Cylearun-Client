@@ -406,6 +406,59 @@ UnitCount=2");
     }
 
     [TestMethod]
+    public void LoadUnindexedDiagnosticMapsHonorsOmittedMultiMapsSectionsAndSoloTestMapsWithoutRelaxingCustomMaps()
+    {
+        Write("ruleslc.ini", "[General]\r\n");
+        Write(@"INI\LightConeMaps.ini", @"[MultiMaps]
+1=Maps\Battle\Arena
+[测试]
+ForcedSpawnIniOptions=测试Spawn
+[测试Spawn]
+GameMode=1
+[Maps\Battle\Arena]
+GameModes=标准对决-传统
+[Maps\Test\testmap]
+GameModes=测试
+MinPlayers=1
+MaxPlayers=1
+Description=[1] 未入索引但有节定义的测试图");
+
+        Write(@"Maps\Battle\Arena.map", "[Header]\r\nWaypoint1=10,10\r\nWaypoint2=40,40\r\n");
+        Write(@"Maps\Test\testmap.map", "[Basic]\r\nMinPlayer=2\r\nMaxPlayer=2\r\n[Header]\r\nNumberStartingPoints=1\r\nWaypoint1=100,100\r\n");
+        const string soloMapBody = "[Basic]\r\nName=单人试炼\r\nMultiplayerOnly=yes\r\nMinPlayer=1\r\nMaxPlayer=1\r\n[Header]\r\nNumberStartingPoints=1\r\nWaypoint1=120,120\r\n";
+        Write(@"Maps\Test\solo_wip.map", soloMapBody);
+        Write(@"Maps\Custom\solo_custom_rejected.map", soloMapBody);
+        Write(@"Maps\Test\campaign_only.map", "[Basic]\r\nName=纯单机剧情\r\nMultiplayerOnly=no\r\n[Header]\r\nNumberStartingPoints=1\r\nWaypoint1=120,120\r\n");
+
+        var svc = new MapCatalogService();
+        // Regular Maps\Custom policy remains strict: 1-start non-coop custom map is still rejected.
+        Assert.AreEqual(0, svc.LoadCustomMaps(_root).Count);
+
+        var discovered = svc.LoadUnindexedDiagnosticMaps(_root, "Test", new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        CollectionAssert.AreEquivalent(new[] { "testmap", "solo_wip" }, discovered.Select(m => m.Id).ToArray());
+
+        var sectionMap = discovered.Single(m => m.Id == "testmap");
+        CollectionAssert.AreEqual(new[] { "测试" }, sectionMap.Modes.ToArray());
+        Assert.AreEqual(1, sectionMap.MinPlayers);
+        Assert.AreEqual(1, sectionMap.MaxPlayers);
+        Assert.AreEqual(@"Maps\Test\testmap", sectionMap.CatalogKey);
+        Assert.AreEqual("[1] 未入索引但有节定义的测试图", sectionMap.CatalogDescription);
+        var sectionIni = SpawnIniBuilder.BuildSkirmishIni(
+            new[] { new PlayerSlot { State = SlotState.Human, Username = "Tester" } },
+            new GameMatchOptions { GameMode = "测试" }, sectionMap, randomSeed: 7);
+        Assert.AreEqual(@"Maps\Test\testmap", sectionIni.GetValue("Settings", "MapID"));
+        Assert.AreEqual("1", sectionIni.GetValue("Settings", "GameMode"));
+
+        var soloWip = discovered.Single(m => m.Id == "solo_wip");
+        Assert.AreEqual(1, soloWip.MinPlayers);
+        Assert.AreEqual(1, soloWip.MaxPlayers);
+        var soloIni = SpawnIniBuilder.BuildSkirmishIni(
+            new[] { new PlayerSlot { State = SlotState.Human, Username = "Tester" } },
+            new GameMatchOptions { GameMode = soloWip.Modes[0] }, soloWip, randomSeed: 7);
+        Assert.AreEqual("1", soloIni.GetValue("Settings", "PlayerCount"));
+    }
+
+    [TestMethod]
     public void LauncherSkirmishAppliesDiagnosticOverlaysHookIntoSpawnMapAndRuleHash()
     {
         Write(@"INI\Game Options\ConYard Start.ini", "[Americans]\r\nStartInMultiplayer.WithConst=yes\r\n");

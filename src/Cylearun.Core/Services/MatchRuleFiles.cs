@@ -43,6 +43,8 @@ public sealed class MatchRuleFiles
         if (!string.IsNullOrWhiteSpace(map.ExtraIniName))
             Optional(Path.Combine(codes, map.ExtraIniName), executeDirectives: false);
         var definition = map.GetMode(mode);
+        if (network && options.RuleHash.Length != 0)
+            Net.CnCNet.RoomRules.Validate(options, definition);
         if (definition != null)
         {
             // The catalog's CustomIniPath extension takes precedence over XNA's MapCodeIniName.

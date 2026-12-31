@@ -17,15 +17,26 @@ public sealed class RoomRules
     [Key(5)] public int TechLevel { get; set; }
     [Key(6)] public byte[] RuleHash { get; set; } = Array.Empty<byte>();
 
-    internal static void Validate(GameMatchOptions options, GameModeDefinition? mode = null, bool allowForcedRange = false)
+    internal static void Validate(GameMatchOptions options, GameModeDefinition? mode = null, bool allowPendingDirectLock = false)
     {
-        bool creditsAllowed = (allowForcedRange && options.Credits >= 0) ||
-            (mode != null && mode.IsLockedCreditsValue(options.Credits)) ||
-            (options.Credits is >= 10000 and <= 50000 &&
-             (options.RuleHash is not { Length: 64 } || GameMatchOptions.CreditCandidates.Contains(options.Credits)));
-        bool unitsAllowed = (allowForcedRange && options.UnitCount >= 0) ||
-            (mode != null && mode.IsLockedUnitCountValue(options.UnitCount)) ||
-            GameMatchOptions.UnitCountCandidates.Contains(options.UnitCount);
+        int directCredits = -1;
+        bool hasDirectCredits = mode != null && mode.TryGetDirectCreditsLock(out directCredits, out _);
+        bool creditsAllowed = allowPendingDirectLock
+            ? options.Credits >= 0
+            : hasDirectCredits && options.RuleHash is { Length: 64 }
+                ? options.Credits == directCredits
+                : (hasDirectCredits && options.Credits == directCredits) ||
+                  (options.Credits is >= 10000 and <= 50000 &&
+                   (options.RuleHash is not { Length: 64 } || GameMatchOptions.CreditCandidates.Contains(options.Credits)));
+
+        int directUnits = -1;
+        bool hasDirectUnits = mode != null && mode.TryGetDirectUnitCountLock(out directUnits, out _);
+        bool unitsAllowed = allowPendingDirectLock
+            ? options.UnitCount >= 0
+            : hasDirectUnits && options.RuleHash is { Length: 64 }
+                ? options.UnitCount == directUnits
+                : (hasDirectUnits && options.UnitCount == directUnits) ||
+                  GameMatchOptions.UnitCountCandidates.Contains(options.UnitCount);
 
         if (!GameModeCatalog.IsValidId(options.GameMode) ||
             !creditsAllowed ||

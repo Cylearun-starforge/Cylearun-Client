@@ -24,7 +24,7 @@ public sealed partial class MainViewModel : IDiagnosticsHost
         RefreshRuleOverlaysCore(notifyRoom: false);
     }
 
-    partial void OnDiagnosticMapsRefreshed() => RefreshTestScenarios();
+    partial void OnDiagnosticMapsRefreshed() => RebuildTestScenariosCore();
 
     public string CurrentStatusSummary
     {
@@ -255,7 +255,6 @@ public sealed partial class MainViewModel : IDiagnosticsHost
         RefreshMaps();
         RefreshSaveGames();
         RefreshRuleOverlaysCore(notifyRoom: IsInMultiplayerRoom);
-        RefreshTestScenarios();
         if (IsSettingsOpen)
         {
             IsSettingsOpen = false;
@@ -304,6 +303,18 @@ public sealed partial class MainViewModel : IDiagnosticsHost
     public IReadOnlyList<DiagnosticScenarioEntry> AvailableTestScenarios => _testScenarios;
 
     public IReadOnlyList<DiagnosticScenarioEntry> RefreshTestScenarios()
+    {
+        if (!IsInMultiplayerRoom && !_skirmishRunning)
+        {
+            // RefreshMaps reloads LightConeMaps.ini / CylearunMaps.ini definitions and fresh file digests,
+            // and triggers OnDiagnosticMapsRefreshed -> RebuildTestScenariosCore().
+            RefreshMaps();
+            return _testScenarios;
+        }
+        return RebuildTestScenariosCore();
+    }
+
+    private IReadOnlyList<DiagnosticScenarioEntry> RebuildTestScenariosCore()
     {
         _diagnosticMapsByKey.Clear();
         if (string.IsNullOrWhiteSpace(Settings.GameDirectory) || !Directory.Exists(Settings.GameDirectory))
@@ -416,7 +427,7 @@ public sealed partial class MainViewModel : IDiagnosticsHost
         var entry = _testScenarios.FirstOrDefault(e => e.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
         if (entry == null)
         {
-            RefreshTestScenarios();
+            RebuildTestScenariosCore();
             entry = _testScenarios.FirstOrDefault(e => e.Key.Equals(key, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException("未找到指定的测试地图或测试关卡。");
         }
@@ -501,10 +512,16 @@ public sealed partial class MainViewModel : IDiagnosticsHost
                 throw new InvalidOperationException("未找到指定的 Text_Test 测试关卡。");
             if (!mission.Available)
                 throw new InvalidOperationException($"测试关卡不可用：{mission.Problem}");
-            StartCampaign(mission);
+            if (!LaunchGame(() => _launcherService.LaunchMission(mission, SelectedCampaignDifficulty, Settings),
+                    mission.Title, "战役", "—", out var missionError))
+            {
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(missionError) ? StatusMessage : missionError);
+            }
             return;
         }
 
-        await PlaySkirmishAsync(raid: false);
+        var (launched, error) = await PlaySkirmishCoreAsync(raid: false);
+        if (!launched)
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? StatusMessage : error);
     }
 }
