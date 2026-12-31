@@ -349,32 +349,13 @@ public sealed class PlayerSlotViewModel : ObservableObject
         NotifyAll();
     }
 
-    internal bool CanSelectFaction(string id)
-    {
-        if (string.IsNullOrWhiteSpace(id)) return false;
-        if (id.Equals("observer", StringComparison.OrdinalIgnoreCase))
-            return !ForcedCoopTeam && (IsRoomSlot || IsSkirmish) && IsHuman;
-        int allowedCount = AllowedSideCount;
-        if (allowedCount == 0) return false;
-        if (id.Equals("random", StringComparison.OrdinalIgnoreCase))
-            return allowedCount > 1;
-
-        var exactSide = ActiveOptions.Sides.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (exactSide != null) return !_disallowedSides.Contains(exactSide.CatalogIndex);
-
-        var exactSelector = ActiveOptions.RandomSelectors.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (exactSelector != null)
-            return exactSelector.RandomSideIndices.Count(i => _disallowedSides.Contains(i)) < exactSelector.RandomSideIndices.Count - 1;
-
-        var namedSide = ActiveOptions.Sides.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (namedSide != null) return !_disallowedSides.Contains(namedSide.CatalogIndex);
-
-        var namedSelector = ActiveOptions.RandomSelectors.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (namedSelector != null)
-            return namedSelector.RandomSideIndices.Count(i => _disallowedSides.Contains(i)) < namedSelector.RandomSideIndices.Count - 1;
-
-        return false;
-    }
+    internal bool CanSelectFaction(string id) =>
+        ActiveOptions.TryResolveChoice(
+            id,
+            _disallowedSides,
+            allowObserver: !ForcedCoopTeam && (IsRoomSlot || IsSkirmish) && IsHuman,
+            requireMultipleForRandom: true,
+            out _);
 
     public void SetFaction(string factionId)
     {

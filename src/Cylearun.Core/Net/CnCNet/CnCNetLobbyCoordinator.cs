@@ -548,16 +548,8 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                         seat = slots.FindLastIndex(s => s.State == SlotState.Bot);
                     if (seat < 0) slots.Add(player);
                     else slots[seat] = player;
-                    // Choose after replacing a bot so its color is available to the new human.
-                    if (active.IsLightCone)
-                    {
-                        var (cat, mode) = ResolveCatalogAndMode(active);
-                        var allowedColorIds = AllowedColorIndices(cat, mode);
-                        player.ColorIndex = allowedColorIds.FirstOrDefault(
-                            c => !slots.Any(s => s.State != SlotState.Empty && s.ColorIndex == c),
-                            allowedColorIds.FirstOrDefault());
-                    }
                 }
+                NormalizeSeatsForMode(active, slots);
                 if (active.IsHost && active.UsesFullOptions && !RoomLaunchReadiness.SameSeats(active.Slots, slots))
                     active.InvalidateReadiness();
                 active.Slots = slots;
@@ -822,6 +814,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     {
         CnCNetRoomSession session;
         PlayerSlot requested;
+        string wireFaction;
         lock (gate)
         {
             session = RequireRoom();
@@ -831,12 +824,22 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 !IgnoreCase.Equals(CurrentNick, slot.Username) ||
                 !TryApplyPlayerOptions(session, CurrentNick, slot.FactionId, slot.ColorIndex, slot.SpawnLocation, (int)slot.Team))
                 throw new InvalidOperationException("请取消准备并选择本机可用的阵营、颜色、出生点和队伍。");
-            active!.PendingSeat = requested = session.Slots.Single(s => s.IsLocalPlayer);
+            requested = session.Slots.Single(s => s.IsLocalPlayer);
+            wireFaction = requested.FactionId;
+            if (Encoding.UTF8.GetByteCount(wireFaction) > 32 &&
+                ResolveCatalogAndMode(session).Catalog.TryEncodeOrdinal(wireFaction, out int ord))
+            {
+                wireFaction = $"@ord:{ord}";
+            }
+            var candidate = $"{session.RulesRevision} {wireFaction} {requested.ColorIndex} {requested.SpawnLocation} {(int)requested.Team}";
+            if (!CnCNetIrcClient.FitsRoomNotice(session.Room.ChannelName, session.OptionsPrefix + candidate))
+                throw new InvalidOperationException("席位请求超过 IRC 单行限制，请更换阵营后重试。");
+            active!.PendingSeat = requested;
         }
         RoomStateChanged?.Invoke(ActiveRoom);
         try
         {
-            var request = $"{session.RulesRevision} {requested.FactionId} {requested.ColorIndex} {requested.SpawnLocation} {(int)requested.Team}";
+            var request = $"{session.RulesRevision} {wireFaction} {requested.ColorIndex} {requested.SpawnLocation} {(int)requested.Team}";
             await irc.SendCtcpNoticeAsync(session.Room.ChannelName, session.OptionsPrefix + request,
                 coalesceKey: "options:" + session.Room.ChannelName).ConfigureAwait(false);
             _ = ExpireSeatRequestAsync(requested, lifetime.Token);
@@ -866,7 +869,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     private volatile GameMapInfo? localMap;
     public GameMapInfo? LocalMap { get => localMap; set => localMap = value; }
 
-    private (GameOptionsCatalog Catalog, GameModeDefinition? Mode) ResolveCatalogAndMode(CnCNetRoomSession session)
+    private (GameOptionsCatalog Catalog, GameModeDefinition? Mode) ResolveCatalogAndMode(CnCNetRoomSession session, string? gameModeOverride = null)
     {
         var map = session.VerifiedMap ?? LocalMap;
         GameOptionsCatalog catalog;
@@ -883,7 +886,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         {
             catalog = FactionCatalog.Load((Ini.IniDocument?)null, session.IsLightCone);
         }
-        return (catalog, map?.GetMode(session.Room.GameMode));
+        return (catalog, map?.GetMode(gameModeOverride ?? session.Room.GameMode));
     }
 
     private static int[] AllowedColorIndices(GameOptionsCatalog catalog, GameModeDefinition? mode)
@@ -895,65 +898,93 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         return filtered.Length > 0 ? filtered : catalog.Colors.Select(c => c.Index).Distinct().ToArray();
     }
 
+    private void NormalizeSeatsForMode(CnCNetRoomSession session, IList<PlayerSlot> slots, string? gameModeOverride = null)
+    {
+        if (!session.UsesFullOptions && !session.IsLightCone) return;
+        var (catalog, mode) = ResolveCatalogAndMode(session, gameModeOverride);
+        var allowedColors = session.UsesFullOptions
+            ? AllowedColorIndices(catalog, mode)
+            : Enumerable.Range(0, YrColorPalette.Colors.Count).ToArray();
+        var bannedHuman = mode?.DisallowedHumanPlayerSides.Where(i => i >= 0 && i < catalog.Sides.Count).ToHashSet() ?? new HashSet<int>();
+        var bannedBot = mode?.DisallowedComputerPlayerSides.Where(i => i >= 0 && i < catalog.Sides.Count).ToHashSet() ?? new HashSet<int>();
+
+        foreach (var slot in slots)
+        {
+            if (slot.State == SlotState.Empty) continue;
+            if (session.UsesFullOptions && (mode?.ForceNoTeams == true || mode?.IsCoop == true))
+                slot.Team = PlayerTeam.None;
+
+            if (session.UsesFullOptions && mode != null)
+            {
+                var banned = slot.State == SlotState.Human ? bannedHuman : bannedBot;
+                bool allowObs = slot.State == SlotState.Human && !mode.IsCoop;
+                if (catalog.TryResolveChoice(slot.FactionId, banned, allowObs, requireMultipleForRandom: true, out var resolved))
+                {
+                    slot.FactionId = resolved!.Id;
+                }
+                else
+                {
+                    var allowedSides = catalog.Sides.Where(s => !banned.Contains(s.CatalogIndex)).ToArray();
+                    if (allowedSides.Length == 1) slot.FactionId = allowedSides[0].Id;
+                    else if (allowedSides.Length > 1) slot.FactionId = "random";
+                }
+            }
+
+            bool needsColor = (session.IsLightCone && slot.ColorIndex == -1) ||
+                              (session.UsesFullOptions && slot.ColorIndex >= 0 && !allowedColors.Contains(slot.ColorIndex));
+            if (needsColor && allowedColors.Length > 0)
+            {
+                slot.ColorIndex = allowedColors.FirstOrDefault(
+                    c => !slots.Any(s => s != slot && s.State != SlotState.Empty && s.ColorIndex == c),
+                    allowedColors[0]);
+            }
+        }
+    }
+
     private bool TryApplyPlayerOptions(CnCNetRoomSession session, string nick, string faction,
         int color, int start, int team)
     {
         var target = session.Slots.FirstOrDefault(s => s.State == SlotState.Human && IgnoreCase.Equals(s.Username, nick));
         if (target == null || target.IsReady || IgnoreCase.Equals(nick, session.Room.HostName)) return false;
-        if (string.IsNullOrWhiteSpace(faction) || faction.Length > 64 || faction.Any(char.IsControl)) return false;
+        if (string.IsNullOrWhiteSpace(faction) || faction.Any(char.IsControl)) return false;
 
         var (catalog, mode) = ResolveCatalogAndMode(session);
-        var bannedHumanSides = mode?.DisallowedHumanPlayerSides
-            .Where(i => i >= 0 && i < catalog.Sides.Count).ToHashSet() ?? new HashSet<int>();
-        int allowedSideCount = catalog.Sides.Count - bannedHumanSides.Count;
+        if (session.UsesFullOptions && faction.StartsWith("@ord:", StringComparison.Ordinal))
+        {
+            if (!int.TryParse(faction.AsSpan(5), out int ord)) return false;
+            faction = catalog.DecodeOrdinal(ord);
+            if (faction == "random") return false;
+        }
 
         string normalizedFaction;
-        if (faction.Equals("observer", StringComparison.OrdinalIgnoreCase))
+        if (!session.UsesFullOptions)
         {
-            if (mode?.IsCoop == true) return false;
-            normalizedFaction = "observer";
-            start = 0;
-        }
-        else if (faction.Equals("random", StringComparison.OrdinalIgnoreCase))
-        {
-            if (allowedSideCount == 0 || (mode != null && allowedSideCount <= 1)) return false;
-            normalizedFaction = "random";
-        }
-        else if (!session.UsesFullOptions)
-        {
-            var legacySides = session.IsLightCone ? FactionCatalog.BygoneFactions : FactionCatalog.AllPlayable;
-            var legacy = legacySides.FirstOrDefault(f => f.Id.Equals(faction, StringComparison.OrdinalIgnoreCase));
-            if (legacy == null) return false;
-            normalizedFaction = legacy.Id;
-        }
-        else
-        {
-            var exactSide = catalog.Sides.FirstOrDefault(s => s.Id.Equals(faction, StringComparison.OrdinalIgnoreCase));
-            var exactSel = exactSide == null
-                ? catalog.RandomSelectors.FirstOrDefault(s => s.Id.Equals(faction, StringComparison.OrdinalIgnoreCase))
-                : null;
-            var namedSide = exactSide == null && exactSel == null
-                ? catalog.Sides.FirstOrDefault(s => s.NameZh.Equals(faction, StringComparison.OrdinalIgnoreCase))
-                : null;
-            var namedSel = exactSide == null && exactSel == null && namedSide == null
-                ? catalog.RandomSelectors.FirstOrDefault(s => s.NameZh.Equals(faction, StringComparison.OrdinalIgnoreCase))
-                : null;
-
-            if ((exactSide ?? namedSide) is { } chosenSide)
+            if (faction.Equals("observer", StringComparison.OrdinalIgnoreCase))
             {
-                if (bannedHumanSides.Contains(chosenSide.CatalogIndex)) return false;
-                normalizedFaction = chosenSide.Id;
+                normalizedFaction = "observer";
+                start = 0;
             }
-            else if ((exactSel ?? namedSel) is { } chosenSel)
+            else if (faction.Equals("random", StringComparison.OrdinalIgnoreCase))
             {
-                int disabled = chosenSel.RandomSideIndices.Count(bannedHumanSides.Contains);
-                if (disabled >= chosenSel.RandomSideIndices.Count - 1) return false;
-                normalizedFaction = chosenSel.Id;
+                normalizedFaction = "random";
             }
             else
             {
-                return false;
+                var legacySides = session.IsLightCone ? FactionCatalog.BygoneFactions : FactionCatalog.AllPlayable;
+                var legacy = legacySides.FirstOrDefault(f => f.Id.Equals(faction, StringComparison.OrdinalIgnoreCase));
+                if (legacy == null) return false;
+                normalizedFaction = legacy.Id;
             }
+        }
+        else
+        {
+            var bannedHumanSides = mode?.DisallowedHumanPlayerSides
+                .Where(i => i >= 0 && i < catalog.Sides.Count).ToHashSet() ?? new HashSet<int>();
+            if (!catalog.TryResolveChoice(faction, bannedHumanSides, allowObserver: mode?.IsCoop != true,
+                    requireMultipleForRandom: mode != null, out var resolved))
+                return false;
+            normalizedFaction = resolved!.Id;
+            if (normalizedFaction == "observer") start = 0;
         }
 
         var allowedColors = session.UsesFullOptions
@@ -966,6 +997,25 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             session.Slots.Any(s => s != target && s.State != SlotState.Empty &&
                 ((color >= 0 && color == s.ColorIndex) || (start > 0 && start == s.SpawnLocation))))
             return false;
+
+        if (session.IsHost && session.UsesFullOptions)
+        {
+            var preview = session.Slots.Select(s => s.Copy()).ToArray();
+            var previewTarget = preview.First(s => s.State == SlotState.Human && IgnoreCase.Equals(s.Username, nick));
+            previewTarget.FactionId = normalizedFaction;
+            previewTarget.ColorIndex = color;
+            previewTarget.SpawnLocation = start;
+            previewTarget.Team = (PlayerTeam)team;
+            try
+            {
+                BuildEncodedState(session, preview, session.Room.MapName, session.Room.MapSha1,
+                    session.Room.GameMode, session.MatchOptions, launch: null, catalog);
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
 
         target.FactionId = normalizedFaction;
         target.ColorIndex = color;
@@ -1063,12 +1113,12 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 !present.SetEquals(slots.Where(s => s.State == SlotState.Human).Select(s => s.Username)))
                 throw new InvalidOperationException("房间成员已变更，请核对席位后重新设置。");
             var nextSha1 = mapSha1 ?? (mapName == active.Room.MapName ? active.Room.MapSha1 : "");
+            var edited = slots.Select(s => s.Copy()).ToArray();
+            NormalizeSeatsForMode(active, edited, gameMode);
             var sameRules = active.Room.MapName == mapName && IgnoreCase.Equals(active.Room.MapSha1, nextSha1) &&
                 active.Room.GameMode == gameMode && active.MatchOptions == options &&
-                (!active.UsesFullOptions || RoomLaunchReadiness.SameSeats(active.Slots, slots));
-            if (!sameRules) active.InvalidateReadiness();
+                (!active.UsesFullOptions || RoomLaunchReadiness.SameSeats(active.Slots, edited));
             // UI edits may have been queued before the most recent READY notice.
-            var edited = slots.Select(s => s.Copy()).ToArray();
             foreach (var seat in edited)
             {
                 var previous = seat.State == SlotState.Human ? active.Slots.FirstOrDefault(s =>
@@ -1076,6 +1126,9 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                 seat.ReadyBlocker = previous?.ReadyBlocker ?? RoomReadyBlocker.None;
                 if (seat.State == SlotState.Human) seat.IsReady = sameRules && previous?.IsReady == true;
             }
+            BuildEncodedState(active, edited, mapName, nextSha1, gameMode, options, launch: null,
+                ResolveCatalogAndMode(active, gameMode).Catalog);
+            if (!sameRules) active.InvalidateReadiness();
             active.Slots = edited;
             active.Room.MapSha1 = nextSha1;
             active.Room.MapName = mapName;
@@ -1209,22 +1262,23 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         lock (gate) return active?.Room.ChannelName == session.Room.ChannelName && disposed == 0;
     }
 
-    private Task WriteStateAsync(CnCNetRoomSession session, LaunchData? launch, CancellationToken ct)
+    private static string BuildEncodedState(CnCNetRoomSession session, IReadOnlyList<PlayerSlot> slots,
+        string mapName, string mapSha1, string gameMode, GameMatchOptions? options, LaunchData? launch,
+        GameOptionsCatalog catalog)
     {
-        var room = session.Room;
         var state = new CympState
         {
-            Map = room.MapName,
+            Map = mapName,
             // Append the 20 raw bytes to keep CYMP within a single IRC notice.
-            MapSha1 = room.MapSha1 is { Length: 40 } && room.MapSha1.All(Uri.IsHexDigit)
-                ? Convert.FromHexString(room.MapSha1) : null,
-            Mode = room.GameMode,
-            Rules = session.MatchOptions == null ? null : RoomRules.From(session.MatchOptions),
+            MapSha1 = mapSha1 is { Length: 40 } && mapSha1.All(Uri.IsHexDigit)
+                ? Convert.FromHexString(mapSha1) : null,
+            Mode = gameMode,
+            Rules = options == null ? null : RoomRules.From(options),
             Revision = session.RulesRevision,
             PreviousGame = session.PreviousGame,
-            Tunnel = room.TunnelAddress,
-            Locked = room.IsLocked,
-            Slots = session.Slots.Select(s => new CympSeat
+            Tunnel = session.Room.TunnelAddress,
+            Locked = session.Room.IsLocked,
+            Slots = slots.Select(s => new CympSeat
             {
                 S = (int)s.State, N = s.Username, F = s.FactionId, C = s.ColorIndex, P = s.SpawnLocation,
                 T = (int)s.Team, D = (int)s.Difficulty, B = s.BotStyle, R = s.IsReady, Clan = s.Clan, Title = s.Title,
@@ -1251,12 +1305,26 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
         var b64 = Encode();
         // Keep space for the server-added sender prefix. A full roster can otherwise
         // overflow one IRC line even after LZ4. Drop only cosmetic data in that case.
-        if (session.UsesFullOptions && b64.Length > 400)
+        if (session.UsesFullOptions && (b64.Length > 400 ||
+            !CnCNetIrcClient.FitsRoomNotice(session.Room.ChannelName, session.StatePrefix + b64)))
         {
-            state.Packed = PackedRoster.Pack(state.Slots);
+            state.Packed = PackedRoster.Pack(state.Slots, catalog);
             state.Slots = Array.Empty<CympSeat>();
             b64 = Encode();
         }
+        if (session.UsesFullOptions &&
+            !CnCNetIrcClient.FitsRoomNotice(session.Room.ChannelName, session.StatePrefix + b64))
+        {
+            throw new InvalidOperationException("房间席位同步消息超过 IRC 单行限制，请缩短昵称或自定义配置。");
+        }
+        return b64;
+    }
+
+    private Task WriteStateAsync(CnCNetRoomSession session, LaunchData? launch, CancellationToken ct)
+    {
+        var room = session.Room;
+        var b64 = BuildEncodedState(session, session.Slots, room.MapName, room.MapSha1, room.GameMode,
+            session.MatchOptions, launch, ResolveCatalogAndMode(session).Catalog);
         ct.ThrowIfCancellationRequested();
         if (!IsCurrent(session)) throw new InvalidOperationException("Room has changed.");
         return irc.SendCtcpNoticeAsync(room.ChannelName, session.StatePrefix + b64,
@@ -1325,7 +1393,7 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                     if (state.Packed != null)
                     {
                         if (!active.UsesFullOptions || state.Slots.Length != 0) return;
-                        state.Slots = state.Packed.Unpack();
+                        state.Slots = state.Packed.Unpack(ResolveCatalogAndMode(active, state.Mode).Catalog);
                     }
                     if (state.Slots.Any(s => s.Blocker != RoomReadyBlocker.None &&
                         (!active.UsesFullOptions || s.Blocker > RoomReadyBlocker.TunnelUnavailable || s.R ||

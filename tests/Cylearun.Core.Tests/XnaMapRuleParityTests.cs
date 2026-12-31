@@ -214,6 +214,40 @@ MTNK=LTNK");
         Assert.AreEqual("", parsed.GetValue("Terrain", "115089"));
         Assert.AreEqual("TREE03", parsed.GetValue("Terrain", "116090"));
 
+#if DEBUG || DEVELOPER
+        // #220: QuerySource traces ReplaceMap* object remapping & deletion across Mode/Option/GameModeIncludes layers,
+        // while keeping ExtraIniName and DebugOverlay literal.
+        File.WriteAllBytes(map.FilePath, source);
+        Write("INI/Custom/DebugLiteral.ini", "[ReplaceMapUnits]\r\nAPOC=HARV\r\n");
+
+        var unit0Trace = MatchRuleFiles.QuerySource(_root, map, new GameMatchOptions { BrutalAi = true, NavalCombat = true },
+            network: true, "Units", "0", new[] { @"INI\Custom\DebugLiteral.ini" });
+        Assert.AreEqual("Neutral,APOC,256,50,60,128,Guard,None", unit0Trace.FinalValue);
+        CollectionAssert.AreEqual(new[]
+        {
+            (RuleLayerKind.Map, (string?)null, (string?)"Neutral,MTNK,256,50,60,128,Guard,None", true),
+            (RuleLayerKind.Mode, "Neutral,MTNK,256,50,60,128,Guard,None", "Neutral,HTNK,256,50,60,128,Guard,None", true),
+            (RuleLayerKind.Options, "Neutral,HTNK,256,50,60,128,Guard,None", "Neutral,APOC,256,50,60,128,Guard,None", true),
+            (RuleLayerKind.DebugOverlay, "Neutral,APOC,256,50,60,128,Guard,None", "Neutral,APOC,256,50,60,128,Guard,None", false)
+        }, unit0Trace.Layers.Where(l => !l.FileMissing && !l.Skipped)
+            .Select(l => (l.Kind, l.ValueBefore, l.ValueAfter, l.DefinesKey)).ToArray());
+
+        var unit99Trace = MatchRuleFiles.QuerySource(_root, map, new GameMatchOptions { BrutalAi = true, NavalCombat = true },
+            network: true, "Units", "99");
+        Assert.AreEqual("Neutral,LTNK,256,10,20,64,Guard,None", unit99Trace.FinalValue);
+        CollectionAssert.AreEqual(new[]
+        {
+            (RuleLayerKind.Map, (string?)null, (string?)null, false),
+            (RuleLayerKind.Mode, null, "Neutral,MTNK,256,10,20,64,Guard,None", true),
+            (RuleLayerKind.Options, "Neutral,MTNK,256,10,20,64,Guard,None", "Neutral,LTNK,256,10,20,64,Guard,None", true)
+        }, unit99Trace.Layers.Where(l => !l.FileMissing && !l.Skipped)
+            .Select(l => (l.Kind, l.ValueBefore, l.ValueAfter, l.DefinesKey)).ToArray());
+
+        var deletedStructTrace = MatchRuleFiles.QuerySource(_root, map, new GameMatchOptions { BrutalAi = true, NavalCombat = true },
+            network: true, "Structures", "1");
+        Assert.AreEqual("", deletedStructTrace.FinalValue);
+#endif
+
         // Changing a ReplaceMap-only file must change R2 RuleHash and reject mismatched peers.
         var published = opts with { RuleHash = host.Hash };
         Write("INI/Game Options/BrutalAI.ini", @"[ReplaceMapUnits]
@@ -266,6 +300,15 @@ ExtraININame=ArenaExtra.ini");
         Assert.AreEqual("Neutral, GAPOWR ,256,55,65,128,Guard,None", hostMerged.GetValue("Units", "1"));
         Assert.AreEqual("Neutral,APOC,256,10,20,64,Guard,None", hostMerged.GetValue("Units", "2"));
         Assert.AreEqual("HTNK", hostMerged.GetValue("ReplaceMapUnits", "MTNK"));
+#if DEBUG || DEVELOPER
+        // ExtraIniName preserves [ReplaceMapUnits] literally without remapping Units.0, while Mode.ini remaps ExtraIniName's Units.2!
+        var extraUnit0 = MatchRuleFiles.QuerySource(hostRoot, hostMap, new GameMatchOptions { AllyInGame = false, NavalCombat = true },
+            network: true, "Units", "0");
+        Assert.AreEqual("Neutral,MTNK,256,50,60,128,Guard,None", extraUnit0.FinalValue);
+        var extraUnit2 = MatchRuleFiles.QuerySource(hostRoot, hostMap, new GameMatchOptions { AllyInGame = false, NavalCombat = true },
+            network: true, "Units", "2");
+        Assert.AreEqual("Neutral,APOC,256,10,20,64,Guard,None", extraUnit2.FinalValue);
+#endif
 
         // Effective [MultiplayerDialogSettings] presence mismatch:
         // Now make ArenaExtra.ini supply ONLY [MultiplayerDialogSettings] AllyChangeAllowed=no, while guest lacks ArenaExtra.ini.
@@ -300,6 +343,23 @@ ExtraININame=ArenaExtra.ini");
 
         var strippedDirectiveTrace = MatchRuleFiles.QuerySource(hostRoot, hostMap, queryOpts, network: true, "GameModeIncludes", "标准对决-传统");
         Assert.IsNull(strippedDirectiveTrace.FinalValue);
+
+        // #225: DescribeLockedOptions attributes map-level ForcedOptions using map.CatalogKey ("Maps\Battle\Arena"), not map.Id ("Arena").
+        File.WriteAllText(Path.Combine(hostRoot, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Battle\Arena
+[标准对决-传统]
+ForcedOptions=ModeLocks
+[ModeLocks]
+chkCrates=false
+[MapLocks]
+chkShortGame=false
+[Maps\Battle\Arena]
+GameModes=标准对决-传统
+ForcedOptions=MapLocks");
+        var lockedMap = new MapCatalogService().LoadSkirmishMaps(hostRoot).Single();
+        var lockTrace = MatchRuleFiles.QuerySource(hostRoot, lockedMap, new GameMatchOptions { NavalCombat = true }, network: true, "Lighting", "Ambient");
+        StringAssert.Contains(lockTrace.LockedOptions!["chkShortGame"], "地图");
+        StringAssert.Contains(lockTrace.LockedOptions["chkCrates"], "标准对决-传统");
 #endif
     }
 
@@ -311,6 +371,7 @@ ExtraININame=ArenaExtra.ini");
 1=Maps\Battle\无限岛
 1001=Maps\Survival\SURVIVAL
 9993=Maps\Test\开箱子
+9994=Maps\Test\混合测试图
 [标准对决-传统]
 ForcedSpawnIniOptions=标准对决-传统ForcedSpawnIniOptions
 [标准对决-传统ForcedSpawnIniOptions]
@@ -325,7 +386,7 @@ UIName=绝境逢生
 GameModes=标准对决-传统
 MaxPlayers=2
 Description=[2] 无限岛
-[Maps\Survival\SURVIVAL]
+[Maps\Survival\\SURVIVAL]".Replace(@"\\", @"\") + @"
 GameModes=Survival
 MinPlayers=1
 MaxPlayers=4
@@ -337,11 +398,16 @@ Author=StarForge
 GameModes=测试
 MinPlayers=1
 MaxPlayers=1
-Description=[1] 随机工具箱测试地图");
+Description=[1] 随机工具箱测试地图
+[Maps\Test\混合测试图]
+GameModes=测试,标准对决-传统
+MaxPlayers=2
+Description=[2] 混合测试目录地图");
 
         Write("Maps/Battle/无限岛.map", "[Header]\nWaypoint1=20,30\nWaypoint2=60,90");
         Write("Maps/Survival/SURVIVAL.map", "[Header]\nWaypoint1=104,93\nWaypoint2=96,93\nWaypoint3=104,107\nWaypoint4=96,107");
         Write("Maps/Test/开箱子.map", "[Basic]\nMinPlayer=2\nMaxPlayer=2\n[Header]\nNumberStartingPoints=1\nWaypoint1=256,41");
+        Write("Maps/Test/混合测试图.map", "[Header]\nWaypoint1=20,30\nWaypoint2=60,90");
         Write("Maps/Custom/不应计入官方.map", "[Basic]\nMultiplayerOnly=1\n[Header]\nWaypoint1=20,30\nWaypoint2=60,90");
 
         var maps = new MapCatalogService().LoadSkirmishMaps(_root);
@@ -363,9 +429,11 @@ Description=[1] 随机工具箱测试地图");
         Assert.IsNotNull(crateTest);
         Assert.AreEqual(1, crateTest.MinPlayers);
         Assert.AreEqual(1, crateTest.MaxPlayers);
+        Assert.IsNotNull(maps.SingleOrDefault(m => m.Id == "混合测试图"));
         CollectionAssert.Contains(GameModeCatalog.Candidates(maps).ToArray(), "测试");
 #else
         Assert.IsNull(maps.SingleOrDefault(m => m.Id == "开箱子"));
+        Assert.IsNull(maps.SingleOrDefault(m => m.Id == "混合测试图"));
         CollectionAssert.DoesNotContain(GameModeCatalog.Candidates(maps).ToArray(), "测试");
 #endif
     }
@@ -809,6 +877,38 @@ allied=1,2");
         CollectionAssert.AreEqual(new[] { 1, 2 }, selectorAllied.RandomSideIndices.ToArray());
         Assert.AreSame(selectorAllied, disambiguated.GetById(selectorAllied.Id));
         Assert.AreSame(realAllied, disambiguated.GetById("盟军"));
+
+        // #224: Reserve selector: namespace so Sides=selector:North,回声,苏联 + [RandomSelectors] North=1,2 never share an ID.
+        Write("Resources/GameOptions.ini", @"[General]
+Sides=selector:North,回声,苏联
+InternalSideIndices=5,6,7
+[RandomSelectors]
+North=1,2");
+        var reservedNs = FactionCatalog.Load(_root);
+        Assert.AreNotEqual(reservedNs.Sides[0].Id, reservedNs.RandomSelectors[0].Id);
+        Assert.AreEqual(5, reservedNs.GetById(reservedNs.Sides[0].Id).SideIndex);
+        Assert.AreEqual(0, reservedNs.GetById(reservedNs.Sides[0].Id).RandomSideIndices.Count);
+        CollectionAssert.AreEqual(new[] { 1, 2 }, reservedNs.GetById(reservedNs.RandomSelectors[0].Id).RandomSideIndices.ToArray());
+
+        // #225.1: Sides=GDI,Nod in GameLobbyBase.ini alone must NOT alter MapCatalogService's GameOptions catalog.
+        string lobbyOnlyRoot = Path.Combine(_root, "lobby-base-only");
+        Directory.CreateDirectory(Path.Combine(lobbyOnlyRoot, "Resources"));
+        Directory.CreateDirectory(Path.Combine(lobbyOnlyRoot, "INI"));
+        Directory.CreateDirectory(Path.Combine(lobbyOnlyRoot, "Maps", "Battle"));
+        File.WriteAllText(Path.Combine(lobbyOnlyRoot, "ruleslc.ini"), "[General]");
+        File.WriteAllText(Path.Combine(lobbyOnlyRoot, "Resources", "GameLobbyBase.ini"), "[General]\nSides=GDI,Nod\n");
+        File.WriteAllText(Path.Combine(lobbyOnlyRoot, "INI", "LightConeMaps.ini"),
+            "[MultiMaps]\n1=Maps\\Battle\\Arena\n[Maps\\Battle\\Arena]\nGameModes=标准对决-传统");
+        File.WriteAllText(Path.Combine(lobbyOnlyRoot, "Maps", "Battle", "Arena.map"),
+            "[Header]\nWaypoint1=20,30\nWaypoint2=60,90");
+        var lobbyOnlyMap = new MapCatalogService().LoadSkirmishMaps(lobbyOnlyRoot).Single();
+        var lobbySpawn = SpawnIniBuilder.BuildSkirmishIni(new[]
+        {
+            new PlayerSlot { State = SlotState.Human, Username = "Host", FactionId = "allied", ColorIndex = 0 },
+            new PlayerSlot { State = SlotState.Bot, FactionId = "echo", ColorIndex = 1 }
+        }, new GameMatchOptions(), lobbyOnlyMap, randomSeed: 9);
+        Assert.AreEqual("0", lobbySpawn.GetValue("Settings", "Side"));
+        Assert.AreEqual("1", lobbySpawn.GetValue("HouseCountries", "Multi2"));
 
         // #180: Default LC GameOptions.ini must preserve the exact legacy golden RuleHash.
         const string expectedDefaultDialogHash = "a90dbf09be64084bf531d1586daf78190445afdaa7a260f948f9d742f8fda4c4";

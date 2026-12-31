@@ -20,19 +20,19 @@ public sealed class PackedRoster
 
     [Key(0)] public byte[] Seats { get; set; } = Array.Empty<byte>();
     [Key(1)] public string[] Names { get; set; } = Array.Empty<string>();
-    [Key(2)] public string?[]? ExtendedFactions { get; set; }
+    [Key(2)] public int?[]? ExtendedFactions { get; set; }
     [Key(3)] public int?[]? ExtendedColors { get; set; }
 
-    internal static PackedRoster Pack(CympSeat[] slots)
+    internal static PackedRoster Pack(CympSeat[] slots, GameOptionsCatalog catalog)
     {
         var seats = new byte[3 * slots.Length];
         var names = new string[slots.Length];
-        string?[]? extendedFactions = null;
+        int?[]? extendedFactions = null;
         int?[]? extendedColors = null;
         for (int i = 0; i < slots.Length; i++)
         {
             var s = slots[i];
-            if (Factions.Length >= ExtendedSentinel || string.IsNullOrWhiteSpace(s.F) || s.F.Length > 64 ||
+            if (Factions.Length >= ExtendedSentinel || string.IsNullOrWhiteSpace(s.F) ||
                 s.F.Any(char.IsControl) || s.Blocker > RoomReadyBlocker.TunnelUnavailable ||
                 s.S is < 0 or > 2 || s.D is < 0 or > 2 || s.T is < 0 or > 4 ||
                 s.P is < 0 or > 8 || s.C < -1)
@@ -40,9 +40,11 @@ public sealed class PackedRoster
             int faction = Array.IndexOf(Factions, s.F);
             if (faction < 0)
             {
+                if (!catalog.TryEncodeOrdinal(s.F, out int ordinal))
+                    throw new InvalidOperationException("席位阵营在当前游戏配置中无效，请重新选择。");
                 faction = ExtendedSentinel;
-                extendedFactions ??= new string?[slots.Length];
-                extendedFactions[i] = s.F;
+                extendedFactions ??= new int?[slots.Length];
+                extendedFactions[i] = ordinal;
             }
             int colorCode = s.C < YrColorPalette.Colors.Count ? s.C + 1 : ExtendedSentinel;
             if (colorCode == ExtendedSentinel)
@@ -64,7 +66,7 @@ public sealed class PackedRoster
         };
     }
 
-    internal CympSeat[] Unpack()
+    internal CympSeat[] Unpack(GameOptionsCatalog catalog)
     {
         if (Names.Length > 8 || Seats.Length != 3 * Names.Length ||
             (ExtendedFactions != null && ExtendedFactions.Length != Names.Length) ||
@@ -81,10 +83,10 @@ public sealed class PackedRoster
             string factionId;
             if (faction == ExtendedSentinel)
             {
-                var ext = ExtendedFactions?[i];
-                if (string.IsNullOrWhiteSpace(ext) || ext.Length > 64 || ext.Any(char.IsControl))
+                int? ordinal = ExtendedFactions?[i];
+                if (ordinal == null)
                     throw new InvalidDataException("阵营或准备状态无效。");
-                factionId = ext;
+                factionId = catalog.DecodeOrdinal(ordinal.Value);
             }
             else if (faction < Factions.Length)
             {

@@ -212,7 +212,7 @@ public sealed partial class MainViewModel
             foreach (var s in RoomSlots)
                 if (s.IsBot) s.State = SlotState.Empty;
         }
-        bool canAutoReassign = !IsInMultiplayerRoom || (IsRoomHost && RoomIdle);
+        bool canAutoReassign = !IsInMultiplayerRoom;
         foreach (var slot in IsInMultiplayerRoom ? RoomSlots : SkirmishSlots)
         {
             slot.TeamsAllowed = AllowTeams;

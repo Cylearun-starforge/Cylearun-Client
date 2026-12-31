@@ -69,7 +69,7 @@ public sealed class MapCatalogService
         }
 
         if (catalog.GetSection("MultiMaps") is not { } multiMaps) return Array.Empty<GameMapInfo>();
-        var gameOptions = FactionCatalog.Load(controls, lightCone);
+        var gameOptions = FactionCatalog.Load(gameDirectory, lightCone);
         var indexed = multiMaps.Entries.Select(entry => NormalizeIndexedKey(entry.Value))
             .OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var order = GameModeCatalog.Order(catalog, multiMaps);
@@ -125,7 +125,9 @@ public sealed class MapCatalogService
                 result.Add((prefix + @"\" + Path.GetFileNameWithoutExtension(file.Name), file.FullName));
             foreach (var child in dir.EnumerateDirectories("*", skipReparse))
             {
-                if (prefix == "Maps" && child.Name.Equals("Custom", StringComparison.OrdinalIgnoreCase)) continue;
+                if (prefix == "Maps" && (child.Name.Equals("Custom", StringComparison.OrdinalIgnoreCase) ||
+                    (!IncludeTestMode && child.Name.Equals("Test", StringComparison.OrdinalIgnoreCase))))
+                    continue;
                 stack.Push((child, prefix + @"\" + child.Name));
             }
         }
@@ -145,7 +147,7 @@ public sealed class MapCatalogService
             var index = Path.Combine(gameDirectory, "INI", lightCone ? "LightConeMaps.ini" : "CylearunMaps.ini");
             var catalog = File.Exists(index) ? IniDocument.LoadFile(index) : new IniDocument();
             var controls = LoadControls(gameDirectory);
-            var gameOptions = FactionCatalog.Load(controls, lightCone);
+            var gameOptions = FactionCatalog.Load(gameDirectory, lightCone);
             var maps = files.Select(file => TryParseMapFile(file.FullName, false, null, custom: true, lightCone: lightCone,
                     customCatalog: catalog, customControls: controls, gameOptions: gameOptions))
                 .OfType<GameMapInfo>();

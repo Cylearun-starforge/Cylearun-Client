@@ -71,36 +71,48 @@ public static class SpawnMapPreprocessor
         private readonly record struct ObjectReplacement(string Section, string FromId, string ToId);
         private readonly List<ObjectReplacement> _replacements = new();
 
-        public static void StripDirectives(IniDocument parsed, string? optionMode, out string? includeIni)
+        private static string? ExtractGameModeInclude(IniDocument parsed, string? optionMode)
         {
-            includeIni = null;
-            if (optionMode != null)
+            if (optionMode == null) return null;
+            string? includeIni = null;
+            if (parsed.GetSection(GameModeIncludesSection) is { } includes &&
+                includes.TryGet(optionMode, out var candidate) &&
+                !string.IsNullOrWhiteSpace(candidate))
             {
-                if (parsed.GetSection(GameModeIncludesSection) is { } includes &&
-                    includes.TryGet(optionMode, out var candidate) &&
-                    !string.IsNullOrWhiteSpace(candidate))
-                {
-                    includeIni = candidate;
-                }
-                parsed.RemoveSection(GameModeIncludesSection);
+                includeIni = candidate;
             }
+            parsed.RemoveSection(GameModeIncludesSection);
+            return includeIni;
+        }
+
+        public static bool TraceDirectives(IniDocument parsed, string queriedSection, ref string? currentValue,
+            string? optionMode, out string? includeIni)
+        {
+            includeIni = ExtractGameModeInclude(parsed, optionMode);
+            bool remapped = false;
             foreach (var sectionName in ObjectSections)
-                parsed.RemoveSection("ReplaceMap" + sectionName);
+            {
+                string replaceSectionName = "ReplaceMap" + sectionName;
+                if (parsed.GetSection(replaceSectionName) is not { } remapSection) continue;
+                if (currentValue != null && sectionName.Equals(queriedSection, StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var entry in remapSection.Entries)
+                    {
+                        if (TryRemapSingle(sectionName, currentValue, entry.Key, entry.Value, out var updated))
+                        {
+                            currentValue = updated;
+                            remapped = true;
+                        }
+                    }
+                }
+                parsed.RemoveSection(replaceSectionName);
+            }
+            return remapped;
         }
 
         public void ApplySectionDirectives(IniDocument parsed, IniDocument overlay, string? optionMode, out string? includeIni)
         {
-            includeIni = null;
-            if (optionMode != null)
-            {
-                if (parsed.GetSection(GameModeIncludesSection) is { } includes &&
-                    includes.TryGet(optionMode, out var candidate) &&
-                    !string.IsNullOrWhiteSpace(candidate))
-                {
-                    includeIni = candidate;
-                }
-                parsed.RemoveSection(GameModeIncludesSection);
-            }
+            includeIni = ExtractGameModeInclude(parsed, optionMode);
 
             foreach (var sectionName in ObjectSections)
             {

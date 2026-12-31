@@ -89,10 +89,10 @@ public class LightConeTests
     {
         CollectionAssert.AreEqual(new[]
         {
-            "随机北方,allied,仅余一派|selector:随机北方:随机北方|allied:盟军|随机北方,allied",
+            "随机北方,allied,仅余一派|selector:随机北方:随机北方|allied:盟军|MISSING",
             "isaiah,教会|收藏地图",
             "SURVIVAL,绝境逢生,False,0",
-            "random,0,5,False,False,A",
+            "isaiah,0,5,False,False,A",
             @"绝境逢生,Maps\Survival\SURVIVAL,1,3,6",
             "CoopRoomLaunch:True,A,2,3,False"
         }, File.ReadAllLines(Path.Combine(Output, "LightConeSurvival.txt")));

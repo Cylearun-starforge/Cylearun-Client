@@ -45,21 +45,22 @@ public sealed class GameOptionsCatalog
     public FactionDefinition Observer { get; init; } = FactionCatalog.Observer;
     public int? SpectatorInternalSideIndex { get; init; }
 
+    internal FactionDefinition? FindSideOrSelector(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        return Sides.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
+            ?? RandomSelectors.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
+            ?? Sides.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase))
+            ?? RandomSelectors.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+    }
+
     public FactionDefinition GetById(string? id)
     {
         if (string.IsNullOrWhiteSpace(id) || id.Equals("random", StringComparison.OrdinalIgnoreCase))
             return Random;
         if (id.Equals("observer", StringComparison.OrdinalIgnoreCase))
             return Observer;
-        var exactSide = Sides.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (exactSide != null) return exactSide;
-        var exactSelector = RandomSelectors.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (exactSelector != null) return exactSelector;
-        var namedSide = Sides.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (namedSide != null) return namedSide;
-        var namedSelector = RandomSelectors.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (namedSelector != null) return namedSelector;
-        return FactionCatalog.GetById(id);
+        return FindSideOrSelector(id) ?? FactionCatalog.GetById(id);
     }
 
     public bool SupportsSide(string? id)
@@ -68,8 +69,77 @@ public sealed class GameOptionsCatalog
             id.Equals("random", StringComparison.OrdinalIgnoreCase) ||
             id.Equals("observer", StringComparison.OrdinalIgnoreCase))
             return true;
-        return Sides.Any(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase)) ||
-               RandomSelectors.Any(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+        return FindSideOrSelector(id) != null;
+    }
+
+    public bool TryResolveChoice(
+        string? id,
+        IReadOnlyCollection<int>? disallowedSideIndices,
+        bool allowObserver,
+        bool requireMultipleForRandom,
+        out FactionDefinition? resolved)
+    {
+        resolved = null;
+        if (string.IsNullOrWhiteSpace(id)) return false;
+        if (id.Equals("observer", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!allowObserver) return false;
+            resolved = Observer;
+            return true;
+        }
+        int bannedCount = disallowedSideIndices == null ? 0 : Sides.Count(s => disallowedSideIndices.Contains(s.CatalogIndex));
+        int allowedCount = Sides.Count - bannedCount;
+        if (allowedCount <= 0) return false;
+        if (id.Equals("random", StringComparison.OrdinalIgnoreCase))
+        {
+            if (requireMultipleForRandom && allowedCount <= 1) return false;
+            resolved = Random;
+            return true;
+        }
+        var found = FindSideOrSelector(id);
+        if (found == null) return false;
+        if (found.RandomSideIndices.Count > 0)
+        {
+            int disabled = disallowedSideIndices == null ? 0 : found.RandomSideIndices.Count(disallowedSideIndices.Contains);
+            if (disabled >= found.RandomSideIndices.Count - 1) return false;
+        }
+        else if (disallowedSideIndices != null && disallowedSideIndices.Contains(found.CatalogIndex))
+        {
+            return false;
+        }
+        resolved = found;
+        return true;
+    }
+
+    internal bool TryEncodeOrdinal(string factionId, out int ordinal)
+    {
+        var found = FindSideOrSelector(factionId);
+        if (found != null)
+        {
+            if (found.CatalogIndex >= 0 && found.CatalogIndex < Sides.Count)
+            {
+                ordinal = found.CatalogIndex;
+                return true;
+            }
+            for (int i = 0; i < RandomSelectors.Count; i++)
+            {
+                if (RandomSelectors[i].Id.Equals(found.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    ordinal = -(i + 1);
+                    return true;
+                }
+            }
+        }
+        ordinal = 0;
+        return false;
+    }
+
+    internal string DecodeOrdinal(int ordinal)
+    {
+        if (ordinal >= 0)
+            return ordinal < Sides.Count ? Sides[ordinal].Id : "random";
+        int selIdx = -ordinal - 1;
+        return selIdx >= 0 && selIdx < RandomSelectors.Count ? RandomSelectors[selIdx].Id : "random";
     }
 
     internal bool HasDefaultEngineMapping()
@@ -451,20 +521,33 @@ public static class FactionCatalog
         else if (!hasCustomSides)
             spectatorIndex = lightCone ? 0 : Observer.SideIndex;
 
+        static string AllocateUniqueId(HashSet<string> used, string candidate)
+        {
+            if (used.Add(candidate)) return candidate;
+            for (int n = 2; ; n++)
+            {
+                string next = $"{candidate}#{n}";
+                if (used.Add(next)) return next;
+            }
+        }
+
+        var usedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "random", "observer" };
         var sides = new List<FactionDefinition>();
         if (hasCustomSides)
         {
-            var usedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "random", "observer" };
             for (int i = 0; i < sideNames.Length; i++)
             {
                 string name = sideNames[i];
                 int sideIndex = internalIndices != null && i < internalIndices.Length ? internalIndices[i] : i;
-                FactionDefinition? template = KnownSideAliases.TryGetValue(name, out var knownId)
+                bool hasReservedPrefix = name.StartsWith("selector:", StringComparison.OrdinalIgnoreCase) ||
+                                         name.StartsWith("side:", StringComparison.OrdinalIgnoreCase) ||
+                                         name.StartsWith("@ord:", StringComparison.OrdinalIgnoreCase);
+                FactionDefinition? template = !hasReservedPrefix && KnownSideAliases.TryGetValue(name, out var knownId)
                     ? AllPlayable.FirstOrDefault(f => f.Id.Equals(knownId, StringComparison.OrdinalIgnoreCase))
                     : null;
                 string id = template != null && usedIds.Add(template.Id)
                     ? template.Id
-                    : usedIds.Add(name) ? name : $"{name}_{i}";
+                    : (!hasReservedPrefix && usedIds.Add(name) ? name : AllocateUniqueId(usedIds, $"side:{i}"));
                 sides.Add(new FactionDefinition
                 {
                     Id = id,
@@ -553,7 +636,7 @@ public static class FactionCatalog
                         valid.Add(idx);
                 }
                 if (!formatOk || valid.Count <= 1) continue;
-                string selectorId = "selector:" + selectorName;
+                string selectorId = AllocateUniqueId(usedIds, "selector:" + selectorName);
                 randomSelectors.Add(new FactionDefinition
                 {
                     Id = selectorId,

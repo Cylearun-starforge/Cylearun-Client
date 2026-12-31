@@ -187,14 +187,14 @@ public sealed class MatchRuleFiles
                     DefinesKey: false, RejectionReason: "联机房间拒绝 [#include]"));
                 return;
             }
-            if (executeDirectives)
-                SpawnMapPreprocessor.MapCodeApplier.StripDirectives(parsed, optionMode: null, out _);
-            hasDialogSection |= parsed.ContainsSection(Dialog);
             string? before = current;
+            bool remapped = executeDirectives &&
+                SpawnMapPreprocessor.MapCodeApplier.TraceDirectives(parsed, section, ref current, optionMode: null, out _);
+            hasDialogSection |= parsed.ContainsSection(Dialog);
             bool defines = section.Length > 0 && key.Length > 0 &&
                            parsed.GetSection(section) is { } sec && sec.TryGet(key, out _);
             if (defines) current = parsed.GetValue(section, key);
-            layers.Add(new RuleLayerEntry(kind, normalized, before, current, defines));
+            layers.Add(new RuleLayerEntry(kind, normalized, before, current, remapped || defines));
         }
 
         if (!string.IsNullOrWhiteSpace(activeMap.ExtraIniName))
@@ -246,16 +246,14 @@ public sealed class MatchRuleFiles
             }
 
             var parsed = IniDocument.LoadFile(fullPath);
-            SpawnMapPreprocessor.MapCodeApplier.StripDirectives(parsed, optionMode, out var includeIni);
+            string? before = current;
+            bool remapped = SpawnMapPreprocessor.MapCodeApplier.TraceDirectives(parsed, section, ref current, optionMode, out var includeIni);
             hasDialogSection |= parsed.ContainsSection(Dialog);
             bool defines = section.Length > 0 && key.Length > 0 &&
                            parsed.GetSection(section) is { } sec && sec.TryGet(key, out _);
-            if (defines)
-            {
-                string? before = current;
-                current = parsed.GetValue(section, key);
+            if (defines) current = parsed.GetValue(section, key);
+            if (remapped || defines)
                 optionEntries.Add(new RuleLayerEntry(RuleLayerKind.Options, normalized, before, current, DefinesKey: true));
-            }
             if (!string.IsNullOrWhiteSpace(includeIni))
                 ApplyOptionFile(includeIni, reportMissing: true, optionMode: null);
         }
@@ -287,7 +285,8 @@ public sealed class MatchRuleFiles
                         string p = SafePath(root, Path.Combine(folder, relOpt));
                         if (!File.Exists(p)) continue;
                         var doc = IniDocument.LoadFile(p);
-                        SpawnMapPreprocessor.MapCodeApplier.StripDirectives(doc, modeId, out var inc);
+                        string? unused = null;
+                        SpawnMapPreprocessor.MapCodeApplier.TraceDirectives(doc, "", ref unused, modeId, out var inc);
                         if (doc.ContainsSection(Dialog)) { laterAddsDialog = true; break; }
                         if (!string.IsNullOrWhiteSpace(inc))
                         {
@@ -354,7 +353,8 @@ public sealed class MatchRuleFiles
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var mapForcedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(root) && !string.IsNullOrWhiteSpace(map.Id))
+        string mapLookupKey = !string.IsNullOrWhiteSpace(map.CatalogKey) ? map.CatalogKey : map.Id;
+        if (!string.IsNullOrWhiteSpace(root) && !string.IsNullOrWhiteSpace(mapLookupKey))
         {
             try
             {
@@ -363,7 +363,8 @@ public sealed class MatchRuleFiles
                 if (File.Exists(catalogPath))
                 {
                     var catalog = IniDocument.LoadFile(catalogPath);
-                    foreach (string secName in catalog.GetValue(map.Id, "ForcedOptions")
+                    var mapSec = catalog.GetSection(mapLookupKey) ?? catalog.GetSection(mapLookupKey.Replace('\\', '/'));
+                    foreach (string secName in (mapSec?.Get("ForcedOptions") ?? "")
                                  .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                     {
                         if (catalog.GetSection(secName) is { } sec)

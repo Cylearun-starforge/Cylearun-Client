@@ -202,7 +202,7 @@ IsCoopMission=true
 EnemyHouse0=0,11,4
 EnemyHouse1=0,11,5
 EnemyHouse2=0,11,6
-DisallowedPlayerSides=0
+DisallowedPlayerSides=0,1,2,3,4
 DisallowedPlayerColors=5
 ForcedOptions=DisableNavalForcedOptions");
         const string fourStarts = "[Header]\nNumberStartingPoints=4\nWaypoint1=15,25\nWaypoint2=35,45\nWaypoint3=55,65\nWaypoint4=75,85";

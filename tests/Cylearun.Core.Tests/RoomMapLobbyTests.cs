@@ -1798,4 +1798,150 @@ EnemyHouse0=0,11,4");
             guestDir.Delete(true);
         }
     }
+
+    [TestMethod]
+    public async Task EightSeatLongCustomFactionsFitSingleIrcPacketAndSingleAllowedSideCoopNormalizesJoinersBeforeReady()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "coop-8p-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            string[] eightLongSides =
+            {
+                "甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉",
+                "乾坤屯蒙需讼师比小畜履泰否同人大有谦豫随",
+                "蛊临观噬嗑贲剥复无妄大畜颐大过坎离咸恒遁",
+                "大壮晋明夷家人睽蹇解损益夬姤萃升困井革鼎",
+                "震艮渐归妹丰旅巽兑涣节中孚小过既济未济天",
+                "地玄黄宇宙洪荒日月盈昃辰宿列张寒来暑往秋",
+                "收冬藏闰余成岁律吕调阳云腾致雨露结为霜金",
+                "生丽水玉出昆冈剑号巨阙珠称夜光果珍李柰菜"
+            };
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Resources"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "INI", "Game Options"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "Maps", "Survival"));
+            File.WriteAllText(Path.Combine(dir.FullName, "ruleslc.ini"), "[General]");
+            File.WriteAllText(Path.Combine(dir.FullName, "Resources", "GameOptions.ini"),
+                "[General]\r\nSides=" + string.Join(",", eightLongSides) +
+                "\r\nInternalSideIndices=10,11,12,13,14,15,16,17\r\n[RandomSelectors]\r\n" +
+                "远征联军第一机动集群随机战术序列=0,1\r\n" +
+                "[MPColors]\r\n" +
+                string.Join("\r\n", Enumerable.Range(0, 8).Select(i => $"色{i}={10 * i},{20 * i},{30 * i},{20 + i}")));
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "Game Options", "NavalCombat.ini"), "[GAYARD]\r\nTechLevel=11\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "Game Options", "NoSpawnPreview.ini"), "[General]\r\nSpy=1\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Survival\SoleSide
+2=Maps\Survival\EightWide
+[Survival]
+UIName=绝境逢生
+[Maps\Survival\SoleSide]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=4
+IsCoopMission=true
+DisallowedPlayerSides=0,1,2,3,4,5,6
+EnemyHouse0=0,20,4
+[Maps\Survival\EightWide]
+GameModes=Survival
+MinPlayers=1
+MaxPlayers=8
+IsCoopMission=true");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Survival", "SoleSide.map"),
+                "[Header]\r\nNumberStartingPoints=4\r\nWaypoint1=20,30\r\nWaypoint2=60,90\r\nWaypoint3=80,50\r\nWaypoint4=40,70\r\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "Maps", "Survival", "EightWide.map"),
+                "[Header]\r\nNumberStartingPoints=8\r\n" +
+                string.Join("\r\n", Enumerable.Range(1, 8).Select(i => $"Waypoint{i}={10 * i},{15 * i}")));
+
+            var maps = new MapCatalogService().LoadSkirmishMaps(dir.FullName);
+            var soleSideMap = maps.Single(m => m.Id == "SoleSide");
+            var eightWideMap = maps.Single(m => m.Id == "EightWide");
+            string soleSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(soleSideMap.FilePath))).ToLowerInvariant();
+            string eightSha1 = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(File.ReadAllBytes(eightWideMap.FilePath))).ToLowerInvariant();
+
+            using var guestOut = new StreamReader(_receiver.GetStream(), Encoding.UTF8, false, 1024, leaveOpen: true);
+            await _guest.RefreshReadinessMapsAsync(dir.FullName, maps);
+            _host.LocalMap = _guest.LocalMap = eightWideMap;
+
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await ReadNotice("GAME");
+            _guest.IsLightCone = _host.IsLightCone = true;
+            var refresh = _guest.RefreshTunnelsAsync(ct: Token);
+            var packet = await _relay.ReceiveAsync(Token);
+            await _relay.SendAsync(packet.Buffer.AsMemory(0, 12), packet.RemoteEndPoint, Token);
+            await refresh;
+
+            var eightOpts = new GameMatchOptions { GameMode = "Survival", NavalCombat = true };
+            eightOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, eightWideMap, eightOpts, network: true).Hash;
+            await _host.CreateRoomAsync("EightCustom", 8, null, _guest.Tunnels.Single(),
+                eightWideMap.DisplayName, eightSha1, eightOpts, Token);
+            await ReadNotice("GAME");
+            var channel = _host.ActiveRoom!.Room.ChannelName;
+            await _guest.JoinRoomAsync(_host.ActiveRoom.Room, ct: Token);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {channel} :@Alice Bob\r\n:server 366 Alice {channel} :End\r\n"), Token);
+            await DeliverState(await ReadNotice("LCMP"));
+
+            // #224: 8 seats with 8 distinct 20-char nonrepeating CJK custom sides/selectors & colors 20..27 fit <= 510 IRC bytes!
+            var eightRoster = Enumerable.Range(0, 8).Select(i => new PlayerSlot
+            {
+                State = i < 2 ? SlotState.Human : SlotState.Bot,
+                Username = i == 0 ? "Alice" : (i == 1 ? "Bob" : ""),
+                IsHost = i == 0,
+                FactionId = i == 1 ? "selector:远征联军第一机动集群随机战术序列" : eightLongSides[i],
+                ColorIndex = 20 + i,
+                SpawnLocation = i + 1,
+                Clan = new string('团', 20),
+                Title = new string('勋', 20)
+            }).ToArray();
+            await _host.BroadcastRoomStateAsync(eightRoster, eightWideMap.DisplayName, eightOpts, eightSha1);
+            var eightWire = await ReadNotice("LCMP");
+            Assert.IsTrue(Encoding.UTF8.GetByteCount(eightWire) <= 510, $"Wire bytes: {Encoding.UTF8.GetByteCount(eightWire)}");
+            Assert.IsNotNull(DecodeState(eightWire).Packed);
+            var unpackedEight = await DeliverState(eightWire);
+            Assert.AreEqual(eightLongSides[0], unpackedEight.Slots[0].FactionId);
+            Assert.AreEqual("selector:远征联军第一机动集群随机战术序列", unpackedEight.Slots[1].FactionId);
+            Assert.AreEqual(eightLongSides[7], unpackedEight.Slots[7].FactionId);
+            Assert.AreEqual(27, unpackedEight.Slots[7].ColorIndex);
+
+            // #223: Switch to SoleSide (only side 7 allowed) and simulate fresh join -> normalized to sole side before Ready!
+            await _guest.LeaveActiveRoomAsync(Token);
+            await _host.LeaveActiveRoomAsync(Token);
+            await ReadNotice("GAME");
+            _host.LocalMap = _guest.LocalMap = soleSideMap;
+            var soleOpts = new GameMatchOptions { GameMode = "Survival", NavalCombat = true };
+            soleOpts.RuleHash = MatchRuleFiles.Load(dir.FullName, soleSideMap, soleOpts, network: true).Hash;
+            await _host.CreateRoomAsync("SoleCoop", 4, null, _guest.Tunnels.Single(),
+                soleSideMap.DisplayName, soleSha1, soleOpts, Token);
+            await ReadNotice("GAME");
+            var soleChan = _host.ActiveRoom!.Room.ChannelName;
+            await _guest.JoinRoomAsync(_host.ActiveRoom.Room, ct: Token);
+            await _sender.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                $":server 353 Alice = {soleChan} :@Alice Bob\r\n:server 366 Alice {soleChan} :End\r\n"), Token);
+            var soleJoinSnap = await DeliverState(await ReadNotice("LCMP"));
+
+            // Both Alice and Bob are normalized to sole allowed side 7 immediately on join!
+            Assert.AreEqual(eightLongSides[7], soleJoinSnap.Slots.Single(s => s.Username == "Alice").FactionId);
+            Assert.AreEqual(eightLongSides[7], soleJoinSnap.Slots.Single(s => s.Username == "Bob").FactionId);
+
+            // Guest color-only edit succeeds using normalized sole side, and Ready -> Host launch succeeds!
+            await _guest.RequestPlayerOptionsAsync(new PlayerSlot
+            {
+                State = SlotState.Human, Username = "Bob", FactionId = eightLongSides[7],
+                ColorIndex = 25, SpawnLocation = 2, Team = PlayerTeam.None
+            });
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCOPT"));
+            await DeliverState(await ReadNotice("LCMP"));
+            await _guest.ToggleReadyAsync();
+            await RelayGuestNotice(await ReadGuestNotice(guestOut, "LCREADY 1"));
+
+            var soleLaunchTask = _host.LaunchHostedMatchAsync(_host.ActiveRoom!.Slots, soleOpts, soleSideMap, randomSeed: 99, ct: Token);
+            await ReadNotice("LCMP");
+            await ReadNotice("STARTV3");
+            await soleLaunchTask;
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
 }
