@@ -161,15 +161,33 @@ public sealed class SettingsService
         return IsLightCone(gameDirectory) ||
                File.Exists(Path.Combine(gameDirectory, "rulescy.ini")) ||
                File.Exists(Path.Combine(gameDirectory, "artcy.ini")) ||
-               File.Exists(Path.Combine(gameDirectory, "INI", "CylearunMaps.ini"));
+               File.Exists(Path.Combine(gameDirectory, "INI", "CylearunMaps.ini")) ||
+               HasCyData(gameDirectory);
+    }
+
+    internal static bool HasCyData(string root)
+    {
+        var bin = Path.Combine(root, "Bin");
+        try { return Directory.Exists(bin) && Directory.EnumerateFiles(bin, "CyData*.mix").Any(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     public static bool IsLightCone(string gameDirectory)
     {
         if (string.IsNullOrWhiteSpace(gameDirectory)) return false;
+        // Packed installations can omit every loose rules/art/AI file.
+        if (File.Exists(Path.Combine(gameDirectory, "Bin", "LcData01.mix")))
+        {
+            // A CY install may retain the LC archive after changing editions.
+            bool onlyCyRuntime = File.Exists(Path.Combine(gameDirectory, "Ladder.dll")) &&
+                                 !File.Exists(Path.Combine(gameDirectory, "PatcherLoader.dll")) &&
+                                 !File.Exists(Path.Combine(gameDirectory, "DynamicPatcher.dll"));
+            return !onlyCyRuntime || !HasCyData(gameDirectory);
+        }
+        if (HasCyData(gameDirectory)) return false;
         if (File.Exists(Path.Combine(gameDirectory, "ruleslc.ini"))) return true;
         if (File.Exists(Path.Combine(gameDirectory, "rulescy.ini"))) return false;
-        // Still identify a partial install so preflight can name the missing LC rules.
+        // Still recognize incomplete development installs without the base archive.
         return File.Exists(Path.Combine(gameDirectory, "artlc.ini")) ||
                File.Exists(Path.Combine(gameDirectory, "INI", "LightConeMaps.ini"));
     }

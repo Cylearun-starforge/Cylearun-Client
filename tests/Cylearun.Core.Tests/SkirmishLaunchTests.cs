@@ -178,6 +178,17 @@ public sealed class SkirmishLaunchTests
     }
 
     [TestMethod]
+    public void StaleLcArchiveDoesNotRedirectACyInstallationToLcPreferences()
+    {
+        InstallBundle();
+        File.Delete(InGame("rulescy.ini"));
+        File.Delete(InGame("artcy.ini"));
+        File.WriteAllText(InGame("Bin/LcData01.mix"), "left over");
+        _launcher.ValidateMatch(Settings, ReadMap()!);
+        Assert.AreEqual(InGame("RA2CY.ini"), YrGameLauncherService.ModSettingsPath(_root));
+    }
+
+    [TestMethod]
     public void LightConeDoesNotTreatOtherArchivesAsTheBaseDataFile()
     {
         InstallBundle(lightCone: true);
@@ -188,9 +199,39 @@ public sealed class SkirmishLaunchTests
     }
 
     [DataTestMethod]
-    [DataRow("ruleslc.ini")]
-    [DataRow("artlc.ini")]
-    [DataRow("ailc.ini")]
+    [DataRow(true, "RA2LC.ini")]
+    [DataRow(false, "RA2CY.ini")]
+    public void PackedModPreflightNeedsNoLooseRulesOrExistingPreferences(bool lc, string profile)
+    {
+        InstallBundle(lc);
+        string[] loose = lc ? new[] { "ruleslc.ini", "artlc.ini", "ailc.ini" }
+                            : new[] { "rulescy.ini", "artcy.ini" };
+        foreach (string file in loose) File.Delete(InGame(file));
+        _launcher.ValidateMatch(Settings, ReadMap()!);
+        Assert.IsTrue(SettingsService.IsCylearunMod(_root));
+        Assert.AreEqual(lc, SettingsService.IsLightCone(_root));
+        Assert.AreEqual(InGame(profile), YrGameLauncherService.ModSettingsPath(_root));
+        Assert.IsFalse(File.Exists(InGame(profile)));
+        foreach (string file in loose) Assert.IsFalse(File.Exists(InGame(file)));
+    }
+
+    [DataTestMethod]
+    [DataRow("RequiredFiles", "Bin/LcData01.mix, Bin/LcData02.mix", "LcData02.mix")]
+    [DataRow("ForbiddenFiles", "other.ini, ruleslc.ini", "ruleslc.ini")]
+    public void PreflightHonorsExplicitXnaFileListsWithoutChangingTheBundle(string key, string list, string missingOrForbidden)
+    {
+        InstallBundle(true);
+        File.WriteAllText(InGame("Resources/ClientDefinitions.ini"), $"[Settings]\n{key}={list}\n");
+        var error = Assert.ThrowsException<InvalidOperationException>(() => _launcher.ValidateMatch(Settings, ReadMap()!));
+        StringAssert.Contains(error.Message, missingOrForbidden);
+        Assert.AreEqual("fixture", File.ReadAllText(InGame("ruleslc.ini")));
+        Assert.IsFalse(File.Exists(InGame("spawn.ini")));
+        File.WriteAllText(InGame("Resources/ClientDefinitions.ini"),
+            "[Settings]\nRequiredFiles=Bin/LcData01.mix, ,\nForbiddenFiles=other.ini\n");
+        _launcher.ValidateMatch(Settings, ReadMap()!);
+    }
+
+    [DataTestMethod]
     [DataRow("Bin/LcData01.mix")]
     [DataRow("PatcherLoader.dll")]
     [DataRow("DynamicPatcher.dll")]
@@ -223,8 +264,6 @@ public sealed class SkirmishLaunchTests
     [DataRow("cncnet5.dll")]
     [DataRow("rename.dll")]
     [DataRow("Ladder.dll")]
-    [DataRow("rulescy.ini")]
-    [DataRow("artcy.ini")]
     [DataRow("ra2.mix")]
     [DataRow("ra2md.mix")]
     [DataRow("Bin/CyData100.mix")]

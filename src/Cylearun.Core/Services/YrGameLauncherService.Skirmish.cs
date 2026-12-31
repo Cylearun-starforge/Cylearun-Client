@@ -154,15 +154,27 @@ public sealed partial class YrGameLauncherService
         var mod = lightCone
             ? new[]
             {
-                "ruleslc.ini", "artlc.ini", "ailc.ini", "PatcherLoader.dll", "DynamicPatcher.dll",
+                "PatcherLoader.dll", "DynamicPatcher.dll",
                 "DynamicPatcher/Projects/Projects.sln", "DynamicPatcher/compiler.config.json", "Bin/LcData01.mix"
             }
-            : new[] { "Ladder.dll", "rulescy.ini", "artcy.ini" };
+            : new[] { "Ladder.dll" };
         foreach (var file in required.Concat(mod))
             if (!File.Exists(Path.Combine(root, file)))
                 throw new FileNotFoundException($"缺少游戏文件 {file}，请检查整合包。");
-        string data = Path.Combine(root, "Bin");
-        if (!lightCone && (!Directory.Exists(data) || !Directory.EnumerateFiles(data, "CyData*.mix").Any()))
+        if (!lightCone && !SettingsService.HasCyData(root))
             throw new FileNotFoundException("缺少游戏资源 CyData，请检查整合包。");
+
+        // XNA checks external files declared by the mod. Rules inside MIX are resolved by the engine.
+        const string definitions = "Resources/ClientDefinitions.ini";
+        if (!File.Exists(Path.Combine(root, definitions))) return;
+        var config = IniDocument.LoadFile(GamePathGuard.ResolveSafeChildPath(root, definitions));
+        string[] Files(string key) => config.GetValue("Settings", key)
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        foreach (string file in Files("RequiredFiles"))
+            if (!File.Exists(GamePathGuard.ResolveSafeChildPath(root, file)))
+                throw new InvalidOperationException($"缺少整合包指定的文件 {file}，请检查游戏本体。");
+        foreach (string file in Files("ForbiddenFiles"))
+            if (File.Exists(GamePathGuard.ResolveSafeChildPath(root, file)))
+                throw new InvalidOperationException($"检测到整合包禁止的文件 {file}，请检查游戏本体。");
     }
 }
