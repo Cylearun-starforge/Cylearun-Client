@@ -86,6 +86,13 @@ public sealed class IniDocument
 
     public bool ContainsSection(string name) => _sectionLookup.ContainsKey(name.Trim());
 
+    internal bool RemoveSection(string name)
+    {
+        if (!_sectionLookup.Remove(name.Trim(), out var existing)) return false;
+        _sections.Remove(existing);
+        return true;
+    }
+
     public void SetValue(string section, string key, string value) =>
         GetOrAddSection(section).Set(key, value);
 

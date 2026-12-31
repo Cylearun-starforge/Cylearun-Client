@@ -18,10 +18,12 @@ public sealed class GameMapInfo
     public string Id { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
     internal string CatalogDescription { get; init; } = "";
+    public string CatalogKey { get; init; } = "";
     public string FilePath { get; init; } = string.Empty;
     internal bool IsIndexedBattleMap { get; init; }
     internal bool IsPreviewOnly { get; init; }
     internal bool IsLightCone { get; init; }
+    internal GameOptionsCatalog? GameOptions { get; init; }
     internal long SourceLength { get; init; }
     internal byte[] SourceSha256 { get; init; } = Array.Empty<byte>();
     internal byte[]? AuthoredTitleSha256 { get; init; }
@@ -53,12 +55,16 @@ public sealed class GameMapInfo
     public bool IsOfficial { get; init; } = true;
     public string SourceTag { get; init; } = "官方战区";
     public string CustomSkirmishWarning { get; init; } = string.Empty;
+    public string ExtraIniName { get; init; } = string.Empty;
     public IReadOnlyList<string> CatalogModes { get; init; } = new[] { "标准对决-传统" };
     public IReadOnlyList<string> Modes { get; init; } = new[] { "标准对战[传统]" };
     public bool DisableNavalCombat { get; init; }
     public IReadOnlyList<GameModeDefinition> ModeDefinitions { get; init; } = Array.Empty<GameModeDefinition>();
-    public GameModeDefinition? GetMode(string mode) =>
-        ModeDefinitions.FirstOrDefault(entry => entry.Id == GameModeCatalog.CatalogId(mode));
+    public GameModeDefinition? GetMode(string mode)
+    {
+        var id = GameModeCatalog.CatalogId(mode);
+        return ModeDefinitions.FirstOrDefault(entry => string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
+    }
     public GameMatchOptions ApplyForcedOptions(GameMatchOptions options, bool network)
     {
         var effective = options.Copy();

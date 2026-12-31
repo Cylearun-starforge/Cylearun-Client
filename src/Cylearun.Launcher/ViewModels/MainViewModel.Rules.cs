@@ -67,13 +67,14 @@ public sealed partial class MainViewModel
     public bool CanEditRules => !IsInMultiplayerRoom || (IsRoomHost && RoomIdle);
     public bool CanEditRoomSeats => IsRoomHost ? RoomIdle :
         (ActiveRoomSession is { MatchOptions: not null, HasPendingSeat: false } && !IsRoomReady);
-    public bool AllowTeams => SelectedMap?.GetMode(MatchOptions.GameMode)?.ForceNoTeams != true;
+    private GameModeDefinition? ActiveModeDefinition => SelectedMap?.GetMode(MatchOptions.GameMode);
+    public bool AllowTeams => ActiveModeDefinition?.ForceNoTeams != true && ActiveModeDefinition?.IsCoop != true;
     // The bound values reflect the active mode. Keep the player's own choices for switching back.
     private GameMatchOptions DisplayedRules => SelectedMap?.ApplyForcedOptions(MatchOptions, IsInMultiplayerRoom) ?? MatchOptions;
-    private bool IsForced(string key) => SelectedMap?.GetMode(MatchOptions.GameMode)?.ForcedOptions.ContainsKey(key) == true;
+    private bool IsForced(string key) => ActiveModeDefinition?.ForcedOptions.ContainsKey(key) == true;
     public bool AllowAllianceChanges => !IsForced("chkIngameAllying");
     public bool AllowNavalChanges => SelectedMap?.DisableNavalCombat != true && !IsForced("chkNavalCombat");
-    public string RuleNotice => !AllowTeams || !AllowNavalChanges || SelectedMap?.GetMode(MatchOptions.GameMode)?.ForcedOptions.Count > 0 ? "当前模式或地图已锁定部分规则" :
+    public string RuleNotice => !AllowTeams || !AllowNavalChanges || ActiveModeDefinition?.HumanPlayersOnly == true || ActiveModeDefinition?.ForcedOptions.Count > 0 ? "当前模式或地图已锁定部分规则" :
         IsInMultiplayerRoom && !IsRoomHost ? "规则由房主设置，变更后请重新准备" : "游戏规则";
     private static readonly ChoiceOption<int>[] NetworkSpeeds =
     {
@@ -196,9 +197,30 @@ public sealed partial class MainViewModel
 
     private void RefreshRules()
     {
+        var modeDef = ActiveModeDefinition;
+        if (!IsInMultiplayerRoom && modeDef?.HumanPlayersOnly == true)
+        {
+            for (int i = SkirmishSlots.Count - 1; i >= 0; i--)
+            {
+                if (!SkirmishSlots[i].IsBot) continue;
+                if (i >= 2) SkirmishSlots.RemoveAt(i);
+                else SkirmishSlots[i].State = SlotState.Empty;
+            }
+        }
+        else if (IsInMultiplayerRoom && IsRoomHost && RoomIdle && modeDef?.HumanPlayersOnly == true)
+        {
+            foreach (var s in RoomSlots)
+                if (s.IsBot) s.State = SlotState.Empty;
+        }
+        bool canAutoReassign = !IsInMultiplayerRoom;
         foreach (var slot in IsInMultiplayerRoom ? RoomSlots : SkirmishSlots)
+        {
             slot.TeamsAllowed = AllowTeams;
+            slot.ApplyModeRestrictions(GameOptions, modeDef, allowAutoReassign: canAutoReassign);
+        }
+        NotifyRandomSelectorBindings();
         RefreshSeatLimits();
+        CommandManager.InvalidateRequerySuggested();
         foreach (var key in new[]
         {
             nameof(MatchOptions), nameof(CurrentModeHint), nameof(AllowAllianceChanges), nameof(AllowNavalChanges), nameof(RuleNotice),

@@ -24,7 +24,8 @@ public sealed partial class MainViewModel
 
     private string? SkirmishCapacityWarning(GameMapInfo map, bool choosingMap = false)
     {
-        int players = SkirmishSlots.Count(s => s.IsOccupied && s.Model.FactionId != "observer");
+        bool humanOnly = map.GetMode(choosingMap ? BrowserMode : OptGameMode)?.HumanPlayersOnly == true;
+        int players = SkirmishSlots.Count(s => s.IsOccupied && (!humanOnly || s.IsHuman) && s.Model.FactionId != "observer");
         if (players <= map.MaxPlayers) return null;
         string action = choosingMap ? "返回房间移除" : "移除";
         return $"「{map.DisplayName}」最多支持 {map.MaxPlayers} 人，当前有 {players} 人。" +

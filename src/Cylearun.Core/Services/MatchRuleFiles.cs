@@ -10,10 +10,8 @@ public sealed class MatchRuleFiles
 {
     private const string Dialog = "MultiplayerDialogSettings";
     private readonly IniDocument overlay = new();
+    private readonly SpawnMapPreprocessor.MapCodeApplier mapCode = new();
     private bool keepDialogOnlyIfPresent;
-#if DEBUG || DEVELOPER
-    private bool dialogForcedByDiagnosticOverlay;
-#endif
     public string Hash { get; private set; } = "";
     private MatchRuleFiles() { }
 
@@ -32,15 +30,18 @@ public sealed class MatchRuleFiles
         var rules = new MatchRuleFiles();
         var ini = rules.overlay;
         const string folder = "INI/Game Options";
-        void Require(string name) => rules.Merge(SafePath(root, Path.Combine(folder, name)));
-        void Optional(string relative)
-        {
-            var path = SafePath(root, relative);
-            if (File.Exists(path)) rules.Merge(path);
-        }
         var mode = GameModeCatalog.CatalogId(options.GameMode);
         if (!map.SupportsMode(mode)) throw new InvalidOperationException("该地图不支持当前模式，请重新选图。");
+        void Require(string name) => rules.Merge(SafePath(root, Path.Combine(folder, name)), optionMode: mode, root: root);
+        void Optional(string relative, string? optionMode = null, bool executeDirectives = true)
+        {
+            var path = SafePath(root, relative);
+            if (File.Exists(path))
+                rules.Merge(path, allowEmpty: true, optionMode: optionMode, root: root, executeDirectives: executeDirectives);
+        }
         const string codes = "INI/Map Code";
+        if (!string.IsNullOrWhiteSpace(map.ExtraIniName))
+            Optional(Path.Combine(codes, map.ExtraIniName), executeDirectives: false);
         var definition = map.GetMode(mode);
         if (definition != null)
         {
@@ -58,7 +59,7 @@ public sealed class MatchRuleFiles
         {
             ini.SetValue(Dialog, "AllyChangeAllowed", "yes");
             ini.SetValue(Dialog, "AlliesAllowed", "yes");
-            Optional(Path.Combine(folder, map.IsLightCone ? "AlliesAllowed.ini" : "Allies Allowed.ini"));
+            Optional(Path.Combine(folder, map.IsLightCone ? "AlliesAllowed.ini" : "Allies Allowed.ini"), optionMode: mode);
         }
         else
         {
@@ -69,7 +70,7 @@ public sealed class MatchRuleFiles
         foreach (var (relative, required) in EnumerateOptionFiles(map, options))
         {
             if (required) Require(relative);
-            else Optional(Path.Combine(folder, relative));
+            else Optional(Path.Combine(folder, relative), optionMode: mode);
         }
 #if DEBUG || DEVELOPER
         if (diagnosticOverlays is { Count: > 0 })
@@ -78,7 +79,8 @@ public sealed class MatchRuleFiles
                 rules.MergeDiagnosticOverlay(SafePath(root, relative), network);
         }
 #endif
-        rules.Hash = rules.Fingerprint(definition, options);
+        var effectiveGameOptions = map.GameOptions ?? FactionCatalog.Load(root, map.IsLightCone);
+        rules.Hash = rules.Fingerprint(definition, options, effectiveGameOptions);
         if (network && options.RuleHash.Length != 0 && !string.Equals(rules.Hash, options.RuleHash, StringComparison.Ordinal))
             throw new InvalidOperationException("本机规则文件与房间不一致，请核对游戏版本后重新准备。");
         return rules;
@@ -109,6 +111,7 @@ public sealed class MatchRuleFiles
             };
             yield return (Path.Combine("Time Light", name), true);
         }
+        else yield return (Path.Combine("Time Light", "Default.ini"), false);
     }
 
 #if DEBUG || DEVELOPER
@@ -160,7 +163,7 @@ public sealed class MatchRuleFiles
         const string codes = @"INI\Map Code";
         const string folder = @"INI\Game Options";
 
-        void InspectIniLayer(RuleLayerKind kind, string relativePath)
+        void InspectIniLayer(RuleLayerKind kind, string relativePath, bool executeDirectives = true)
         {
             string normalized = relativePath.Replace('/', '\\');
             string fullPath;
@@ -184,13 +187,18 @@ public sealed class MatchRuleFiles
                     DefinesKey: false, RejectionReason: "联机房间拒绝 [#include]"));
                 return;
             }
-            hasDialogSection |= parsed.ContainsSection(Dialog);
             string? before = current;
+            bool remapped = executeDirectives &&
+                SpawnMapPreprocessor.MapCodeApplier.TraceDirectives(parsed, section, ref current, optionMode: null, out _);
+            hasDialogSection |= parsed.ContainsSection(Dialog);
             bool defines = section.Length > 0 && key.Length > 0 &&
                            parsed.GetSection(section) is { } sec && sec.TryGet(key, out _);
             if (defines) current = parsed.GetValue(section, key);
-            layers.Add(new RuleLayerEntry(kind, normalized, before, current, defines));
+            layers.Add(new RuleLayerEntry(kind, normalized, before, current, remapped || defines));
         }
+
+        if (!string.IsNullOrWhiteSpace(activeMap.ExtraIniName))
+            InspectIniLayer(RuleLayerKind.Map, Path.Combine(codes, activeMap.ExtraIniName), executeDirectives: false);
 
         if (definition != null)
             InspectIniLayer(RuleLayerKind.Mode, ResolveModeIniRelativePath(codes, definition));
@@ -218,35 +226,36 @@ public sealed class MatchRuleFiles
             optionEntries.Add(new RuleLayerEntry(RuleLayerKind.Options, label, before, current, DefinesKey: true));
         }
 
-        void ApplyOptionFile(string relativePath, bool required)
+        void ApplyOptionFile(string relativePath, bool reportMissing, string? optionMode)
         {
             string normalized = relativePath.Replace('/', '\\');
             string fullPath;
             try { fullPath = SafePath(root, relativePath); }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
             {
-                if (required)
+                if (reportMissing)
                     optionEntries.Add(new RuleLayerEntry(RuleLayerKind.Options, normalized, current, current, DefinesKey: false, FileMissing: true));
                 return;
             }
 
             if (!File.Exists(fullPath))
             {
-                if (required)
+                if (reportMissing)
                     optionEntries.Add(new RuleLayerEntry(RuleLayerKind.Options, normalized, current, current, DefinesKey: false, FileMissing: true));
                 return;
             }
 
             var parsed = IniDocument.LoadFile(fullPath);
+            string? before = current;
+            bool remapped = SpawnMapPreprocessor.MapCodeApplier.TraceDirectives(parsed, section, ref current, optionMode, out var includeIni);
             hasDialogSection |= parsed.ContainsSection(Dialog);
             bool defines = section.Length > 0 && key.Length > 0 &&
                            parsed.GetSection(section) is { } sec && sec.TryGet(key, out _);
-            if (defines)
-            {
-                string? before = current;
-                current = parsed.GetValue(section, key);
+            if (defines) current = parsed.GetValue(section, key);
+            if (remapped || defines)
                 optionEntries.Add(new RuleLayerEntry(RuleLayerKind.Options, normalized, before, current, DefinesKey: true));
-            }
+            if (!string.IsNullOrWhiteSpace(includeIni))
+                ApplyOptionFile(includeIni, reportMissing: true, optionMode: null);
         }
 
         if (!network && (activeMap.IsIndexedBattleMap || !activeMap.IsOfficial) && !string.IsNullOrWhiteSpace(activeMap.FilePath))
@@ -261,25 +270,50 @@ public sealed class MatchRuleFiles
             hasDialogSection = true;
             ApplyInlineOption("游戏内结盟 (AllyInGame=true)", Dialog, "AllyChangeAllowed", "yes");
             ApplyInlineOption("游戏内结盟 (AllyInGame=true)", Dialog, "AlliesAllowed", "yes");
-            ApplyOptionFile(Path.Combine(folder, activeMap.IsLightCone ? "AlliesAllowed.ini" : "Allies Allowed.ini"), required: false);
+            ApplyOptionFile(Path.Combine(folder, activeMap.IsLightCone ? "AlliesAllowed.ini" : "Allies Allowed.ini"), reportMissing: false, optionMode: modeId);
         }
         else
         {
             bool keepOnlyIfPresent = definition?.ForcedOptions.ContainsKey("chkIngameAllying") != true && !hasDialogSection;
-            bool overlayAddsDialog = false;
-            if (keepOnlyIfPresent && diagnosticOverlays is { Count: > 0 })
+            bool laterAddsDialog = false;
+            if (keepOnlyIfPresent)
+            {
+                foreach (var (relOpt, _) in EnumerateOptionFiles(activeMap, effective))
+                {
+                    try
+                    {
+                        string p = SafePath(root, Path.Combine(folder, relOpt));
+                        if (!File.Exists(p)) continue;
+                        var doc = IniDocument.LoadFile(p);
+                        string? unused = null;
+                        SpawnMapPreprocessor.MapCodeApplier.TraceDirectives(doc, "", ref unused, modeId, out var inc);
+                        if (doc.ContainsSection(Dialog)) { laterAddsDialog = true; break; }
+                        if (!string.IsNullOrWhiteSpace(inc))
+                        {
+                            string incPath = SafePath(root, inc);
+                            if (File.Exists(incPath) && IniDocument.LoadFile(incPath).ContainsSection(Dialog))
+                            {
+                                laterAddsDialog = true;
+                                break;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            if (keepOnlyIfPresent && !laterAddsDialog && diagnosticOverlays is { Count: > 0 })
             {
                 foreach (string rel in diagnosticOverlays)
                 {
                     try
                     {
                         string p = SafePath(root, rel);
-                        if (File.Exists(p) && IniDocument.LoadFile(p).ContainsSection(Dialog)) { overlayAddsDialog = true; break; }
+                        if (File.Exists(p) && IniDocument.LoadFile(p).ContainsSection(Dialog)) { laterAddsDialog = true; break; }
                     }
                     catch { }
                 }
             }
-            if (!keepOnlyIfPresent || overlayAddsDialog)
+            if (!keepOnlyIfPresent || laterAddsDialog)
             {
                 ApplyInlineOption("禁止结盟 (AllyInGame=false)", Dialog, "AllyChangeAllowed", "no");
                 ApplyInlineOption("禁止结盟 (AllyInGame=false)", Dialog, "AlliesAllowed", "no");
@@ -287,7 +321,7 @@ public sealed class MatchRuleFiles
         }
 
         foreach (var (relative, required) in EnumerateOptionFiles(activeMap, effective))
-            ApplyOptionFile(Path.Combine(folder, relative), required);
+            ApplyOptionFile(Path.Combine(folder, relative), required, optionMode: modeId);
 
         if (optionEntries.Count == 0)
             layers.Add(new RuleLayerEntry(RuleLayerKind.Options, "对局规则选项", optionsStart, current, DefinesKey: false));
@@ -297,7 +331,7 @@ public sealed class MatchRuleFiles
         if (diagnosticOverlays is { Count: > 0 })
         {
             foreach (string rel in diagnosticOverlays)
-                InspectIniLayer(RuleLayerKind.DebugOverlay, rel);
+                InspectIniLayer(RuleLayerKind.DebugOverlay, rel, executeDirectives: false);
         }
         else
         {
@@ -319,7 +353,8 @@ public sealed class MatchRuleFiles
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var mapForcedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(root) && !string.IsNullOrWhiteSpace(map.Id))
+        string mapLookupKey = !string.IsNullOrWhiteSpace(map.CatalogKey) ? map.CatalogKey : map.Id;
+        if (!string.IsNullOrWhiteSpace(root) && !string.IsNullOrWhiteSpace(mapLookupKey))
         {
             try
             {
@@ -328,7 +363,8 @@ public sealed class MatchRuleFiles
                 if (File.Exists(catalogPath))
                 {
                     var catalog = IniDocument.LoadFile(catalogPath);
-                    foreach (string secName in catalog.GetValue(map.Id, "ForcedOptions")
+                    var mapSec = catalog.GetSection(mapLookupKey) ?? catalog.GetSection(mapLookupKey.Replace('\\', '/'));
+                    foreach (string secName in (mapSec?.Get("ForcedOptions") ?? "")
                                  .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                     {
                         if (catalog.GetSection(secName) is { } sec)
@@ -366,11 +402,8 @@ public sealed class MatchRuleFiles
             throw new InvalidOperationException($"联机房间不支持挂载含 [#include] 的调试规则文件 {Path.GetFileName(path)}。");
         if (parsed.Sections.Count == 0) return;
         if (keepDialogOnlyIfPresent && parsed.ContainsSection(Dialog))
-        {
             keepDialogOnlyIfPresent = false;
-            dialogForcedByDiagnosticOverlay = true;
-        }
-        CopySections(parsed);
+        CopySections(path, parsed);
     }
 #endif
 
@@ -393,18 +426,20 @@ public sealed class MatchRuleFiles
         return current;
     }
 
-    private string Fingerprint(GameModeDefinition? definition, GameMatchOptions options)
+    private string Fingerprint(GameModeDefinition? definition, GameMatchOptions options, GameOptionsCatalog gameOptions)
     {
         // Keep the original digest for maps without local restrictions. Use length-prefixed
         // fields for the extra launch inputs, excluding UIName, paths and section names.
         using var bytes = new MemoryStream();
         bytes.Write(Encoding.UTF8.GetBytes(overlay.Serialize()));
-        if (definition != null && (definition.ForceNoTeams || definition.ForcedSpawnIniOptions.Count > 0 ||
-            definition.ForcedOptions.Count > 0))
+        mapCode.WriteFingerprint(bytes, definition, gameOptions);
+        bool hasModeRules = definition != null && (definition.ForceNoTeams || definition.ForcedSpawnIniOptions.Count > 0 ||
+            definition.ForcedOptions.Count > 0);
+        if (hasModeRules)
         {
             using var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true);
             writer.Write("\0ModeRules");
-            writer.Write(definition.ForceNoTeams);
+            writer.Write(definition!.ForceNoTeams);
             writer.Write(keepDialogOnlyIfPresent);
             writer.Write(definition.ForcedSpawnIniOptions.Count);
             foreach (var entry in definition.ForcedSpawnIniOptions.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase))
@@ -422,10 +457,10 @@ public sealed class MatchRuleFiles
             writer.Write(effective.BattleTime);
             writer.Write(effective.TechLevel);
         }
-#if DEBUG || DEVELOPER
-        if (dialogForcedByDiagnosticOverlay)
+        else if (!options.AllyInGame && !keepDialogOnlyIfPresent)
+        {
             bytes.Write(Encoding.UTF8.GetBytes("\0DialogOverlay"));
-#endif
+        }
         return Convert.ToHexString(SHA256.HashData(bytes.ToArray())).ToLowerInvariant();
     }
 
@@ -436,17 +471,32 @@ public sealed class MatchRuleFiles
         if (new FileInfo(path).Length > 1024 * 1024)
             throw new InvalidOperationException("规则文件过大，请检查游戏版本。");
         var parsed = IniDocument.LoadFile(path);
-        if (parsed.Serialize().Any(c => c > 127))
-            throw new InvalidOperationException($"规则文件 {Path.GetFileName(path)} 含无法合并的非 ASCII 配置。");
         if (!allowEmpty && parsed.Sections.Count == 0)
             throw new InvalidOperationException($"规则文件 {Path.GetFileName(path)} 没有有效内容。");
         return parsed;
     }
 
-    private void Merge(string path) => CopySections(ParseRuleIni(path, allowEmpty: false));
-
-    private void CopySections(IniDocument parsed)
+    private void Merge(string path, bool allowEmpty = false, string? optionMode = null, string? root = null,
+        bool executeDirectives = true)
     {
+        var parsed = ParseRuleIni(path, allowEmpty);
+        string? includeIni = null;
+        if (executeDirectives)
+            mapCode.ApplySectionDirectives(parsed, overlay, optionMode, out includeIni);
+        if (keepDialogOnlyIfPresent && parsed.ContainsSection(Dialog))
+            keepDialogOnlyIfPresent = false;
+        CopySections(path, parsed);
+        if (!string.IsNullOrWhiteSpace(includeIni) && root != null)
+        {
+            var includePath = SafePath(root, includeIni);
+            if (File.Exists(includePath)) Merge(includePath, allowEmpty: true);
+        }
+    }
+
+    private void CopySections(string path, IniDocument parsed)
+    {
+        if (parsed.Serialize().Any(c => c > 127))
+            throw new InvalidOperationException($"规则文件 {Path.GetFileName(path)} 含无法合并的非 ASCII 配置。");
         foreach (var section in parsed.Sections)
             foreach (var entry in section.Entries)
                 overlay.SetValue(section.Name, entry.Key, entry.Value);
@@ -456,6 +506,7 @@ public sealed class MatchRuleFiles
     // parser would lose repeated keys, unknown encodings and map editor metadata.
     public byte[] Apply(byte[] source)
     {
+        source = mapCode.ApplyObjectReplacements(source);
         int offset = source.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
         var text = Encoding.Latin1.GetString(source, offset, source.Length - offset);
         var first = new StringBuilder();

@@ -37,12 +37,15 @@ public sealed class PlayerSlotViewModel : ObservableObject
         set
         {
             if (Model.State == value) return;
-            if (IsEmpty && value == SlotState.Bot && LocalSlots != null)
+            bool wasEmpty = IsEmpty;
+            if (wasEmpty && value == SlotState.Bot && LocalSlots != null)
             {
                 Model.ColorIndex = AvailableColor(LocalSlots, Model.ColorIndex);
                 if (IsSpawnOccupied(Model.SpawnLocation)) Model.SpawnLocation = 0;
             }
             Model.State = value;
+            if (wasEmpty && IsOccupied)
+                ApplyModeRestrictions(ActiveOptions, _activeMode, allowAutoReassign: CanEdit);
             OnPropertyChanged(nameof(CanPickSpawn));
             NotifyAll();
         }
@@ -66,9 +69,46 @@ public sealed class PlayerSlotViewModel : ObservableObject
             if (!SetProperty(ref _teamsAllowed, value)) return;
             OnPropertyChanged(nameof(Team));
             OnPropertyChanged(nameof(HasTeam));
+            OnPropertyChanged(nameof(TeamLabel));
+            OnPropertyChanged(nameof(TeamAsset));
         }
     }
     public bool LightCone { get; init; }
+    private GameOptionsCatalog? _gameOptions;
+    public GameOptionsCatalog? GameOptions
+    {
+        get => _gameOptions;
+        set
+        {
+            if (ReferenceEquals(_gameOptions, value)) return;
+            _gameOptions = value;
+            OnPropertyChanged(nameof(ColorOptions));
+            NotifyAll();
+        }
+    }
+    private GameOptionsCatalog ActiveOptions => _gameOptions ?? FactionCatalog.Load(null, LightCone);
+    private GameModeDefinition? _activeMode;
+    private HashSet<int> _disallowedSides = new();
+    private HashSet<int> _disallowedColorPositions = new();
+    private bool _botsAllowed = true;
+    public bool BotsAllowed
+    {
+        get => _botsAllowed;
+        set => SetProperty(ref _botsAllowed, value);
+    }
+    private bool _forcedCoopTeam;
+    public bool ForcedCoopTeam
+    {
+        get => _forcedCoopTeam;
+        set
+        {
+            if (!SetProperty(ref _forcedCoopTeam, value)) return;
+            OnPropertyChanged(nameof(Team));
+            OnPropertyChanged(nameof(HasTeam));
+            OnPropertyChanged(nameof(TeamLabel));
+            OnPropertyChanged(nameof(TeamAsset));
+        }
+    }
     public bool CanRemoveBot => IsBot && !IsHost && (IsSkirmish || _removeRequested != null);
     public bool CanKick => IsHuman && IsRoomSlot && !IsHost && !Model.IsLocalPlayer && _removeRequested != null;
     public bool HasAvatarMenu => CanRemoveBot || CanKick;
@@ -81,22 +121,33 @@ public sealed class PlayerSlotViewModel : ObservableObject
     public string AvatarAsset => IsHuman ? "User/avatar.png" : (IsBot ? "User/avatar_ai.png" : string.Empty);
     public string CardAsset => IsHuman ? "User/info_card.png" : (IsBot ? "User/info_card_ai.png" : string.Empty);
 
-    public FactionDefinition Faction => LightCone
-        ? LightConeOptions.GetById(Model.FactionId) : FactionCatalog.GetById(Model.FactionId);
+    public FactionDefinition Faction => ActiveOptions.GetById(Model.FactionId);
     public string FactionNameZh => Faction.NameZh;
     public string FactionNameEn => Faction.NameEn;
     public string FactionCardAsset => Faction.CardAsset;
 
-    public string ColorHex => ColorOptions[ColorIndex >= 0 && ColorIndex < ColorOptions.Count ? ColorIndex : 0].Hex;
+    public string ColorHex => ActiveOptions.Colors.FirstOrDefault(c => c.Index == ColorIndex)?.Hex
+        ?? ActiveOptions.Colors.FirstOrDefault()?.Hex
+        ?? YrColorPalette.Get(ColorIndex).Hex;
     public string ColorHint => IsRoomSlot && !Model.IsHost && Model.IsLocalPlayer
         ? "选择未占用的颜色" : LocalSlots == null ? "选择颜色" : "选择颜色，选中已用颜色时双方会交换颜色";
-    public IReadOnlyList<YrColorPalette.ColorOption> ColorOptions => LightCone ? LightConeOptions.Colors : YrColorPalette.Colors;
+    public IReadOnlyList<YrColorPalette.ColorOption> ColorOptions
+    {
+        get
+        {
+            var all = ActiveOptions.Colors;
+            if (_disallowedColorPositions.Count == 0) return all;
+            var filtered = all.Where((_, pos) => !_disallowedColorPositions.Contains(pos)).ToArray();
+            return filtered.Length > 0 ? filtered : all;
+        }
+    }
 
     public static int AvailableColor(IReadOnlyList<PlayerSlotViewModel> slots, int preferred)
     {
+        var palette = slots.FirstOrDefault()?.ColorOptions ?? YrColorPalette.Colors;
         var used = slots.Where(s => s.IsOccupied).Select(s => s.ColorIndex).ToHashSet();
-        return used.Contains(preferred)
-            ? YrColorPalette.Colors.First(color => !used.Contains(color.Index)).Index
+        return used.Contains(preferred) || !palette.Any(c => c.Index == preferred)
+            ? (palette.FirstOrDefault(color => !used.Contains(color.Index))?.Index ?? palette.FirstOrDefault()?.Index ?? preferred)
             : preferred;
     }
 
@@ -105,7 +156,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
         get => Model.ColorIndex;
         set
         {
-            if (!CanEdit || !IsOccupied || value == Model.ColorIndex || value < 0 || value >= ColorOptions.Count) return;
+            if (!CanEdit || !IsOccupied || value == Model.ColorIndex || !ColorOptions.Any(c => c.Index == value)) return;
             var other = LocalSlots?.FirstOrDefault(slot => slot.IsOccupied && slot.ColorIndex == value);
             if (other is { CanEdit: false })
             {
@@ -126,8 +177,11 @@ public sealed class PlayerSlotViewModel : ObservableObject
         OnPropertyChanged(nameof(ColorHex));
     }
 
+    private PlayerTeam EffectiveTeam => ForcedCoopTeam && IsOccupied && !IsObserver
+        ? PlayerTeam.A
+        : (TeamsAllowed ? Model.Team : PlayerTeam.None);
     public string SpawnText => IsObserver ? "–" : Model.SpawnLocation <= 0 ? "R" : Model.SpawnLocation.ToString();
-    public string TeamAsset => Model.Team switch
+    public string TeamAsset => EffectiveTeam switch
     {
         PlayerTeam.A => "Game/teamA.png",
         PlayerTeam.B => "Game/teamB.png",
@@ -135,8 +189,15 @@ public sealed class PlayerSlotViewModel : ObservableObject
         PlayerTeam.D => "Game/teamD.png",
         _ => string.Empty
     };
-    public bool HasTeam => TeamsAllowed && Model.Team != PlayerTeam.None;
-    public string TeamLabel => Model.Team == PlayerTeam.None ? "-" : Model.TeamLetter;
+    public bool HasTeam => EffectiveTeam != PlayerTeam.None;
+    public string TeamLabel => EffectiveTeam switch
+    {
+        PlayerTeam.A => "A",
+        PlayerTeam.B => "B",
+        PlayerTeam.C => "C",
+        PlayerTeam.D => "D",
+        _ => "-"
+    };
     public static IReadOnlyList<ChoiceOption<PlayerTeam>> TeamOptions { get; } = new ChoiceOption<PlayerTeam>[]
     {
         new(PlayerTeam.None, "无队伍"),
@@ -148,10 +209,10 @@ public sealed class PlayerSlotViewModel : ObservableObject
 
     public PlayerTeam Team
     {
-        get => TeamsAllowed ? Model.Team : PlayerTeam.None;
+        get => EffectiveTeam;
         set
         {
-            if (!CanEdit || !TeamsAllowed || !IsOccupied || Model.Team == value) return;
+            if (!CanEdit || ForcedCoopTeam || !TeamsAllowed || !IsOccupied || Model.Team == value) return;
             Model.Team = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(TeamAsset));
@@ -234,6 +295,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
         {
             if (Model.State == SlotState.Empty)
             {
+                if (!BotsAllowed) return;
                 Difficulty = BotDifficulty.Hard;
                 State = SlotState.Bot;
             }
@@ -250,12 +312,50 @@ public sealed class PlayerSlotViewModel : ObservableObject
         }, () => HasAvatarMenu);
     }
 
-    internal bool CanSelectFaction(string id)
+    private int AllowedSideCount => ActiveOptions.Sides.Count(s => !_disallowedSides.Contains(s.CatalogIndex));
+
+    internal void ApplyModeRestrictions(GameOptionsCatalog options, GameModeDefinition? mode, bool allowAutoReassign = true)
     {
-        if (id.Equals("observer", StringComparison.OrdinalIgnoreCase)) return (IsRoomSlot || IsSkirmish) && IsHuman;
-        return !LightCone || id.Equals("random", StringComparison.OrdinalIgnoreCase) ||
-            LightConeOptions.Factions.Any(f => f.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        _gameOptions = options;
+        _activeMode = mode;
+        var rawDisallowed = IsHuman ? mode?.DisallowedHumanPlayerSides : mode?.DisallowedComputerPlayerSides;
+        _disallowedSides = rawDisallowed != null
+            ? rawDisallowed.Where(i => i >= 0 && i < options.Sides.Count).ToHashSet()
+            : new HashSet<int>();
+        _disallowedColorPositions = mode?.DisallowedPlayerColors != null
+            ? mode.DisallowedPlayerColors.Where(i => i >= 0 && i < options.Colors.Count).ToHashSet()
+            : new HashSet<int>();
+        BotsAllowed = mode?.HumanPlayersOnly != true;
+        ForcedCoopTeam = mode?.IsCoop == true;
+
+        if (IsOccupied && allowAutoReassign && CanEdit)
+        {
+            if (!CanSelectFaction(Model.FactionId))
+            {
+                Model.FactionId = AllowedSideCount == 1
+                    ? options.Sides.First(s => !_disallowedSides.Contains(s.CatalogIndex)).Id
+                    : "random";
+            }
+            var allowedColors = ColorOptions;
+            if (Model.ColorIndex >= 0 && !allowedColors.Any(c => c.Index == Model.ColorIndex))
+            {
+                var used = LocalSlots?.Where(s => s != this && s.IsOccupied).Select(s => s.ColorIndex).ToHashSet()
+                    ?? new HashSet<int>();
+                Model.ColorIndex = allowedColors.FirstOrDefault(c => !used.Contains(c.Index))?.Index
+                    ?? allowedColors.FirstOrDefault()?.Index ?? Model.ColorIndex;
+            }
+        }
+        OnPropertyChanged(nameof(ColorOptions));
+        NotifyAll();
     }
+
+    internal bool CanSelectFaction(string id) =>
+        ActiveOptions.TryResolveChoice(
+            id,
+            _disallowedSides,
+            allowObserver: !ForcedCoopTeam && (IsRoomSlot || IsSkirmish) && IsHuman,
+            requireMultipleForRandom: true,
+            out _);
 
     public void SetFaction(string factionId)
     {
@@ -269,16 +369,23 @@ public sealed class PlayerSlotViewModel : ObservableObject
         OnPropertyChanged(nameof(FactionNameZh));
         OnPropertyChanged(nameof(FactionNameEn));
         OnPropertyChanged(nameof(FactionCardAsset));
+        OnPropertyChanged(nameof(Team));
+        OnPropertyChanged(nameof(HasTeam));
+        OnPropertyChanged(nameof(TeamLabel));
+        OnPropertyChanged(nameof(TeamAsset));
         _onMutated?.Invoke();
     }
 
     private void CycleFaction()
     {
-        var ids = new List<string> { "random" };
-        var playable = LightCone ? LightConeOptions.Factions : FactionCatalog.AllPlayable;
-        ids.AddRange(playable.Select(f => f.Id));
+        var ids = new List<string>();
+        if (CanSelectFaction("random")) ids.Add("random");
+        ids.AddRange(ActiveOptions.RandomSelectors.Select(s => s.Id).Where(CanSelectFaction));
+        ids.AddRange(ActiveOptions.Sides.Select(s => s.Id).Where(CanSelectFaction));
         if (IsRoomSlot && CanSelectFaction("observer")) ids.Add("observer");
-        int current = ids.FindIndex(id => id.Equals(Model.FactionId, StringComparison.OrdinalIgnoreCase));
+        if (ids.Count == 0) return;
+        int current = ids.FindIndex(id => id.Equals(Model.FactionId, StringComparison.OrdinalIgnoreCase) ||
+            ActiveOptions.GetById(id).NameZh.Equals(Model.FactionId, StringComparison.OrdinalIgnoreCase));
         int next = (current + 1) % ids.Count;
         SetFaction(ids[next]);
     }
@@ -305,12 +412,14 @@ public sealed class PlayerSlotViewModel : ObservableObject
     private void CycleState()
     {
         if (Model.IsHost) return;
+        if (Model.State == SlotState.Empty && IsSkirmish && !BotsAllowed) return;
         var next = Model.State switch
         {
-            SlotState.Empty => SlotState.Bot,
+            SlotState.Empty => BotsAllowed ? SlotState.Bot : (!IsSkirmish ? SlotState.Human : SlotState.Empty),
             SlotState.Bot when !IsSkirmish => SlotState.Human,
             _ => SlotState.Empty
         };
+        if (next == Model.State) return;
         if (next == SlotState.Human && (string.IsNullOrWhiteSpace(Model.Username) || Model.Username == "空位"))
             Model.Username = $"玩家{SlotIndex + 1}";
         State = next;

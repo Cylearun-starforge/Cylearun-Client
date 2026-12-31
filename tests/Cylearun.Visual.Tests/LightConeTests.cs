@@ -83,4 +83,18 @@ public class LightConeTests
             "random", "True,observer", "盟军,回声,苏联,俄罗斯,军团,教会,观察者", "True,observer", "False,random"
         }, File.ReadAllLines(Path.Combine(Output, "LightConeChoices.txt")));
     }
+
+    [TestMethod]
+    public void LightConeSurvivalClearsBotsEnforcesCoopSeatRulesAndBuildsLaunchableSkirmish()
+    {
+        CollectionAssert.AreEqual(new[]
+        {
+            "随机北方,allied,仅余一派|selector:随机北方:随机北方|allied:盟军|MISSING",
+            "isaiah,教会|收藏地图",
+            "SURVIVAL,绝境逢生,False,0",
+            "isaiah,0,5,False,False,A",
+            @"绝境逢生,Maps\Survival\SURVIVAL,1,3,6",
+            "CoopRoomLaunch:True,A,2,3,False"
+        }, File.ReadAllLines(Path.Combine(Output, "LightConeSurvival.txt")));
+    }
 }

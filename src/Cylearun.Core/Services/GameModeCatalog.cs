@@ -3,11 +3,34 @@ using Cylearun.Core.Models;
 
 namespace Cylearun.Core.Services;
 
+public readonly record struct CoopHouseInfo(int Side, int Color, int StartingLocation);
+
 /// <summary>Resolved local rules for one map and mode. Only the mode ID travels in room state.</summary>
 public sealed class GameModeDefinition
 {
     public string Id { get; init; } = "";
     public bool ForceNoTeams { get; init; }
+    public bool IsCoop { get; init; }
+    public int CoopDifficultyLevel { get; init; }
+    public bool HumanPlayersOnly { get; init; }
+    public bool MultiplayerOnly { get; init; }
+    public IReadOnlyList<CoopHouseInfo> EnemyHouses { get; init; } = Array.Empty<CoopHouseInfo>();
+    public IReadOnlyList<CoopHouseInfo> AllyHouses { get; init; } = Array.Empty<CoopHouseInfo>();
+    public IReadOnlyList<int> DisallowedPlayerSides { get; init; } = Array.Empty<int>();
+    public IReadOnlyList<int> DisallowedHumanPlayerSides { get; init; } = Array.Empty<int>();
+    public IReadOnlyList<int> DisallowedComputerPlayerSides { get; init; } = Array.Empty<int>();
+    public IReadOnlyList<int> DisallowedPlayerColors { get; init; } = Array.Empty<int>();
+    internal int ForcedCredits { get; init; } = -1;
+    internal int ForcedUnitCount { get; init; } = -1;
+    internal int NeutralHouseColor { get; init; } = -1;
+    internal int SpecialHouseColor { get; init; } = -1;
+    internal bool? Bases { get; init; }
+    internal bool HasCoopOrSeatRestrictions =>
+        IsCoop || CoopDifficultyLevel != 0 || HumanPlayersOnly || MultiplayerOnly ||
+        EnemyHouses.Count > 0 || AllyHouses.Count > 0 ||
+        DisallowedHumanPlayerSides.Count > 0 || DisallowedComputerPlayerSides.Count > 0 ||
+        DisallowedPlayerColors.Count > 0 ||
+        ForcedCredits >= 0 || ForcedUnitCount >= 0 || NeutralHouseColor >= 0 || SpecialHouseColor >= 0 || Bases.HasValue;
     public string UIName { get; init; } = "";
     // Mode INI source, resolved by MatchRuleFiles only under the game root.
     public string CustomIniPath { get; init; } = "";
@@ -92,7 +115,7 @@ public static class GameModeCatalog
         !mode.Any(char.IsControl) && mode.IndexOfAny(new[] { ';', ',', '/', '\\', ':' }) < 0 && mode is not ("." or "..");
 
     internal static GameModeDefinition Read(IniDocument catalog, string id, IniDocument controls,
-        IniSection? map = null, int order = int.MaxValue)
+        IniSection? map = null, int order = int.MaxValue, bool isCustomMap = false, IniDocument? customMapDoc = null)
     {
         Dictionary<string, string> Resolve(string key, bool spawn)
         {
@@ -104,17 +127,100 @@ public static class GameModeCatalog
             }
             if (spawn) Merge(controls.GetSection(key));
             Merge(catalog.GetSection(catalog.GetValue(id, key, spawn ? id + key : "")));
-            if (map != null)
+            if (isCustomMap)
+                Merge(customMapDoc?.GetSection(key));
+            else if (map != null)
                 foreach (var section in map.Get(key).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                     Merge(catalog.GetSection(section));
             return result;
         }
 
+        static bool? ReadBool(IniSection? sec, string key)
+        {
+            if (sec == null || !sec.TryGet(key, out var raw)) return null;
+            raw = raw.Trim();
+            if (raw.Length == 0) return null;
+            return raw.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
+                   raw.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                   raw == "1";
+        }
+
+        static int? ReadInt(IniSection? sec, string key) =>
+            sec != null && sec.TryGet(key, out var raw) && int.TryParse(raw.Trim(), out int val) ? val : null;
+
+        static int[] ReadInts(IniSection? sec, string key)
+        {
+            if (sec == null || !sec.TryGet(key, out var raw) || string.IsNullOrWhiteSpace(raw))
+                return Array.Empty<int>();
+            var list = new List<int>();
+            foreach (var part in raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                if (int.TryParse(part, out int v)) list.Add(v);
+            return list.ToArray();
+        }
+
+        static CoopHouseInfo[] ReadHouses(IniSection? sec, string prefix)
+        {
+            if (sec == null) return Array.Empty<CoopHouseInfo>();
+            var houses = new List<CoopHouseInfo>();
+            for (int i = 0; ; i++)
+            {
+                if (!sec.TryGet(prefix + i, out var raw) || string.IsNullOrWhiteSpace(raw))
+                    break;
+                var parts = raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 3 ||
+                    !int.TryParse(parts[0], out int side) ||
+                    !int.TryParse(parts[1], out int color) ||
+                    !int.TryParse(parts[2], out int start))
+                    break;
+                houses.Add(new CoopHouseInfo(side, color, start));
+            }
+            return houses.ToArray();
+        }
+
+        var modeSec = catalog.GetSection(id);
+        bool isCoop = ReadBool(map, "IsCoopMission") ?? ReadBool(modeSec, "IsCoopMission") ?? false;
+        int coopDiff = ReadInt(map, "CoopDifficultyLevel") ?? ReadInt(modeSec, "CoopDifficultyLevel") ?? 0;
+        bool humanOnly = ReadBool(map, "HumanPlayersOnly") ?? ReadBool(modeSec, "HumanPlayersOnly") ?? false;
+        bool mpOnly = ReadBool(map, isCustomMap ? "ClientMultiplayerOnly" : "MultiplayerOnly")
+                      ?? ReadBool(modeSec, "MultiplayerOnly") ?? false;
+        bool forceNoTeams = !isCoop && (ReadBool(map, "ForceNoTeams") ?? ReadBool(modeSec, "ForceNoTeams") ?? false);
+
+        var mapCoopSource = ReadBool(map, "IsCoopMission") == true ? map : null;
+        var modeCoopSource = ReadBool(modeSec, "IsCoopMission") == true ? modeSec : null;
+        var coopSource = mapCoopSource ?? modeCoopSource;
+        var enemyHouses = isCoop ? ReadHouses(coopSource, "EnemyHouse") : Array.Empty<CoopHouseInfo>();
+        var allyHouses = isCoop ? ReadHouses(coopSource, "AllyHouse") : Array.Empty<CoopHouseInfo>();
+
+        var disallowedAll = ReadInts(coopSource, "DisallowedPlayerSides")
+            .Concat(ReadInts(modeSec, "DisallowedPlayerSides")).Distinct().ToArray();
+        var disallowedHuman = disallowedAll
+            .Concat(ReadInts(map, "DisallowedHumanPlayerSides"))
+            .Concat(ReadInts(modeSec, "DisallowedHumanPlayerSides")).Distinct().ToArray();
+        var disallowedComputer = disallowedAll
+            .Concat(ReadInts(map, "DisallowedComputerPlayerSides"))
+            .Concat(ReadInts(modeSec, "DisallowedComputerPlayerSides")).Distinct().ToArray();
+        var disallowedColors = ReadInts(coopSource, "DisallowedPlayerColors").Distinct().ToArray();
+
         return new GameModeDefinition
         {
             Id = id,
             CatalogOrder = order,
-            ForceNoTeams = catalog.GetBool(map?.Name ?? "", "ForceNoTeams", catalog.GetBool(id, "ForceNoTeams")),
+            ForceNoTeams = forceNoTeams,
+            IsCoop = isCoop,
+            CoopDifficultyLevel = coopDiff,
+            HumanPlayersOnly = humanOnly,
+            MultiplayerOnly = mpOnly,
+            EnemyHouses = enemyHouses,
+            AllyHouses = allyHouses,
+            DisallowedPlayerSides = disallowedAll,
+            DisallowedHumanPlayerSides = disallowedHuman,
+            DisallowedComputerPlayerSides = disallowedComputer,
+            DisallowedPlayerColors = disallowedColors,
+            ForcedCredits = ReadInt(map, "Credits") ?? -1,
+            ForcedUnitCount = ReadInt(map, "UnitCount") ?? -1,
+            NeutralHouseColor = ReadInt(map, "NeutralColor") ?? -1,
+            SpecialHouseColor = ReadInt(map, "SpecialColor") ?? -1,
+            Bases = ReadBool(map, "Bases"),
             UIName = catalog.GetValue(id, "UIName"),
             CustomIniPath = catalog.GetValue(id, "CustomIniPath"),
             // IniDocument also accepts the older MapCodeININame spelling (case insensitive).
