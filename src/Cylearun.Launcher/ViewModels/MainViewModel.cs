@@ -110,7 +110,11 @@ public sealed partial class MainViewModel : ObservableObject
         get => _isSettingsOpen;
         set
         {
-            SetProperty(ref _isSettingsOpen, value);
+            if (SetProperty(ref _isSettingsOpen, value))
+            {
+                if (value) RefreshGameSettingsContext();
+                else CancelHotkeyRecording();
+            }
         }
     }
 
@@ -844,6 +848,7 @@ public sealed partial class MainViewModel : ObservableObject
         AttachDiagnosticsHooks();
         RefreshMaps();
         RefreshSaveGames();
+        InitializeGameSettingsPreferences();
     }
 
     private void NavigateTo(string? key)
@@ -1126,6 +1131,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (IsRaidRoomOpen) RefreshRaid();
         if (CampaignSubPage == CampaignSubPage.FanMissions) RefreshFanMissionAvailability();
         else if (CampaignSubPage != CampaignSubPage.Hub) RefreshInstalledCampaigns();
+        SyncGameSettingsDirectoryIfChanged();
     }
 
     private int _mapRefreshGeneration;
@@ -1563,7 +1569,7 @@ public sealed partial class MainViewModel : ObservableObject
             save ? "-" : map, "-", mode, new[] { Username }));
         LaunchResult result;
         try { result = launch(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException
                                    or System.ComponentModel.Win32Exception or ArgumentException)
         {
             session?.LaunchFailed(ex);

@@ -66,10 +66,10 @@ public sealed partial class YrGameLauncherService
         var source = ReadVerifiedMap(selectedMap);
         var mapSha1 = Convert.ToHexString(SHA1.HashData(source)).ToLowerInvariant();
         var mapBytes = overlays.Apply(source);
-        File.WriteAllBytes(Path.Combine(command.WorkingDirectory, "spawnmap.ini"), mapBytes);
-        spawnIni.SaveFile(spawnPath);
         if (settings.SyncVideoSettingsToRa2MdIni)
             UpdateGameSettings(command.WorkingDirectory, settings, isCylearun: true);
+        File.WriteAllBytes(Path.Combine(command.WorkingDirectory, "spawnmap.ini"), mapBytes);
+        spawnIni.SaveFile(spawnPath);
 
         var logs = new SkirmishLogs(command.WorkingDirectory, spawnIni);
         var timer = Stopwatch.StartNew();
