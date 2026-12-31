@@ -116,11 +116,7 @@ public sealed class MapCatalogService
 
         var skipReparse = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
         var stack = new Stack<(DirectoryInfo Dir, string Prefix)>();
-        foreach (var sub in mapsRoot.EnumerateDirectories("*", skipReparse))
-        {
-            if (sub.Name.Equals("Custom", StringComparison.OrdinalIgnoreCase)) continue;
-            stack.Push((sub, @"Maps\" + sub.Name));
-        }
+        stack.Push((mapsRoot, "Maps"));
 
         while (stack.Count > 0)
         {
@@ -128,7 +124,10 @@ public sealed class MapCatalogService
             foreach (var file in dir.EnumerateFiles("*.map", skipReparse))
                 result.Add((prefix + @"\" + Path.GetFileNameWithoutExtension(file.Name), file.FullName));
             foreach (var child in dir.EnumerateDirectories("*", skipReparse))
+            {
+                if (prefix == "Maps" && child.Name.Equals("Custom", StringComparison.OrdinalIgnoreCase)) continue;
                 stack.Push((child, prefix + @"\" + child.Name));
+            }
         }
         return result;
     }
@@ -247,8 +246,18 @@ public sealed class MapCatalogService
                     customControls ?? new IniDocument(), ini.GetSection("Basic"), isCustomMap: true, customMapDoc: ini)
                 : null;
             bool customCoop = customMode?.IsCoop == true;
-            if (customCoop && int.TryParse(ini.GetValue("Basic", "MinPlayer"), out int customMin) && customMin >= 1)
-                minPlayers = Math.Min(customMin, maxPlayers);
+            if (customCoop)
+            {
+                if (string.IsNullOrWhiteSpace(ini.GetValue("Basic", "MinPlayer")))
+                {
+                    declaredMinPlayers = 1;
+                    minPlayers = 1;
+                }
+                else if (int.TryParse(ini.GetValue("Basic", "MinPlayer"), out int customMin) && customMin >= 1)
+                {
+                    minPlayers = Math.Min(customMin, maxPlayers);
+                }
+            }
 
             bool hasCatalogLimit = int.TryParse(skirmish?.Section.Get("MaxPlayers"), out int limit) && limit > 0;
             if (hasCatalogLimit)
@@ -256,7 +265,7 @@ public sealed class MapCatalogService
             bool allowsSolo = customCoop || (skirmish != null && (skirmish.IsCoop ||
                 (hasCatalogLimit && limit == 1) ||
                 skirmish.Definitions.Any(m => m.Id.Equals("测试", StringComparison.OrdinalIgnoreCase))));
-            if (allowsSolo && int.TryParse(skirmish!.Section.Get("MinPlayers"), out int catalogMin) && catalogMin >= 1)
+            if (allowsSolo && skirmish != null && int.TryParse(skirmish.Section.Get("MinPlayers"), out int catalogMin) && catalogMin >= 1)
                 minPlayers = Math.Min(catalogMin, maxPlayers);
             var markers = ParseWaypoints(ini, numStarts > 0 ? numStarts : maxPlayers,
                 allowMapCells: lightCone && skirmish != null, allowNonMpCells: skirmish?.IsCoop == true);

@@ -214,6 +214,15 @@
                     </StackPanel>
                 </controls:AlphaImageButton>
             </StackPanel>
+
+            <ComboBox AutomationProperties.AutomationId="RandomSelectorCombo"
+                      Canvas.Left="1552" Canvas.Top="976" Width="280" Height="46"
+                      Style="{StaticResource SciFiComboBoxStyle}"
+                      ItemsSource="{Binding SelectableRandomSelectors}"
+                      DisplayMemberPath="NameZh"
+                      SelectedItem="{Binding SelectedRandomSelector, Mode=TwoWay}"
+                      ToolTip="分组随机阵营"
+                      Visibility="{Binding HasRandomSelectors, Converter={StaticResource BoolToVis}}"/>
         </Canvas>
     </Grid>
 </UserControl>

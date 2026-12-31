@@ -218,6 +218,7 @@ public sealed partial class MainViewModel
             slot.TeamsAllowed = AllowTeams;
             slot.ApplyModeRestrictions(GameOptions, modeDef, allowAutoReassign: canAutoReassign);
         }
+        NotifyRandomSelectorBindings();
         RefreshSeatLimits();
         CommandManager.InvalidateRequerySuggested();
         foreach (var key in new[]

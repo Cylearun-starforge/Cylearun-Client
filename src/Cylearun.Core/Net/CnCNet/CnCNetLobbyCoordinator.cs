@@ -550,8 +550,13 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
                     else slots[seat] = player;
                     // Choose after replacing a bot so its color is available to the new human.
                     if (active.IsLightCone)
-                        player.ColorIndex = Enumerable.Range(0, YrColorPalette.Colors.Count)
-                            .First(c => !slots.Any(s => s.State != SlotState.Empty && s.ColorIndex == c));
+                    {
+                        var (cat, mode) = ResolveCatalogAndMode(active);
+                        var allowedColorIds = AllowedColorIndices(cat, mode);
+                        player.ColorIndex = allowedColorIds.FirstOrDefault(
+                            c => !slots.Any(s => s.State != SlotState.Empty && s.ColorIndex == c),
+                            allowedColorIds.FirstOrDefault());
+                    }
                 }
                 if (active.IsHost && active.UsesFullOptions && !RoomLaunchReadiness.SameSeats(active.Slots, slots))
                     active.InvalidateReadiness();
@@ -861,19 +866,108 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
     private volatile GameMapInfo? localMap;
     public GameMapInfo? LocalMap { get => localMap; set => localMap = value; }
 
+    private (GameOptionsCatalog Catalog, GameModeDefinition? Mode) ResolveCatalogAndMode(CnCNetRoomSession session)
+    {
+        var map = session.VerifiedMap ?? LocalMap;
+        GameOptionsCatalog catalog;
+        if (map?.GameOptions != null)
+        {
+            catalog = map.GameOptions;
+        }
+        else if (readinessCatalog is { } rc)
+        {
+            catalog = rc.Maps.FirstOrDefault(m => m.IsLightCone == session.IsLightCone)?.GameOptions
+                ?? FactionCatalog.Load(rc.Directory, session.IsLightCone);
+        }
+        else
+        {
+            catalog = FactionCatalog.Load((Ini.IniDocument?)null, session.IsLightCone);
+        }
+        return (catalog, map?.GetMode(session.Room.GameMode));
+    }
+
+    private static int[] AllowedColorIndices(GameOptionsCatalog catalog, GameModeDefinition? mode)
+    {
+        if (mode == null || mode.DisallowedPlayerColors.Count == 0)
+            return catalog.Colors.Select(c => c.Index).Distinct().ToArray();
+        var bannedPos = mode.DisallowedPlayerColors.ToHashSet();
+        var filtered = catalog.Colors.Where((_, pos) => !bannedPos.Contains(pos)).Select(c => c.Index).Distinct().ToArray();
+        return filtered.Length > 0 ? filtered : catalog.Colors.Select(c => c.Index).Distinct().ToArray();
+    }
+
     private bool TryApplyPlayerOptions(CnCNetRoomSession session, string nick, string faction,
         int color, int start, int team)
     {
         var target = session.Slots.FirstOrDefault(s => s.State == SlotState.Human && IgnoreCase.Equals(s.Username, nick));
         if (target == null || target.IsReady || IgnoreCase.Equals(nick, session.Room.HostName)) return false;
-        if (faction == "observer") start = 0;
-        var factions = session.IsLightCone ? FactionCatalog.BygoneFactions : FactionCatalog.AllPlayable;
-        if (faction is not ("observer" or "random") && !factions.Any(f => f.Id == faction)) return false;
-        if (color < -1 || color >= YrColorPalette.Colors.Count || start is < 0 or > SpawnIniBuilder.MaxPlayers ||
-            team is < 0 or > (int)PlayerTeam.D || (team != 0 && LocalMap?.GetMode(session.Room.GameMode)?.ForceNoTeams == true) ||
+        if (string.IsNullOrWhiteSpace(faction) || faction.Length > 64 || faction.Any(char.IsControl)) return false;
+
+        var (catalog, mode) = ResolveCatalogAndMode(session);
+        var bannedHumanSides = mode?.DisallowedHumanPlayerSides
+            .Where(i => i >= 0 && i < catalog.Sides.Count).ToHashSet() ?? new HashSet<int>();
+        int allowedSideCount = catalog.Sides.Count - bannedHumanSides.Count;
+
+        string normalizedFaction;
+        if (faction.Equals("observer", StringComparison.OrdinalIgnoreCase))
+        {
+            if (mode?.IsCoop == true) return false;
+            normalizedFaction = "observer";
+            start = 0;
+        }
+        else if (faction.Equals("random", StringComparison.OrdinalIgnoreCase))
+        {
+            if (allowedSideCount == 0 || (mode != null && allowedSideCount <= 1)) return false;
+            normalizedFaction = "random";
+        }
+        else if (!session.UsesFullOptions)
+        {
+            var legacySides = session.IsLightCone ? FactionCatalog.BygoneFactions : FactionCatalog.AllPlayable;
+            var legacy = legacySides.FirstOrDefault(f => f.Id.Equals(faction, StringComparison.OrdinalIgnoreCase));
+            if (legacy == null) return false;
+            normalizedFaction = legacy.Id;
+        }
+        else
+        {
+            var exactSide = catalog.Sides.FirstOrDefault(s => s.Id.Equals(faction, StringComparison.OrdinalIgnoreCase));
+            var exactSel = exactSide == null
+                ? catalog.RandomSelectors.FirstOrDefault(s => s.Id.Equals(faction, StringComparison.OrdinalIgnoreCase))
+                : null;
+            var namedSide = exactSide == null && exactSel == null
+                ? catalog.Sides.FirstOrDefault(s => s.NameZh.Equals(faction, StringComparison.OrdinalIgnoreCase))
+                : null;
+            var namedSel = exactSide == null && exactSel == null && namedSide == null
+                ? catalog.RandomSelectors.FirstOrDefault(s => s.NameZh.Equals(faction, StringComparison.OrdinalIgnoreCase))
+                : null;
+
+            if ((exactSide ?? namedSide) is { } chosenSide)
+            {
+                if (bannedHumanSides.Contains(chosenSide.CatalogIndex)) return false;
+                normalizedFaction = chosenSide.Id;
+            }
+            else if ((exactSel ?? namedSel) is { } chosenSel)
+            {
+                int disabled = chosenSel.RandomSideIndices.Count(bannedHumanSides.Contains);
+                if (disabled >= chosenSel.RandomSideIndices.Count - 1) return false;
+                normalizedFaction = chosenSel.Id;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        var allowedColors = session.UsesFullOptions
+            ? AllowedColorIndices(catalog, mode)
+            : Enumerable.Range(0, YrColorPalette.Colors.Count).ToArray();
+        if ((color != -1 && !allowedColors.Contains(color)) ||
+            start is < 0 or > SpawnIniBuilder.MaxPlayers ||
+            team is < 0 or > (int)PlayerTeam.D ||
+            (team != 0 && (mode?.ForceNoTeams == true || mode?.IsCoop == true)) ||
             session.Slots.Any(s => s != target && s.State != SlotState.Empty &&
-                ((color >= 0 && color == s.ColorIndex) || (start > 0 && start == s.SpawnLocation)))) return false;
-        target.FactionId = faction;
+                ((color >= 0 && color == s.ColorIndex) || (start > 0 && start == s.SpawnLocation))))
+            return false;
+
+        target.FactionId = normalizedFaction;
         target.ColorIndex = color;
         target.SpawnLocation = start;
         target.Team = (PlayerTeam)team;
@@ -1199,9 +1293,10 @@ public sealed class CnCNetLobbyCoordinator : IDisposable, IAsyncDisposable
             {
                 // The IRC sender owns the seat. The payload cannot name another target or grant readiness.
                 var fields = message[active.OptionsPrefix.Length..].Split(' ');
-                if (fields.Length != 5 || !int.TryParse(fields[0], out var requested) || requested != active.RulesRevision ||
-                    !int.TryParse(fields[2], out int color) || !int.TryParse(fields[3], out int start) ||
-                    !int.TryParse(fields[4], out int team) || !TryApplyPlayerOptions(active, nick, fields[1], color, start, team))
+                if (fields.Length < 5 || !int.TryParse(fields[0], out var requested) || requested != active.RulesRevision ||
+                    !int.TryParse(fields[^3], out int color) || !int.TryParse(fields[^2], out int start) ||
+                    !int.TryParse(fields[^1], out int team) ||
+                    !TryApplyPlayerOptions(active, nick, string.Join(' ', fields[1..^3]), color, start, team))
                     return;
                 active.InvalidateReadiness();
                 syncSeats = true;

@@ -85,7 +85,7 @@ public static class SpawnIniBuilder
         WriteMatchOptions(ini, options);
         WritePlayers(ini, active, rng, null, map, modeDef, traditionalSkirmish: true);
         WriteForcedSettings(ini, modeDef);
-        ApplyMapSpawnOverrides(ini, modeDef, active.Count);
+        ApplyMapSpawnOverrides(ini, modeDef, active);
         ini.SetValue("Settings", "WriteStatistics", true, "True", "False");
         return ini;
     }
@@ -123,12 +123,18 @@ public static class SpawnIniBuilder
         }
     }
 
-    private static void ApplyMapSpawnOverrides(IniDocument ini, GameModeDefinition? definition, int playerHouseCount)
+    private static void ApplyMapSpawnOverrides(IniDocument ini, GameModeDefinition? definition, IReadOnlyList<PlayerSlot> activeSlots)
     {
         if (definition == null) return;
         if (definition.ForcedCredits >= 0) ini.SetValue("Settings", "Credits", definition.ForcedCredits);
         if (definition.ForcedUnitCount >= 0) ini.SetValue("Settings", "UnitCount", definition.ForcedUnitCount);
+        int playerHouseCount = activeSlots.Count;
         int extraCoop = definition.IsCoop ? definition.AllyHouses.Count + definition.EnemyHouses.Count : 0;
+        if (definition.IsCoop)
+        {
+            int userBotCount = activeSlots.Count(s => s.State == SlotState.Bot);
+            ini.SetValue("Settings", "AIPlayers", userBotCount + extraCoop);
+        }
         int neutralIdx = playerHouseCount + extraCoop + 1;
         int specialIdx = playerHouseCount + extraCoop + 2;
         if (definition.NeutralHouseColor >= 0) ini.SetValue("HouseColors", $"Multi{neutralIdx}", definition.NeutralHouseColor);
@@ -266,7 +272,11 @@ public static class SpawnIniBuilder
         if (networkSession != null)
         {
             WriteForcedSettings(ini, modeDef);
-            ApplyMapSpawnOverrides(ini, modeDef, activeSlots.Count);
+            ApplyMapSpawnOverrides(ini, modeDef, activeSlots);
+        }
+        else if (modeDef?.IsCoop == true)
+        {
+            ApplyMapSpawnOverrides(ini, modeDef, activeSlots);
         }
         ini.SetValue("Settings", "WriteStatistics", true, "True", "False");
         return ini;
@@ -295,6 +305,8 @@ public static class SpawnIniBuilder
         if (palette.Count == 0)
             throw new InvalidOperationException("当前模式或地图没有可用颜色。");
         var validColors = palette.Select(c => c.Index).ToHashSet();
+        if ((traditionalSkirmish || networkSession != null) && validColors.Count < activeSlots.Count)
+            throw new InvalidOperationException("当前模式或地图的可用颜色数量不足，无法为所有席位分配不重复的颜色。");
 
         int userBotCount = activeSlots.Count(s => s.State == SlotState.Bot);
         ini.SetValue("Settings", "AIPlayers", userBotCount + coopHouseCount);
@@ -411,8 +423,9 @@ public static class SpawnIniBuilder
                 ((traditionalSkirmish || networkSession != null) && assigned.Contains(resolvedColor)))
             {
                 var free = palette.FirstOrDefault(c => !usedColors.Contains(c.Index))
-                    ?? palette.FirstOrDefault(c => !assigned.Contains(c.Index))
-                    ?? palette[0];
+                    ?? palette.FirstOrDefault(c => !assigned.Contains(c.Index));
+                if (free == null)
+                    throw new InvalidOperationException("当前模式或地图的可用颜色数量不足，无法为所有席位分配不重复的颜色。");
                 resolvedColor = free.Index;
                 usedColors.Add(resolvedColor);
             }
@@ -489,30 +502,22 @@ public static class SpawnIniBuilder
         if (isCoop && modeDef != null)
         {
             int nextMultiId = resolved.Count + 1;
-            for (int i = 0; i < modeDef.AllyHouses.Count; i++)
+            void WriteCoopHouse(CoopHouseInfo house, List<int> team)
             {
-                var ally = modeDef.AllyHouses[i];
                 string multiTag = $"Multi{nextMultiId}";
-                int side = ally.Side == -1 ? rng.Next(0, playableFactions.Count) : ally.Side;
+                int side = house.Side == -1 ? rng.Next(0, playableFactions.Count) : house.Side;
                 ini.SetValue("HouseHandicaps", multiTag, modeDef.CoopDifficultyLevel);
                 ini.SetValue("HouseCountries", multiTag, side);
-                ini.SetValue("HouseColors", multiTag, ally.Color);
-                ini.SetValue("SpawnLocations", multiTag, ally.StartingLocation);
-                teamMembers[PlayerTeam.A].Add(nextMultiId - 1);
+                ini.SetValue("HouseColors", multiTag, house.Color);
+                ini.SetValue("SpawnLocations", multiTag, house.StartingLocation);
+                team.Add(nextMultiId - 1);
                 nextMultiId++;
             }
-            for (int i = 0; i < modeDef.EnemyHouses.Count; i++)
-            {
-                var enemy = modeDef.EnemyHouses[i];
-                string multiTag = $"Multi{nextMultiId}";
-                int side = enemy.Side == -1 ? rng.Next(0, playableFactions.Count) : enemy.Side;
-                ini.SetValue("HouseHandicaps", multiTag, modeDef.CoopDifficultyLevel);
-                ini.SetValue("HouseCountries", multiTag, side);
-                ini.SetValue("HouseColors", multiTag, enemy.Color);
-                ini.SetValue("SpawnLocations", multiTag, enemy.StartingLocation);
-                coopEnemyIndices.Add(nextMultiId - 1);
-                nextMultiId++;
-            }
+
+            foreach (var ally in modeDef.AllyHouses)
+                WriteCoopHouse(ally, teamMembers[PlayerTeam.A]);
+            foreach (var enemy in modeDef.EnemyHouses)
+                WriteCoopHouse(enemy, coopEnemyIndices);
         }
 
         // Write bidirectional [Multi{i+1}_Alliances] for every team with >= 2 members

@@ -205,8 +205,8 @@ MTNK=LTNK");
         Assert.AreEqual("Neutral,APOC,256,50,60,128,Guard,None", parsed.GetValue("Units", "0"));
         Assert.AreEqual("Neutral,HARV,256,55,65,128,Harvest,None", parsed.GetValue("Units", "1"));
         Assert.AreEqual("Neutral,LTNK,256,10,20,64,Guard,None", parsed.GetValue("Units", "99"));
-        // Upgrading GAPOWR must not corrupt GAPOWRUP upgrade ID; empty replacement leaves empty key value.
-        Assert.AreEqual("Americans,NAPOWR,256,64,64,0,None,1,0,1,1,0,GAPOWRUP,None,None,1,0", parsed.GetValue("Structures", "0"));
+        // Upstream XNA MapCodeHelper matches raw untrimmed field 2 and replaces all occurrences of the matched ID in the value.
+        Assert.AreEqual("Americans,NAPOWR,256,64,64,0,None,1,0,1,1,0,NAPOWRUP,None,None,1,0", parsed.GetValue("Structures", "0"));
         Assert.IsTrue(parsed.GetSection("Structures")!.ContainsKey("1"));
         Assert.AreEqual("", parsed.GetValue("Structures", "1"));
         Assert.AreEqual("TIBTRE01", parsed.GetValue("Terrain", "114088"));
@@ -221,6 +221,86 @@ HTNK=V3
 MTNK=LTNK");
         Assert.ThrowsException<InvalidOperationException>(() =>
             MatchRuleFiles.Load(_root, map, published, network: true));
+    }
+
+    [TestMethod]
+    public void ExtraIniConsolidatesWithoutExecutingReplaceMapHandlesUntrimmedField2AndHashesEffectiveDialogPresence()
+    {
+        string hostRoot = Path.Combine(_root, "host");
+        string guestRoot = Path.Combine(_root, "guest");
+        foreach (string dir in new[] { hostRoot, guestRoot })
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "INI", "Map Code"));
+            Directory.CreateDirectory(Path.Combine(dir, "INI", "Game Options"));
+            Directory.CreateDirectory(Path.Combine(dir, "Maps", "Battle"));
+            File.WriteAllText(Path.Combine(dir, "INI", "Game Options", "NavalCombat.ini"), "[GAYARD]\r\nTechLevel=11\r\n");
+            File.WriteAllText(Path.Combine(dir, "INI", "LightConeMaps.ini"), @"[MultiMaps]
+1=Maps\Battle\Arena
+[标准对决-传统]
+MapCodeIniName=Mode.ini
+[Maps\Battle\Arena]
+GameModes=标准对决-传统
+ExtraININame=ArenaExtra.ini");
+            File.WriteAllText(Path.Combine(dir, "Maps", "Battle", "Arena.map"),
+                "[Header]\r\nWaypoint1=20,30\r\nWaypoint2=60,90\r\n[Units]\r\n0=Neutral,MTNK,256,50,60,128,Guard,None\r\n1=Neutral, GAPOWR ,256,55,65,128,Guard,None\r\n");
+        }
+
+        // Upstream Map.GetMapIni consolidates ExtraININame verbatim without executing [ReplaceMap*],
+        // while later Mode.ini [ReplaceMapUnits] executes against both map and ExtraININame objects.
+        File.WriteAllText(Path.Combine(hostRoot, "INI", "Map Code", "ArenaExtra.ini"),
+            "[ReplaceMapUnits]\r\nMTNK=HTNK\r\n[Units]\r\n2=Neutral,LTNK,256,10,20,64,Guard,None\r\n[MultiplayerDialogSettings]\r\nAllyChangeAllowed=no\r\n");
+        File.WriteAllText(Path.Combine(hostRoot, "INI", "Map Code", "Mode.ini"),
+            "[ReplaceMapUnits]\r\nLTNK=APOC\r\nGAPOWR=NAPOWR\r\n");
+        File.WriteAllText(Path.Combine(guestRoot, "INI", "Map Code", "Mode.ini"),
+            "[ReplaceMapUnits]\r\nLTNK=APOC\r\nGAPOWR=NAPOWR\r\n");
+
+        var hostMap = new MapCatalogService().LoadSkirmishMaps(hostRoot).Single();
+        var guestMap = new MapCatalogService().LoadSkirmishMaps(guestRoot).Single();
+        var sourceBytes = File.ReadAllBytes(hostMap.FilePath);
+        var hostRules = MatchRuleFiles.Load(hostRoot, hostMap, new GameMatchOptions { AllyInGame = false, NavalCombat = true }, network: true);
+        var hostMerged = IniDocument.Parse(Encoding.ASCII.GetString(hostRules.Apply(sourceBytes)));
+
+        // Map's MTNK was NOT remapped to HTNK by ExtraIniName's [ReplaceMapUnits]; ExtraIniName's LTNK WAS remapped to APOC by Mode.ini;
+        // untrimmed " GAPOWR " did NOT match GAPOWR=NAPOWR.
+        Assert.AreEqual("Neutral,MTNK,256,50,60,128,Guard,None", hostMerged.GetValue("Units", "0"));
+        Assert.AreEqual("Neutral, GAPOWR ,256,55,65,128,Guard,None", hostMerged.GetValue("Units", "1"));
+        Assert.AreEqual("Neutral,APOC,256,10,20,64,Guard,None", hostMerged.GetValue("Units", "2"));
+        Assert.AreEqual("HTNK", hostMerged.GetValue("ReplaceMapUnits", "MTNK"));
+
+        // Effective [MultiplayerDialogSettings] presence mismatch:
+        // Now make ArenaExtra.ini supply ONLY [MultiplayerDialogSettings] AllyChangeAllowed=no, while guest lacks ArenaExtra.ini.
+        File.WriteAllText(Path.Combine(hostRoot, "INI", "Map Code", "ArenaExtra.ini"),
+            "[MultiplayerDialogSettings]\r\nAllyChangeAllowed=no\r\n");
+        File.Delete(Path.Combine(hostRoot, "INI", "Map Code", "Mode.ini"));
+        File.Delete(Path.Combine(guestRoot, "INI", "Map Code", "Mode.ini"));
+
+        var dialogOpts = new GameMatchOptions { AllyInGame = false, NavalCombat = true };
+        var hostDialogOnly = MatchRuleFiles.Load(hostRoot, hostMap, dialogOpts, network: true);
+        var guestNoExtra = MatchRuleFiles.Load(guestRoot, guestMap, dialogOpts, network: true);
+
+        StringAssert.Contains(Encoding.ASCII.GetString(hostDialogOnly.Apply(sourceBytes)), "[MultiplayerDialogSettings]");
+        Assert.IsFalse(Encoding.ASCII.GetString(guestNoExtra.Apply(sourceBytes)).Contains("[MultiplayerDialogSettings]", StringComparison.Ordinal));
+        Assert.AreNotEqual(hostDialogOnly.Hash, guestNoExtra.Hash);
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            MatchRuleFiles.Load(guestRoot, guestMap, dialogOpts with { RuleHash = hostDialogOnly.Hash }, network: true));
+
+#if DEBUG || DEVELOPER
+        // QuerySource exposes ExtraIniName and [GameModeIncludes] layers and agrees with Apply.
+        File.WriteAllText(Path.Combine(hostRoot, "INI", "Map Code", "ArenaExtra.ini"), "[Lighting]\r\nAmbient=0.800000\r\n");
+        File.WriteAllText(Path.Combine(hostRoot, "INI", "Game Options", "BrutalAI.ini"),
+            "[Lighting]\r\nAmbient=0.600000\r\n[GameModeIncludes]\r\n标准对决-传统=INI\\Map Code\\BrutalTrad.ini\r\n");
+        File.WriteAllText(Path.Combine(hostRoot, "INI", "Map Code", "BrutalTrad.ini"), "[Lighting]\r\nAmbient=0.350000\r\n");
+
+        var queryOpts = new GameMatchOptions { BrutalAi = true, NavalCombat = true };
+        var trace = MatchRuleFiles.QuerySource(hostRoot, hostMap, queryOpts, network: true, "Lighting", "Ambient");
+        Assert.AreEqual("0.350000", trace.FinalValue);
+        Assert.IsTrue(trace.Layers.Any(l => l.Source.Contains("ArenaExtra.ini", StringComparison.OrdinalIgnoreCase) && l.ValueAfter == "0.800000"));
+        Assert.IsTrue(trace.Layers.Any(l => l.Source.Contains("BrutalAI.ini", StringComparison.OrdinalIgnoreCase) && l.ValueAfter == "0.600000"));
+        Assert.IsTrue(trace.Layers.Any(l => l.Source.Contains("BrutalTrad.ini", StringComparison.OrdinalIgnoreCase) && l.ValueAfter == "0.350000"));
+
+        var strippedDirectiveTrace = MatchRuleFiles.QuerySource(hostRoot, hostMap, queryOpts, network: true, "GameModeIncludes", "标准对决-传统");
+        Assert.IsNull(strippedDirectiveTrace.FinalValue);
+#endif
     }
 
     [TestMethod]
@@ -590,5 +670,227 @@ EnemyHouse0=2,11,3");
         Assert.AreEqual("0", netIni.GetValue("Multi3_Alliances", "HouseAllyOne"));
         Assert.AreEqual("1", netIni.GetValue("Multi3_Alliances", "HouseAllyTwo"));
         Assert.IsFalse(netIni.ContainsSection("Multi4_Alliances"));
+    }
+
+    [TestMethod]
+    public void CustomCoopTopLevelIndexedMapsXnaCoopInfoPrecedenceForcedAiOrderAndColorShortageWorkPerXna()
+    {
+        Write("ruleslc.ini", "[General]");
+        Write("Resources/GameOptions.ini", @"[General]
+Sides=盟军,回声,苏联,俄罗斯,军团,教会
+InternalSideIndices=0,1,2,3,4,5
+[MPColors]
+深红=130,10,0,0
+褐色=100,70,30,1
+红色=180,0,0,2
+橙色=255,150,40,3");
+        Write("INI/LightConeMaps.ini", @"[MultiMaps]
+1=Maps\TopArena
+2=Maps\Survival\ModeOwned
+3=Maps\Survival\MapOwned
+
+[CoopBase]
+IsCoopMission=true
+EnemyHouse0=1,2,4
+DisallowedPlayerColors=0,1
+ForcedSpawnIniOptions=ZeroAiSpawn
+
+[ZeroAiSpawn]
+AIPlayers=0
+
+[Maps\TopArena]
+GameModes=标准对决-传统
+MaxPlayers=2
+Description=[2] 顶层竞技场
+
+[Maps\Survival\ModeOwned]
+GameModes=CoopBase
+MinPlayers=1
+MaxPlayers=2
+EnemyHouse0=5,3,7
+
+[Maps\Survival\MapOwned]
+GameModes=CoopBase
+MinPlayers=1
+MaxPlayers=2
+IsCoopMission=true
+EnemyHouse0=4,3,5
+DisallowedPlayerColors=2");
+
+        Write("Maps/TopArena.map", "[Header]\nWaypoint1=20,30\nWaypoint2=60,90");
+        Write("Maps/Survival/ModeOwned.map", "[Header]\nWaypoint1=20,30\nWaypoint2=60,90");
+        Write("Maps/Survival/MapOwned.map", "[Header]\nWaypoint1=20,30\nWaypoint2=60,90");
+
+        // 1. Custom co-op map under Maps\Custom loads cleanly without NullReferenceException and launches solo skirmish.
+        Write("Maps/Custom/CustomCoop.map", @"[Basic]
+Name=Custom Survival
+MultiplayerOnly=1
+IsCoopMission=true
+EnemyHouse0=2,3,4
+DisallowedPlayerColors=0,1,2
+[Header]
+NumberStartingPoints=2
+Waypoint1=15,25
+Waypoint2=55,65");
+
+        var customMaps = new MapCatalogService().LoadCustomMaps(_root);
+        var customCoop = customMaps.SingleOrDefault(m => m.Id == "CustomCoop");
+        Assert.IsNotNull(customCoop);
+        Assert.AreEqual(1, customCoop.MinPlayers);
+
+        var soloSeat = new[] { new PlayerSlot { State = SlotState.Human, Username = "Solo", ColorIndex = 0 } };
+        var customIni = SpawnIniBuilder.BuildSkirmishIni(soloSeat, new GameMatchOptions(), customCoop, randomSeed: 11);
+        Assert.AreEqual("1", customIni.GetValue("Settings", "AIPlayers"));
+        Assert.AreEqual("3", customIni.GetValue("Settings", "Color"));
+
+        // Color shortage: 2 humans on CustomCoop where only 1 unique color (index 3) remains must be rejected before launch!
+        var twoHumansShortColor = new[]
+        {
+            new PlayerSlot { State = SlotState.Human, Username = "Host", IsLocalPlayer = true, ColorIndex = 3, SpawnLocation = 1 },
+            new PlayerSlot { State = SlotState.Human, Username = "Guest", ColorIndex = 3, SpawnLocation = 2 }
+        };
+        var coopRoom = new MultiplayerRoomInfo { ChannelName = "#lc-short", HostName = "Host", GameMode = GameMatchOptions.TraditionalMode, MaxPlayers = 2 };
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            RoomLaunchReadiness.CheckCapacity(coopRoom, customCoop, twoHumansShortColor));
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            SpawnIniBuilder.BuildMatchIni(twoHumansShortColor, new GameMatchOptions(), customCoop, isSinglePlayer: false, randomSeed: 11,
+                networkSession: new NetworkMatchSessionConfig { LocalPlayerName = "Host", IsHost = true, GameId = 1, LocalPort = 5000 }));
+
+        // 2. Indexed top-level Maps\TopArena.map is loaded and writes MapID=Maps\TopArena.
+        var officialMaps = new MapCatalogService().LoadSkirmishMaps(_root);
+        var topArena = officialMaps.SingleOrDefault(m => m.Id == "TopArena");
+        Assert.IsNotNull(topArena);
+        var topIni = SpawnIniBuilder.BuildSkirmishIni(new[]
+        {
+            new PlayerSlot { State = SlotState.Human, Username = "Host", ColorIndex = 0 },
+            new PlayerSlot { State = SlotState.Bot, ColorIndex = 1 }
+        }, new GameMatchOptions(), topArena, randomSeed: 5);
+        Assert.AreEqual(@"Maps\TopArena", topIni.GetValue("Settings", "MapID"));
+
+        // 3. ModeOwned omits IsCoopMission=true on the map section, so it retains mode CoopBase's EnemyHouse0 (1,2,4) & DisallowedPlayerColors (0,1),
+        // AND forced AIPlayers=0 is overwritten last by computed co-op AIPlayers=1!
+        var modeOwned = officialMaps.Single(m => m.Id == "ModeOwned");
+        var modeOwnedIni = SpawnIniBuilder.BuildSkirmishIni(
+            new[] { new PlayerSlot { State = SlotState.Human, Username = "Host", ColorIndex = 0 } },
+            new GameMatchOptions { GameMode = "CoopBase" }, modeOwned, randomSeed: 7);
+        Assert.AreEqual("1", modeOwnedIni.GetValue("Settings", "AIPlayers"));
+        Assert.AreEqual("1", modeOwnedIni.GetValue("HouseCountries", "Multi2"));
+        Assert.AreEqual("2", modeOwnedIni.GetValue("Settings", "Color"));
+
+        // 4. MapOwned sets IsCoopMission=true, so map CoopInfo replaces mode CoopInfo (EnemyHouse0=4,3,5 and ONLY color pos 2 banned -> color 0 allowed!).
+        var mapOwned = officialMaps.Single(m => m.Id == "MapOwned");
+        var mapOwnedIni = SpawnIniBuilder.BuildSkirmishIni(
+            new[] { new PlayerSlot { State = SlotState.Human, Username = "Host", ColorIndex = 0 } },
+            new GameMatchOptions { GameMode = "CoopBase" }, mapOwned, randomSeed: 7);
+        Assert.AreEqual("1", mapOwnedIni.GetValue("Settings", "AIPlayers"));
+        Assert.AreEqual("4", mapOwnedIni.GetValue("HouseCountries", "Multi2"));
+        Assert.AreEqual("0", mapOwnedIni.GetValue("Settings", "Color"));
+    }
+
+    [TestMethod]
+    public void GameOptionsSelectorDisambiguationAndRuleHashDetectEngineMismatchesWhilePreservingDefaults()
+    {
+        // #200: [RandomSelectors] named "allied" must never hijack the real "allied" side ID.
+        Write("ruleslc.ini", "[General]");
+        Write("Resources/GameOptions.ini", @"[General]
+Sides=盟军,回声,苏联
+InternalSideIndices=0,1,2
+[RandomSelectors]
+allied=1,2");
+        var disambiguated = FactionCatalog.Load(_root);
+        var realAllied = disambiguated.GetById("allied");
+        Assert.AreEqual("allied", realAllied.Id);
+        Assert.AreEqual("盟军", realAllied.NameZh);
+        Assert.AreEqual(0, realAllied.SideIndex);
+        Assert.AreEqual(0, realAllied.RandomSideIndices.Count);
+
+        var selectorAllied = disambiguated.RandomSelectors.Single();
+        Assert.AreEqual("selector:allied", selectorAllied.Id);
+        CollectionAssert.AreEqual(new[] { 1, 2 }, selectorAllied.RandomSideIndices.ToArray());
+        Assert.AreSame(selectorAllied, disambiguated.GetById(selectorAllied.Id));
+        Assert.AreSame(realAllied, disambiguated.GetById("盟军"));
+
+        // #180: Default LC GameOptions.ini must preserve the exact legacy golden RuleHash.
+        const string expectedDefaultDialogHash = "a90dbf09be64084bf531d1586daf78190445afdaa7a260f948f9d742f8fda4c4";
+        string lcDefaultRoot = Path.Combine(_root, "lc-default");
+        Directory.CreateDirectory(Path.Combine(lcDefaultRoot, "Resources"));
+        Directory.CreateDirectory(Path.Combine(lcDefaultRoot, "INI"));
+        Directory.CreateDirectory(Path.Combine(lcDefaultRoot, "Maps", "Battle"));
+        File.WriteAllText(Path.Combine(lcDefaultRoot, "ruleslc.ini"), "[General]");
+        File.WriteAllText(Path.Combine(lcDefaultRoot, "Resources", "GameOptions.ini"), @"[General]
+Sides=盟军,回声,苏联,俄罗斯,军团,教会
+InternalSideIndices=0,1,2,3,4,5,6
+SpectatorInternalSideIndex=0
+[MPColors]
+深红=130,10,0,0
+褐色=100,70,30,1
+红色=180,0,0,2
+橙色=255,150,40,3
+黄色=255,210,30,4
+草绿=180,220,20,5
+绿色=20,180,20,6
+灰绿=95,125,80,7
+天蓝=0,255,255,8
+蓝色=10,70,195,9
+深蓝=0,30,150,10
+紫色=100,30,160,11
+深紫=60,25,100,12
+粉色=230,150,230,13");
+        File.WriteAllText(Path.Combine(lcDefaultRoot, "INI", "LightConeMaps.ini"),
+            "[MultiMaps]\n1=Maps\\Battle\\Arena\n[Maps\\Battle\\Arena]\nGameModes=标准对决-传统");
+        File.WriteAllText(Path.Combine(lcDefaultRoot, "Maps", "Battle", "Arena.map"),
+            "[Header]\nWaypoint1=20,30\nWaypoint2=60,90");
+
+        var lcDefaultMap = new MapCatalogService().LoadSkirmishMaps(lcDefaultRoot).Single();
+        var cleanOpts = new GameMatchOptions { NavalCombat = true };
+        Assert.AreEqual(expectedDefaultDialogHash,
+            MatchRuleFiles.Load(lcDefaultRoot, lcDefaultMap, cleanOpts, network: true).Hash);
+
+        // Two peers with Sides=盟军,回声 and InternalSideIndices=0,1 vs 1,0 must produce different RuleHashes and reject mismatch.
+        string MakePeer(string name, string gameOptionsIni)
+        {
+            string dir = Path.Combine(_root, name);
+            Directory.CreateDirectory(Path.Combine(dir, "Resources"));
+            Directory.CreateDirectory(Path.Combine(dir, "INI"));
+            Directory.CreateDirectory(Path.Combine(dir, "Maps", "Battle"));
+            File.WriteAllText(Path.Combine(dir, "ruleslc.ini"), "[General]");
+            File.WriteAllText(Path.Combine(dir, "Resources", "GameOptions.ini"), gameOptionsIni);
+            File.WriteAllText(Path.Combine(dir, "INI", "LightConeMaps.ini"),
+                "[MultiMaps]\n1=Maps\\Battle\\Arena\n[Maps\\Battle\\Arena]\nGameModes=标准对决-传统");
+            File.WriteAllText(Path.Combine(dir, "Maps", "Battle", "Arena.map"),
+                "[Header]\nWaypoint1=20,30\nWaypoint2=60,90");
+            return dir;
+        }
+
+        string peerA = MakePeer("peerA", "[General]\nSides=盟军,回声\nInternalSideIndices=0,1\nSpectatorInternalSideIndex=0");
+        string peerB = MakePeer("peerB", "[General]\nSides=盟军,回声\nInternalSideIndices=1,0\nSpectatorInternalSideIndex=0");
+        string peerSpec = MakePeer("peerSpec", "[General]\nSides=盟军,回声\nInternalSideIndices=0,1\nSpectatorInternalSideIndex=4");
+        string peerSelA = MakePeer("peerSelA", "[General]\nSides=盟军,回声,苏联\nInternalSideIndices=0,1,2\n[RandomSelectors]\n北约=0,1");
+        string peerSelB = MakePeer("peerSelB", "[General]\nSides=盟军,回声,苏联\nInternalSideIndices=0,1,2\n[RandomSelectors]\n北约=0,2");
+        string peerColA = MakePeer("peerColA", "[MPColors]\n红=200,0,0,2\n蓝=0,0,200,9");
+        string peerColB = MakePeer("peerColB", "[MPColors]\n蓝=0,0,200,9\n红=200,0,0,2");
+
+        var mapA = new MapCatalogService().LoadSkirmishMaps(peerA).Single();
+        var mapB = new MapCatalogService().LoadSkirmishMaps(peerB).Single();
+        var mapSpec = new MapCatalogService().LoadSkirmishMaps(peerSpec).Single();
+        var mapSelA = new MapCatalogService().LoadSkirmishMaps(peerSelA).Single();
+        var mapSelB = new MapCatalogService().LoadSkirmishMaps(peerSelB).Single();
+        var mapColA = new MapCatalogService().LoadSkirmishMaps(peerColA).Single();
+        var mapColB = new MapCatalogService().LoadSkirmishMaps(peerColB).Single();
+
+        var hashA = MatchRuleFiles.Load(peerA, mapA, cleanOpts, network: true).Hash;
+        Assert.AreNotEqual(expectedDefaultDialogHash, hashA);
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            MatchRuleFiles.Load(peerB, mapB, cleanOpts with { RuleHash = hashA }, network: true));
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            MatchRuleFiles.Load(peerSpec, mapSpec, cleanOpts with { RuleHash = hashA }, network: true));
+
+        var hashSelA = MatchRuleFiles.Load(peerSelA, mapSelA, cleanOpts, network: true).Hash;
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            MatchRuleFiles.Load(peerSelB, mapSelB, cleanOpts with { RuleHash = hashSelA }, network: true));
+
+        var hashColA = MatchRuleFiles.Load(peerColA, mapColA, cleanOpts, network: true).Hash;
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            MatchRuleFiles.Load(peerColB, mapColB, cleanOpts with { RuleHash = hashColA }, network: true));
     }
 }

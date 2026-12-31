@@ -185,13 +185,13 @@ public static class GameModeCatalog
                       ?? ReadBool(modeSec, "MultiplayerOnly") ?? false;
         bool forceNoTeams = !isCoop && (ReadBool(map, "ForceNoTeams") ?? ReadBool(modeSec, "ForceNoTeams") ?? false);
 
-        bool mapHasCoopInfo = map != null && (ReadBool(map, "IsCoopMission") == true ||
-            map.ContainsKey("EnemyHouse0") || map.ContainsKey("AllyHouse0"));
-        var coopSource = mapHasCoopInfo ? map : (isCoop ? modeSec : null);
+        var mapCoopSource = ReadBool(map, "IsCoopMission") == true ? map : null;
+        var modeCoopSource = ReadBool(modeSec, "IsCoopMission") == true ? modeSec : null;
+        var coopSource = mapCoopSource ?? modeCoopSource;
         var enemyHouses = isCoop ? ReadHouses(coopSource, "EnemyHouse") : Array.Empty<CoopHouseInfo>();
         var allyHouses = isCoop ? ReadHouses(coopSource, "AllyHouse") : Array.Empty<CoopHouseInfo>();
 
-        var disallowedAll = ReadInts(map, "DisallowedPlayerSides")
+        var disallowedAll = ReadInts(coopSource, "DisallowedPlayerSides")
             .Concat(ReadInts(modeSec, "DisallowedPlayerSides")).Distinct().ToArray();
         var disallowedHuman = disallowedAll
             .Concat(ReadInts(map, "DisallowedHumanPlayerSides"))
@@ -199,8 +199,7 @@ public static class GameModeCatalog
         var disallowedComputer = disallowedAll
             .Concat(ReadInts(map, "DisallowedComputerPlayerSides"))
             .Concat(ReadInts(modeSec, "DisallowedComputerPlayerSides")).Distinct().ToArray();
-        var disallowedColors = ReadInts(map, "DisallowedPlayerColors")
-            .Concat(ReadInts(modeSec, "DisallowedPlayerColors")).Distinct().ToArray();
+        var disallowedColors = ReadInts(coopSource, "DisallowedPlayerColors").Distinct().ToArray();
 
         return new GameModeDefinition
         {

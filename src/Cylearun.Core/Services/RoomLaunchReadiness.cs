@@ -120,6 +120,17 @@ public sealed class RoomLaunchReadiness
         var active = slots.Where(s => s.State is SlotState.Human or SlotState.Bot).ToList();
         if (active.Count + coopHouses > SpawnIniBuilder.MaxPlayers)
             throw new InvalidOperationException($"参战者与合作电脑合计不能超过 {SpawnIniBuilder.MaxPlayers} 个席位。");
+        var gameOptions = map.GameOptions ?? FactionCatalog.Load((IniDocument?)null, map.IsLightCone);
+        var disallowedColorIds = new HashSet<int>();
+        if (modeDef != null)
+        {
+            foreach (int pos in modeDef.DisallowedPlayerColors)
+                if (pos >= 0 && pos < gameOptions.Colors.Count)
+                    disallowedColorIds.Add(gameOptions.Colors[pos].Index);
+        }
+        int uniqueAllowedColors = gameOptions.Colors.Select(c => c.Index).Where(idx => !disallowedColorIds.Contains(idx)).Distinct().Count();
+        if (uniqueAllowedColors < active.Count)
+            throw new InvalidOperationException("当前模式或地图的可用颜色数量不足，无法为所有席位分配不重复的颜色。");
         CheckRoomSize(room, active.Count);
         if (modeDef?.HumanPlayersOnly == true && active.Any(s => s.State == SlotState.Bot))
             throw new InvalidOperationException("当前模式或地图仅允许人类玩家参战，请移除电脑席位。");

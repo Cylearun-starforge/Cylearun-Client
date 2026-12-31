@@ -37,12 +37,15 @@ public sealed class PlayerSlotViewModel : ObservableObject
         set
         {
             if (Model.State == value) return;
-            if (IsEmpty && value == SlotState.Bot && LocalSlots != null)
+            bool wasEmpty = IsEmpty;
+            if (wasEmpty && value == SlotState.Bot && LocalSlots != null)
             {
                 Model.ColorIndex = AvailableColor(LocalSlots, Model.ColorIndex);
                 if (IsSpawnOccupied(Model.SpawnLocation)) Model.SpawnLocation = 0;
             }
             Model.State = value;
+            if (wasEmpty && IsOccupied)
+                ApplyModeRestrictions(ActiveOptions, _activeMode, allowAutoReassign: CanEdit);
             OnPropertyChanged(nameof(CanPickSpawn));
             NotifyAll();
         }
@@ -84,6 +87,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
         }
     }
     private GameOptionsCatalog ActiveOptions => _gameOptions ?? FactionCatalog.Load(null, LightCone);
+    private GameModeDefinition? _activeMode;
     private HashSet<int> _disallowedSides = new();
     private HashSet<int> _disallowedColorPositions = new();
     private bool _botsAllowed = true;
@@ -313,6 +317,7 @@ public sealed class PlayerSlotViewModel : ObservableObject
     internal void ApplyModeRestrictions(GameOptionsCatalog options, GameModeDefinition? mode, bool allowAutoReassign = true)
     {
         _gameOptions = options;
+        _activeMode = mode;
         var rawDisallowed = IsHuman ? mode?.DisallowedHumanPlayerSides : mode?.DisallowedComputerPlayerSides;
         _disallowedSides = rawDisallowed != null
             ? rawDisallowed.Where(i => i >= 0 && i < options.Sides.Count).ToHashSet()
@@ -323,26 +328,21 @@ public sealed class PlayerSlotViewModel : ObservableObject
         BotsAllowed = mode?.HumanPlayersOnly != true;
         ForcedCoopTeam = mode?.IsCoop == true;
 
-        if (IsOccupied && allowAutoReassign)
+        if (IsOccupied && allowAutoReassign && CanEdit)
         {
-            if (ForcedCoopTeam && !IsObserver)
-                Model.Team = PlayerTeam.A;
-            if (CanEdit)
+            if (!CanSelectFaction(Model.FactionId))
             {
-                if (!CanSelectFaction(Model.FactionId))
-                {
-                    Model.FactionId = AllowedSideCount == 1
-                        ? options.Sides.First(s => !_disallowedSides.Contains(s.CatalogIndex)).Id
-                        : "random";
-                }
-                var allowedColors = ColorOptions;
-                if (Model.ColorIndex >= 0 && !allowedColors.Any(c => c.Index == Model.ColorIndex))
-                {
-                    var used = LocalSlots?.Where(s => s != this && s.IsOccupied).Select(s => s.ColorIndex).ToHashSet()
-                        ?? new HashSet<int>();
-                    Model.ColorIndex = allowedColors.FirstOrDefault(c => !used.Contains(c.Index))?.Index
-                        ?? allowedColors.FirstOrDefault()?.Index ?? Model.ColorIndex;
-                }
+                Model.FactionId = AllowedSideCount == 1
+                    ? options.Sides.First(s => !_disallowedSides.Contains(s.CatalogIndex)).Id
+                    : "random";
+            }
+            var allowedColors = ColorOptions;
+            if (Model.ColorIndex >= 0 && !allowedColors.Any(c => c.Index == Model.ColorIndex))
+            {
+                var used = LocalSlots?.Where(s => s != this && s.IsOccupied).Select(s => s.ColorIndex).ToHashSet()
+                    ?? new HashSet<int>();
+                Model.ColorIndex = allowedColors.FirstOrDefault(c => !used.Contains(c.Index))?.Index
+                    ?? allowedColors.FirstOrDefault()?.Index ?? Model.ColorIndex;
             }
         }
         OnPropertyChanged(nameof(ColorOptions));
@@ -358,18 +358,22 @@ public sealed class PlayerSlotViewModel : ObservableObject
         if (allowedCount == 0) return false;
         if (id.Equals("random", StringComparison.OrdinalIgnoreCase))
             return allowedCount > 1;
-        var selector = ActiveOptions.RandomSelectors.FirstOrDefault(s =>
-            s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) ||
-            s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (selector != null)
-        {
-            int disabled = selector.RandomSideIndices.Count(i => _disallowedSides.Contains(i));
-            return disabled < selector.RandomSideIndices.Count - 1;
-        }
-        var side = ActiveOptions.Sides.FirstOrDefault(s =>
-            s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) ||
-            s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
-        return side != null && !_disallowedSides.Contains(side.CatalogIndex);
+
+        var exactSide = ActiveOptions.Sides.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (exactSide != null) return !_disallowedSides.Contains(exactSide.CatalogIndex);
+
+        var exactSelector = ActiveOptions.RandomSelectors.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (exactSelector != null)
+            return exactSelector.RandomSideIndices.Count(i => _disallowedSides.Contains(i)) < exactSelector.RandomSideIndices.Count - 1;
+
+        var namedSide = ActiveOptions.Sides.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (namedSide != null) return !_disallowedSides.Contains(namedSide.CatalogIndex);
+
+        var namedSelector = ActiveOptions.RandomSelectors.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (namedSelector != null)
+            return namedSelector.RandomSideIndices.Count(i => _disallowedSides.Contains(i)) < namedSelector.RandomSideIndices.Count - 1;
+
+        return false;
     }
 
     public void SetFaction(string factionId)

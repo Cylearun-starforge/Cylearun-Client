@@ -51,14 +51,15 @@ public sealed class GameOptionsCatalog
             return Random;
         if (id.Equals("observer", StringComparison.OrdinalIgnoreCase))
             return Observer;
-        var selector = RandomSelectors.FirstOrDefault(s =>
-            s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) ||
-            s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (selector != null) return selector;
-        var side = Sides.FirstOrDefault(s =>
-            s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) ||
-            s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
-        return side ?? FactionCatalog.GetById(id);
+        var exactSide = Sides.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (exactSide != null) return exactSide;
+        var exactSelector = RandomSelectors.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (exactSelector != null) return exactSelector;
+        var namedSide = Sides.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (namedSide != null) return namedSide;
+        var namedSelector = RandomSelectors.FirstOrDefault(s => s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (namedSelector != null) return namedSelector;
+        return FactionCatalog.GetById(id);
     }
 
     public bool SupportsSide(string? id)
@@ -67,8 +68,29 @@ public sealed class GameOptionsCatalog
             id.Equals("random", StringComparison.OrdinalIgnoreCase) ||
             id.Equals("observer", StringComparison.OrdinalIgnoreCase))
             return true;
-        return RandomSelectors.Any(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase)) ||
-               Sides.Any(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+        return Sides.Any(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase)) ||
+               RandomSelectors.Any(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || s.NameZh.Equals(id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal bool HasDefaultEngineMapping()
+    {
+        var baseline = FactionCatalog.Load((IniDocument?)null, IsLightCone);
+        if (RandomSelectors.Count != 0) return false;
+        if (SpectatorInternalSideIndex != baseline.SpectatorInternalSideIndex) return false;
+        if (Sides.Count != baseline.Sides.Count) return false;
+        for (int i = 0; i < Sides.Count; i++)
+        {
+            if (!Sides[i].Id.Equals(baseline.Sides[i].Id, StringComparison.OrdinalIgnoreCase) ||
+                Sides[i].SideIndex != baseline.Sides[i].SideIndex)
+                return false;
+        }
+        if (Colors.Count != baseline.Colors.Count) return false;
+        for (int i = 0; i < Colors.Count; i++)
+        {
+            if (Colors[i].Index != baseline.Colors[i].Index)
+                return false;
+        }
+        return true;
     }
 }
 
@@ -384,9 +406,12 @@ public static class FactionCatalog
         ["gemoor"] = "gemoor", ["虫群"] = "gemoor"
     };
 
-    public static GameOptionsCatalog Load(string? gameDirectory)
+    public static GameOptionsCatalog Load(string? gameDirectory) =>
+        Load(gameDirectory, lightConeOverride: null);
+
+    public static GameOptionsCatalog Load(string? gameDirectory, bool? lightConeOverride)
     {
-        bool lightCone = !string.IsNullOrWhiteSpace(gameDirectory) && SettingsService.IsLightCone(gameDirectory);
+        bool lightCone = lightConeOverride ?? (!string.IsNullOrWhiteSpace(gameDirectory) && SettingsService.IsLightCone(gameDirectory));
         IniDocument? ini = null;
         if (!string.IsNullOrWhiteSpace(gameDirectory))
         {
@@ -528,11 +553,7 @@ public static class FactionCatalog
                         valid.Add(idx);
                 }
                 if (!formatOk || valid.Count <= 1) continue;
-                string selectorId = selectorName is "random" or "observer" ||
-                    selectorName.Equals("random", StringComparison.OrdinalIgnoreCase) ||
-                    selectorName.Equals("observer", StringComparison.OrdinalIgnoreCase)
-                    ? "selector:" + selectorName
-                    : selectorName;
+                string selectorId = "selector:" + selectorName;
                 randomSelectors.Add(new FactionDefinition
                 {
                     Id = selectorId,

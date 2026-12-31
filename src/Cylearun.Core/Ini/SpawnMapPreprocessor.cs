@@ -71,6 +71,23 @@ public static class SpawnMapPreprocessor
         private readonly record struct ObjectReplacement(string Section, string FromId, string ToId);
         private readonly List<ObjectReplacement> _replacements = new();
 
+        public static void StripDirectives(IniDocument parsed, string? optionMode, out string? includeIni)
+        {
+            includeIni = null;
+            if (optionMode != null)
+            {
+                if (parsed.GetSection(GameModeIncludesSection) is { } includes &&
+                    includes.TryGet(optionMode, out var candidate) &&
+                    !string.IsNullOrWhiteSpace(candidate))
+                {
+                    includeIni = candidate;
+                }
+                parsed.RemoveSection(GameModeIncludesSection);
+            }
+            foreach (var sectionName in ObjectSections)
+                parsed.RemoveSection("ReplaceMap" + sectionName);
+        }
+
         public void ApplySectionDirectives(IniDocument parsed, IniDocument overlay, string? optionMode, out string? includeIni)
         {
             includeIni = null;
@@ -107,7 +124,8 @@ public static class SpawnMapPreprocessor
             }
         }
 
-        public void WriteFingerprint(Stream bytes, Services.GameModeDefinition? definition = null)
+        public void WriteFingerprint(Stream bytes, Services.GameModeDefinition? definition = null,
+            Models.GameOptionsCatalog? gameOptions = null)
         {
             if (_replacements.Count > 0)
             {
@@ -145,6 +163,29 @@ public static class SpawnMapPreprocessor
                 foreach (int s in definition.DisallowedComputerPlayerSides.OrderBy(x => x)) writer.Write(s);
                 writer.Write(definition.DisallowedPlayerColors.Count);
                 foreach (int c in definition.DisallowedPlayerColors.OrderBy(x => x)) writer.Write(c);
+            }
+
+            if (gameOptions != null && !gameOptions.HasDefaultEngineMapping())
+            {
+                using var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true);
+                writer.Write("\0GameOptions");
+                writer.Write(gameOptions.Sides.Count);
+                foreach (var side in gameOptions.Sides)
+                {
+                    writer.Write(side.Id.ToUpperInvariant());
+                    writer.Write(side.SideIndex);
+                }
+                writer.Write(gameOptions.SpectatorInternalSideIndex.HasValue);
+                writer.Write(gameOptions.SpectatorInternalSideIndex.GetValueOrDefault(-1));
+                writer.Write(gameOptions.RandomSelectors.Count);
+                foreach (var selector in gameOptions.RandomSelectors)
+                {
+                    writer.Write(selector.Id);
+                    writer.Write(selector.RandomSideIndices.Count);
+                    foreach (int idx in selector.RandomSideIndices) writer.Write(idx);
+                }
+                writer.Write(gameOptions.Colors.Count);
+                foreach (var color in gameOptions.Colors) writer.Write(color.Index);
             }
         }
 
@@ -224,6 +265,12 @@ public static class SpawnMapPreprocessor
 
         private static bool TryRemapSingle(string sectionName, string rawValue, string fromId, string toId, out string rewritten)
         {
+            if (string.IsNullOrEmpty(fromId))
+            {
+                rewritten = rawValue;
+                return false;
+            }
+
             if (sectionName.Equals("Terrain", StringComparison.OrdinalIgnoreCase))
             {
                 if (rawValue != fromId)
@@ -236,18 +283,14 @@ public static class SpawnMapPreprocessor
             }
 
             var parts = rawValue.Split(',');
-            if (parts.Length < 2 || parts[1].Trim() != fromId)
+            if (parts.Length < 2 || parts[1] != fromId)
             {
                 rewritten = rawValue;
                 return false;
             }
-            if (string.IsNullOrEmpty(toId))
-            {
-                rewritten = string.Empty;
-                return true;
-            }
-            parts[1] = toId;
-            rewritten = string.Join(",", parts);
+            rewritten = string.IsNullOrEmpty(toId)
+                ? string.Empty
+                : rawValue.Replace(fromId, toId, StringComparison.Ordinal);
             return true;
         }
     }

@@ -332,6 +332,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (SetProperty(ref _editingSlot, value))
             {
                 OnPropertyChanged(nameof(IsEditingBot));
+                NotifyRandomSelectorBindings();
                 CommandManager.InvalidateRequerySuggested();
             }
         }
@@ -342,12 +343,38 @@ public sealed partial class MainViewModel : ObservableObject
     public GameOptionsCatalog GameOptions { get; private set; } = FactionCatalog.Load(null, false);
     public IReadOnlyList<FactionDefinition> BygoneFactions => GameOptions.BygoneFactions;
     public IReadOnlyList<FactionDefinition> FutureFactions => GameOptions.FutureFactions;
+    public IReadOnlyList<FactionDefinition> SelectableRandomSelectors =>
+        GameOptions.RandomSelectors.Where(s => EditingSlot == null || EditingSlot.CanSelectFaction(s.Id)).ToArray();
+    public bool HasRandomSelectors => SelectableRandomSelectors.Count > 0;
+    public FactionDefinition? SelectedRandomSelector
+    {
+        get => SelectableRandomSelectors.FirstOrDefault(s => s.Id.Equals(PreviewFaction.Id, StringComparison.OrdinalIgnoreCase));
+        set
+        {
+            if (value != null) PreviewFaction = value;
+        }
+    }
     private string DefaultFactionId => GameOptions.Sides.FirstOrDefault(s =>
         s.Id.Equals(IsLightCone ? "allied" : "fue", StringComparison.OrdinalIgnoreCase))?.Id
         ?? GameOptions.Sides.FirstOrDefault()?.Id ?? "random";
 
     private FactionDefinition _previewFaction = FactionCatalog.Random;
-    public FactionDefinition PreviewFaction { get => _previewFaction; set => SetProperty(ref _previewFaction, value); }
+    public FactionDefinition PreviewFaction
+    {
+        get => _previewFaction;
+        set
+        {
+            if (SetProperty(ref _previewFaction, value))
+                OnPropertyChanged(nameof(SelectedRandomSelector));
+        }
+    }
+
+    private void NotifyRandomSelectorBindings()
+    {
+        OnPropertyChanged(nameof(SelectableRandomSelectors));
+        OnPropertyChanged(nameof(HasRandomSelectors));
+        OnPropertyChanged(nameof(SelectedRandomSelector));
+    }
 
     private bool _isMapSelectOpen;
     public bool IsMapSelectOpen
@@ -1016,7 +1043,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (!CanAddSkirmishSlot) return;
         int idx = SkirmishSlots.Count;
-        SkirmishSlots.Add(new PlayerSlotViewModel(new PlayerSlot
+        var slot = new PlayerSlotViewModel(new PlayerSlot
         {
             State = SlotState.Bot,
             Difficulty = BotDifficulty.Hard,
@@ -1033,7 +1060,9 @@ public sealed partial class MainViewModel : ObservableObject
             ForcedCoopTeam = ActiveModeDefinition?.IsCoop == true,
             LocalSlots = SkirmishSlots,
             MaxSpawnLocations = SelectedMap?.MaxPlayers ?? 8
-        });
+        };
+        SkirmishSlots.Add(slot);
+        slot.ApplyModeRestrictions(GameOptions, ActiveModeDefinition);
         OnPropertyChanged(nameof(CanAddSkirmishSlot));
     }
 
@@ -1105,6 +1134,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         OnPropertyChanged(nameof(BygoneFactions));
         OnPropertyChanged(nameof(FutureFactions));
+        NotifyRandomSelectorBindings();
         _mapRefreshGeneration++;
         var previousFile = SelectedMap?.FilePath;
         var catalog = LoadMapCatalog(Settings.GameDirectory);
@@ -1456,13 +1486,7 @@ public sealed partial class MainViewModel : ObservableObject
     private List<PlayerSlot> OccupiedSlots()
     {
         var seats = RoomSlots.Where(s => s.IsOccupied).Select(s => s.Model).ToList();
-        if (ActiveModeDefinition?.IsCoop == true)
-        {
-            foreach (var seat in seats)
-                if (!seat.FactionId.Equals("observer", StringComparison.OrdinalIgnoreCase))
-                    seat.Team = PlayerTeam.A;
-        }
-        else if (!AllowTeams)
+        if (!AllowTeams)
             foreach (var seat in seats) seat.Team = PlayerTeam.None;
         return seats;
     }
@@ -1507,7 +1531,17 @@ public sealed partial class MainViewModel : ObservableObject
         var slots = OccupiedSlots();
         if (!CanAddRoomAi)
             throw new InvalidOperationException("没有可用的玩家位置");
-        slots.Add(new PlayerSlot { State = SlotState.Bot, ColorIndex = PlayerSlotViewModel.AvailableColor(RoomSlots, slots.Count), IsReady = true });
+        var bannedBotSides = ActiveModeDefinition?.DisallowedComputerPlayerSides
+            .Where(i => i >= 0 && i < GameOptions.Sides.Count).ToHashSet() ?? new HashSet<int>();
+        var allowedBotSides = GameOptions.Sides.Where(s => !bannedBotSides.Contains(s.CatalogIndex)).ToArray();
+        string botFaction = allowedBotSides.Length == 1 ? allowedBotSides[0].Id : "random";
+        slots.Add(new PlayerSlot
+        {
+            State = SlotState.Bot,
+            FactionId = botFaction,
+            ColorIndex = PlayerSlotViewModel.AvailableColor(RoomSlots, slots.Count),
+            IsReady = true
+        });
         return BroadcastRoomOptionsAsync(slots, mapChanged: false);
     }
 
